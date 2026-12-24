@@ -114,7 +114,8 @@ function validatedConfig(input){
   else if(value!==''&&!snowflake(value))throw problem('Enter a valid Discord channel or role ID.');
   out[key]=value;
  }
- if(out.verseEnabled&&!out.verseChannel|| (out.eventsEnabled||out.remindersEnabled)&&!out.eventsChannel)throw problem('Choose a channel for enabled posts.');
+ if(out.verseEnabled&&!out.verseChannel||(out.eventsEnabled||out.remindersEnabled)&&!out.eventsChannel)throw problem('Choose a channel for enabled posts.');
+ if(out.memberRole&&out.memberRole===out.leaderRole)throw problem('Choose distinct member and leadership roles.');
  return out;
 }
 async function settings(db){
@@ -240,7 +241,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    if(!snowflake(user?.id))throw Error('Invalid user.');
    member=await request(guild+'/members/'+user.id,{allowMissing:true});
   }catch{throw problem('Discord authorization failed. Connect again.',502);}
-  if(!member||member.pending||member.user?.bot)throw problem('Join the official TMC Discord server and complete its membership screening first.',403);
+  if(!member||!Array.isArray(member.roles)||member.pending||user.bot||member.user?.bot||member.user&&member.user.id!==user.id)throw problem('Join the official TMC Discord server and complete its membership screening first.',403);
   try{
    await withTransaction(getPool(),async db=>{
     const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
@@ -258,22 +259,42 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   const [{rows:[count]},configSettings]=await Promise.all([getPool().query('SELECT count(person_id)::int AS linked,count(*) FILTER(WHERE person_id IS NULL)::int AS disconnecting FROM discord_links'),settings(getPool())]);
   let channels=[],roles=[],online=true;
   try{
-   const [guildChannels,guildRoles]=await Promise.all([request(guild+'/channels'),request(guild+'/roles')]);
-   channels=guildChannels.filter(row=>[0,5].includes(row.type)).map(({id,name})=>({id,name}));
-   roles=guildRoles.filter(row=>safeRole(row,row.id,config.guild)).map(({id,name})=>({id,name}));
+   const metadata=await guildMetadata(request,config);
+   channels=metadata.channels.filter(row=>[0,5].includes(row.type)).map(({id,name})=>({id,name}));
+   roles=metadata.roles.map(({id,name})=>({id,name}));
   }catch{online=false;}
   res.json({available:true,online,...count,settings:configSettings,channels,roles});
  });
  app.patch('/api/admin/discord',express.json({limit:'4kb'}),session,requireMember,requireAdmin,async(req,res)=>{
   const next=validatedConfig(req.body);
-  const [channels,roles]=await Promise.all([request(guild+'/channels'),request(guild+'/roles')]);
+  const {channels,roles}=await guildMetadata(request,config);
   for(const channel of [next.verseChannel,next.eventsChannel].filter(Boolean))if(!channels.some(row=>row.id===channel&&[0,5].includes(row.type)))throw problem('Choose a text channel in the official server.');
-  for(const role of [next.memberRole,next.leaderRole].filter(Boolean))if(!roles.some(row=>safeRole(row,role,config.guild)))throw problem('Choose a dedicated role with no server-wide permissions.');
-  await getPool().query('INSERT INTO discord_settings(config) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET config=EXCLUDED.config',[JSON.stringify(next)]);
+  for(const role of [next.memberRole,next.leaderRole].filter(Boolean))if(!roles.some(row=>row.id===role))throw problem('Choose a dedicated non-management role below the bot.');
+  await withTransaction(getPool(),async db=>{
+   // The remote lookup may have taken time. Recheck authorization immediately before writing.
+   const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR SHARE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
+   if(!actor)throw problem('Administrator access required.',403);
+   await db.query('INSERT INTO discord_settings(config) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET config=EXCLUDED.config',[JSON.stringify(next)]);
+  });
   res.json({settings:next});
  });
 }
-const safeRole=(role,id,guild)=>role.id===id&&id!==guild&&!role.managed&&role.permissions==='0';
+// Only ordinary channel participation is allowed in a portal-managed role.
+// Reject management, moderation, mass mention, and unknown permission bits.
+const participationPermissions=[6,9,10,11,12,14,15,16,18,20,21,25,31,32,35,36,37,38,39,42,45,46,49,50]
+ .reduce((mask,bit)=>mask|(1n<<BigInt(bit)),0n);
+function safeRole(role,channels,guild,botPosition){
+ if(!snowflake(role?.id)||role.id===guild||role.managed||role.permissions!=='0'||!Number.isInteger(botPosition)||!Number.isInteger(role.position)||role.position>=botPosition)return false;
+ return channels.every(channel=>(channel.permission_overwrites||[]).every(overwrite=>
+  overwrite.type!==0||overwrite.id!==role.id||typeof overwrite.allow==='string'&&/^\d+$/.test(overwrite.allow)&&(BigInt(overwrite.allow)&~participationPermissions)===0n));
+}
+async function guildMetadata(request,config){
+ const guild='/guilds/'+config.guild;
+ const [channels,roles,bot]=await Promise.all([request(guild+'/channels'),request(guild+'/roles'),request(guild+'/members/'+config.application)]);
+ if(!Array.isArray(channels)||!Array.isArray(roles)||!Array.isArray(bot?.roles))throw Error('Discord guild metadata is unavailable.');
+ const botPosition=Math.max(0,...roles.filter(role=>bot.roles.includes(role.id)).map(role=>role.position));
+ return {channels,roles:roles.filter(role=>safeRole(role,channels,config.guild,botPosition))};
+}
 function desiredRoles(person,config){
  if(!person?.is_active||!person.has_password)return [];
  const member=person.portal_type==='leadership'||person.other_label==='member';
@@ -283,11 +304,15 @@ async function syncRoles(db,request,config,preferences){
  const guild='/guilds/'+config.guild;
  const {rows}=await db.query('SELECT d.discord_id,p.is_active,p.password_hash IS NOT NULL AS has_password,p.portal_type,p.other_label FROM discord_links d LEFT JOIN people p ON p.id=d.person_id ORDER BY d.checked_at NULLS FIRST,d.discord_id LIMIT 10');
  if(!rows.length)return;
- const roles=await request(guild+'/roles');
+ let safeRoles=null;
+ if(preferences.memberRole||preferences.leaderRole){
+  try{safeRoles=new Set((await guildMetadata(request,config)).roles.map(role=>role.id));}
+  catch(error){console.error('Discord role metadata unavailable:',error.status||error.name);}
+ }else safeRoles=new Set();
  for(const row of rows){
   const id=row.discord_id;
   try{
-   const candidates=desiredRoles(row,preferences);
+   const candidates=desiredRoles(row,preferences).filter(role=>safeRoles?.has(role));
    // Persist possible grants before the remote mutation so a crash cannot orphan a role.
    await db.query('UPDATE discord_links SET managed_roles=ARRAY(SELECT DISTINCT unnest(managed_roles||$2::text[])),checked_at=NOW() WHERE discord_id=$1',[id,candidates]);
    await withTransaction(db,async tx=>{
@@ -296,8 +321,12 @@ async function syncRoles(db,request,config,preferences){
     const {rows:[person]}=link.person_id?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password,portal_type,other_label FROM people WHERE id=$1 FOR SHARE',[link.person_id]):{rows:[]};
     const member=await request(guild+'/members/'+id,{allowMissing:true});
     if(!member){await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);return;}
-    const desired=member.pending?[]:desiredRoles(person,preferences).filter(role=>link.managed_roles.includes(role)&&roles.some(candidate=>safeRole(candidate,role,config.guild)));
-    const current=new Set(member.roles||[]);
+    if(!Array.isArray(member.roles)||member.user&&member.user.id!==id)throw Error('Incomplete Discord member data.');
+    const current=new Set(member.roles);
+    const wanted=member.pending?[]:desiredRoles(person,preferences);
+    // If metadata is temporarily unavailable, keep eligible existing grants but never add new ones.
+    // Disconnects/demotions can still revoke known managed roles.
+    const desired=wanted.filter(role=>link.managed_roles.includes(role)&&(safeRoles?safeRoles.has(role):current.has(role)));
     for(const role of link.managed_roles)if(current.has(role)&&!desired.includes(role))await request(guild+'/members/'+id+'/roles/'+role,{method:'DELETE'});
     for(const role of desired)if(!current.has(role))await request(guild+'/members/'+id+'/roles/'+role,{method:'PUT'});
     if(!person?.is_active||!person.has_password)await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);
@@ -323,15 +352,15 @@ async function tick(db,request,config,now=new Date()){
  if(prefs.verseEnabled&&localTime(now).slice(11,16)>=prefs.verseTime){
   try{await postOnce(db,request,prefs.verseChannel,'verse:'+day,verse(now));}catch(error){console.error('Discord verse delivery failed:',error.status||error.name);}
  }
- try{if(prefs.eventsEnabled||prefs.remindersEnabled){
-  const {rows}=await db.query("SELECT id,title,starts_at,schedule_revision,updated_at FROM hub_activities WHERE kind='event' AND published AND audience='all' AND review_status='approved' AND archived_at IS NULL AND starts_at>NOW() AND (updated_at>NOW()-INTERVAL '1 day' OR starts_at<=NOW()+INTERVAL '1 day') ORDER BY starts_at LIMIT 30");
-  for(const event of rows){
-   const message=plain(event.title)+' — '+dateTag(event.starts_at)+'\n'+origin+'/events';
-   if(prefs.eventsEnabled&&now-new Date(event.updated_at)<86400000)await postOnce(db,request,prefs.eventsChannel,'event:'+event.id+':'+event.schedule_revision,'Upcoming event: '+message);
-   if(prefs.remindersEnabled&&new Date(event.starts_at)-now<=86400000)await postOnce(db,request,prefs.eventsChannel,'reminder:'+event.id+':'+event.schedule_revision,'Event reminder: '+message);
-  }
+ if(prefs.eventsEnabled||prefs.remindersEnabled){
+  try{
+   // Exclude claimed deliveries before limiting the batch so already-posted events cannot starve new ones.
+   const {rows}=await db.query("SELECT a.title,a.starts_at,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,'Upcoming event: ',$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'Event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day')) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
+   for(const event of rows){
+    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+'\n'+origin+'/events');
+   }
+  }catch(error){console.error('Discord event delivery failed:',error.status||error.code||error.name);}
  }
- }catch(error){console.error('Discord event delivery failed:',error.status||error.code||error.name);}
  await syncRoles(db,request,config,prefs);
 }
 function startDiscord(db,config=configuration()){

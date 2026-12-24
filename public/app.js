@@ -2358,19 +2358,20 @@ async function discordSettings(action='GET'){
    return;
   }
   if(discordAuthorization){
-   const authorization=discordAuthorization;discordAuthorization=null;
+   action= 'finish';const authorization=discordAuthorization;discordAuthorization=null;
    result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
   }else result=await api('/api/account/discord',{method:action});
   if(version!==sessionVersion)return;
-  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Discord connected.':discordDenied?'Discord authorization was cancelled.':'Discord not connected.';
+  message.textContent=!result.available?'Discord integration is not configured.':result.linked?'Discord connected.':discordDenied?'Discord authorization was cancelled.':'Connect Discord to synchronize your membership roles.';
   $('discordConnect').hidden=!result.available||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
-  if(result.available&&state.admin)try{await loadDiscordAdmin(version);}catch(error){if(version===sessionVersion)discordAdminMessage.textContent=error.message;}
+  if(result.available&&state.admin)try{await loadDiscordAdmin(version);}catch(error){if(version===sessionVersion)message.textContent+=' Admin settings could not load.';}
  }catch(error){
   if(version===sessionVersion){
    message.textContent=error.message;
-   $('discordConnect').hidden=false;
+   if(action==='DELETE')$('discordDisconnect').hidden=false;
+   else if(action==='start'||action==='finish')$('discordConnect').hidden=false;
   }
  }finally{if(version===sessionVersion)button.disabled=false;}
 }
