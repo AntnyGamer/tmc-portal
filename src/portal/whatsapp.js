@@ -187,8 +187,9 @@ async function processMessage(db,config,message,fetcher,clock){
  const reservedAt=new Date(clock());
  if(!messageText||!await reserveReply(db,config,message,reservedAt,person))return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
+ if(!await integrationEnabled(db,'whatsapp'))return;
  const sendingAt=new Date(clock());
- if(!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt)||!await integrationEnabled(db,'whatsapp'))return;
+ if(!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt))return;
  let response;
  try{
   response=await fetcher('https://graph.facebook.com/'+config.version+'/'+config.phoneId+'/messages',{
