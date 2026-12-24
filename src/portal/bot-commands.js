@@ -153,12 +153,10 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  case 'stats':{
   const {rows:[row]}=await db.query(`SELECT
    (SELECT count(*)::int FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member')) AS members,
-   (SELECT count(*)::int FROM tasks WHERE status='completed' AND deleted_at IS NULL) AS completed,
-   (SELECT COALESCE(sum(h.verified_minutes),0) FROM hub_participation h JOIN hub_activities a ON a.id=h.item_id WHERE a.kind='opportunity') AS minutes,
    (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND starts_at>$1) AS upcoming,
    (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND COALESCE(ends_at,starts_at)<=$1) AS past`,[now]);
   const daysSince=date=>Math.max(0,dayIndex(now)-Date.parse(date+'T00:00:00Z')/86400000);
-  return result(['TMC statistics:','Founded: January 1, 2026','Days since founding: '+daysSince('2026-01-01'),'Active members: '+row.members,'Completed assignments: '+row.completed,'Verified volunteer hours: '+Number((Number(row.minutes)/60).toFixed(2)),'Past published events: '+row.past,'Upcoming published events: '+row.upcoming,'Days as a 501(c)(3): '+daysSince('2026-12-16')].join('\n'));
+  return result(['TMC statistics:','Days since founding: '+daysSince('2026-01-01'),'Active members: '+row.members,'Past published events: '+row.past,'Upcoming published events: '+row.upcoming,'Days as a 501(c)(3): '+daysSince('2026-12-16')].join('\n'));
  }
  case 'profile':
  case 'events':
