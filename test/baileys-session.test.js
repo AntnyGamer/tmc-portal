@@ -9,7 +9,7 @@ async function until(fn){
  for(let i=0;i<100;i++){const result=await fn();if(result)return result;await new Promise(resolve=>setTimeout(resolve,5));}
  assert.fail('Timed out waiting for connection state');
 }
-function fixture(t,{refuse=false,timeout=120000}={}){
+function fixture(t,{refuse=false,timeout=120000,groupMetadata={}}={}){
  const config={enabled:false,account:null,approved:[]},auth=new Map(),sockets=[];
  let keysCreated=0,requested=[];
  const db={async query(sql,args=[]){
@@ -22,11 +22,12 @@ function fixture(t,{refuse=false,timeout=120000}={}){
   if(sql.startsWith('WITH removed AS (DELETE FROM baileys_auth WHERE')){for(const id of args[0])auth.delete(id);for(let i=0;i<args[1].length;i++)auth.set(args[1][i],args[2][i]);return {rows:[]};}
   if(sql.startsWith('UPDATE baileys_settings SET enabled=')){config.enabled=sql.includes('TRUE');return {rows:[]};}
   if(sql.startsWith('UPDATE baileys_settings SET account=')){config.account=args[0];config.approved=[];return {rows:[]};}
+  if(sql.startsWith('UPDATE baileys_settings SET approved=')){assert.equal(args[1],config.account);config.approved=args[0];return {rows:[]};}
   throw Error('Unexpected query: '+sql);
  },release(){}};
  const pool={query:db.query,connect:async()=>db};
  const lib={BufferJSON:{replacer:(_k,v)=>v,reviver:(_k,v)=>v},initAuthCreds:()=>({registered:false,nonce:++keysCreated}),default(options){
-  const ev=new EventEmitter(),socket={ev,options,ended:false,connect(){},end(){this.ended=true;},async groupFetchAllParticipating(){return {};},
+  const ev=new EventEmitter(),socket={ev,options,ended:false,connect(){},end(){this.ended=true;},async groupFetchAllParticipating(){return groupMetadata;},
    async requestPairingCode(phone){requested.push(phone);Object.assign(options.auth.creds,{me:{id:phone+'@s.whatsapp.net'},pairingCode:'ABC12345'});ev.emit('creds.update',options.auth.creds);if(refuse)throw {output:{statusCode:429}};return 'ABC12345';}};
   sockets.push(socket);return socket;
  }};
@@ -53,8 +54,9 @@ test('requests one phone code after registration readiness, only the initiating 
 });
 
 test('signed credentials survive restart-required even when registered was false',async t=>{
- const f=fixture(t);await f.manager.enable(actor,'+15551234567');const s=f.sockets[0];f.ready(s);
+ const f=fixture(t);await f.manager.enable(actor,'15551234567');const s=f.sockets[0];f.ready(s);
  await until(async()=>(await f.status()).pairingCode);
+ assert.deepEqual(f.requested,['15551234567']);
  s.ev.emit('creds.update',{registered:false,me:{id:'15551234567:2@s.whatsapp.net'},account:{signature:'verified-by-library'},signalIdentities:[{identifier:'synthetic'}]});
  s.ev.emit('connection.update',{isNewLogin:true});
  s.ev.emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:515}}}});
@@ -68,6 +70,35 @@ test('signed credentials survive restart-required even when registered was false
  await f.manager.disable(actor);await f.manager.enable(actor);
  assert.equal(f.sockets.length,3);assert.equal(f.requested.length,1);
  assert.equal(f.sockets[2].options.auth.creds.registered,true);
+});
+
+test('community, announcement and duplicate group labels remain distinct without changing approvals',async t=>{
+ const groupMetadata={
+  '100001@g.us':{subject:'The Moral Coalition',isCommunity:true},
+  '100002@g.us':{subject:'The Moral Coalition',isCommunityAnnounce:true,announce:true,linkedParent:'100001@g.us'},
+  '100003@g.us':{subject:'Discussion',linkedParent:'100001@g.us'},
+  '100004@g.us':{subject:'Discussion'},
+  '100005@g.us':{subject:'Updates',announce:true}
+ };
+ const f=fixture(t,{groupMetadata});await f.manager.enable(actor,'15551234567');const s=f.sockets[0];f.ready(s);
+ await until(async()=>(await f.status()).pairingCode);
+ s.ev.emit('creds.update',{me:{id:'15551234567@s.whatsapp.net'},account:{signature:'verified'},signalIdentities:[{}]});
+ s.ev.emit('connection.update',{connection:'open'});
+ const result=await until(async()=>{const r=await f.status();return r.groups.length===5&&r;});
+ const byId=Object.fromEntries(result.groups.map(g=>[g.id,g]));
+ assert.equal(byId['100001@g.us'].label,'The Moral Coalition (Community)');
+ assert.equal(byId['100002@g.us'].label,'The Moral Coalition (Announcements)');
+ assert.equal(byId['100003@g.us'].label,'Discussion · 100003');
+ assert.equal(byId['100004@g.us'].label,'Discussion · 100004');
+ assert.equal(byId['100005@g.us'].label,'Updates (Admin-only group)');
+ assert.equal(byId['100002@g.us'].name,'The Moral Coalition');
+ const ids=['100002@g.us','100003@g.us'];await f.manager.approve(ids,actor);
+ groupMetadata['100003@g.us'].subject='Member discussion';
+ const updated=await f.manager.getStatus({refresh:true,actor});
+ assert.deepEqual(updated.groups.filter(g=>g.approved).map(g=>g.id).sort(),ids);
+ assert.equal(updated.groups.find(g=>g.id==='100003@g.us').label,'Member discussion');
+ assert.equal(await f.manager.isApprovedGroup('100002@g.us'),true);
+ assert.equal(await f.manager.isApprovedGroup('100001@g.us'),false);
 });
 
 test('early registered flag without signed identity is not treated as paired',async t=>{

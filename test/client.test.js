@@ -5982,7 +5982,7 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  const p=await portal(t,(url,options)=>{
   if(url==='/api/admin/baileys')return json(base);
   if(url==='/api/admin/baileys/connect'){
-   assert.deepEqual(JSON.parse(options.body),{phoneNumber:'+15551234567'});
+   assert.deepEqual(JSON.parse(options.body),{phoneNumber:'15551234567'});
    return json({...base,enabled:true,status:'pairing',pairingCode:'ABC12345',pairingExpiresAt:Date.now()+120000});
   }
  });
@@ -5990,7 +5990,11 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  assert.equal(p.$('baileysAdminPairForm').hidden,false);
  assert.equal(p.$('baileysAdminQr'),null);
  assert.equal(p.$('baileysAdminConnect').hidden,true);
- p.$('baileysAdminPhone').value='+15551234567';
+ p.$('baileysAdminPhone').value='+abc';
+ p.$('baileysAdminPairForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
+ assert.match(p.$('baileysAdminError').textContent,/valid WhatsApp number/);
+ assert.equal(p.requests.some(r=>r.url==='/api/admin/baileys/connect'),false);
+ p.$('baileysAdminPhone').value='+1 (555) 123-4567';
  p.$('baileysAdminPairForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
  assert.equal(p.$('baileysAdminPairing').hidden,false);
  assert.equal(p.$('baileysAdminCode').textContent,'ABC1-2345');
@@ -6002,4 +6006,28 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  assert.equal(p.$('baileysAdminCode').textContent,'');
  assert.equal(p.$('baileysAdminPhone').value,'');
  assert.equal(p.$('baileysAdminPairing').hidden,true);
+});
+
+test('WhatsApp administrator sees distinct group labels and saves original group IDs',async t=>{
+ const base={available:true,enabled:true,connected:true,status:'connected',hasSession:true,groups:[
+  {id:'100001@g.us',name:'The Moral Coalition',label:'The Moral Coalition (Community)',approved:true},
+  {id:'100002@g.us',name:'The Moral Coalition',label:'The Moral Coalition (Announcements)',approved:true},
+  {id:'100003@g.us',name:'Discussion',approved:false}
+ ]};
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/admin/baileys')return json(base);
+  if(url==='/api/admin/baileys/groups'){
+   assert.deepEqual(JSON.parse(options.body),{groups:['100002@g.us','100003@g.us']});
+   return json({...base,groups:base.groups.map(g=>({...g,approved:g.id!=='100001@g.us'}))});
+  }
+ });
+ p.activate();p.$('whatsappAdminPanel').hidden=false;p.client.openBaileysAdmin();await turn();await turn();
+ const labels=[...p.$('baileysGroupList').querySelectorAll('label')];
+ assert.deepEqual(labels.map(label=>label.textContent),['The Moral Coalition (Community)','The Moral Coalition (Announcements)','Discussion']);
+ assert.equal(p.$('baileysGroupsSave').disabled,true);
+ labels[0].querySelector('input').click();labels[2].querySelector('input').click();
+ assert.equal(p.$('baileysGroupsSave').disabled,false);
+ p.$('baileysGroups').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
+ assert.equal(p.$('baileysGroupsMessage').textContent,'Groups saved.');
+ assert.equal(p.$('baileysGroupsSave').disabled,true);
 });

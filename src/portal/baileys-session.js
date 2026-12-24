@@ -145,10 +145,17 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    try{
     const all=await current.groupFetchAllParticipating();
     if(sock!==current||!connected||revision!==groupRevision)return;
-    const next=new Map();
+    const next=new Map(),labelCounts=new Map();
     for(const [id,metadata] of Object.entries(all||{}).slice(0,500)){
-     if(GROUP.test(id)&&metadata&&typeof metadata==='object')next.set(id,{id,name:String(metadata.subject||'WhatsApp group').slice(0,160),metadata});
+     if(!GROUP.test(id)||!metadata||typeof metadata!=='object')continue;
+     const name=String(metadata.subject||'WhatsApp group').slice(0,160);
+     const kind=metadata.isCommunityAnnounce?'Announcements':metadata.isCommunity?'Community':metadata.announce?'Admin-only group':null;
+     const label=kind?`${name} (${kind})`:name;
+     next.set(id,{id,name,label,metadata});
+     const key=label.toLowerCase();labelCounts.set(key,(labelCounts.get(key)||0)+1);
     }
+    // Separate even same-name, same-type groups without changing their approval IDs.
+    for(const group of next.values())if(labelCounts.get(group.label.toLowerCase())>1)group.label+=` · ${group.id.split('@')[0]}`;
     groups=next;knownAt=Date.now();groupRetryAt=0;if(lastError==='Could not load WhatsApp groups. Refresh to try again.')lastError=null;
    }catch{if(sock===current){groups.clear();knownAt=0;groupRetryAt=Date.now()+15000;lastError='Could not load WhatsApp groups. Refresh to try again.';}}
   })();
@@ -327,7 +334,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    const ownPairing=actor?.sid&&pairing?.sid===actor.sid&&Date.now()<pairing.expiresAt?pairing:null;
    return {available:true,enabled:config.enabled,connected:Boolean(connected),status:config.enabled||status==='needs_pairing'?status:'disabled',account:phoneAccount||account,accountName:display,pairingCode:ownPairing?.code??null,
     pairingExpiresAt:ownPairing?.expiresAt??null,
-    groups:connected?[...groups.values()].map(({id,name})=>({id,name,approved:config.approved.includes(id)})).sort((a,b)=>a.name.localeCompare(b.name)):[],lastError,hasSession:Boolean(config.account)};
+    groups:connected?[...groups.values()].map(({id,name,label})=>({id,name,label,approved:config.approved.includes(id)})).sort((a,b)=>a.label.localeCompare(b.label)):[],lastError,hasSession:Boolean(config.account)};
   },
   enable(actor,phoneNumber){return lock(async()=>{
    await assertActor(actor);
