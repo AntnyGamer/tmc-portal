@@ -27,7 +27,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
  const available=!preview&&typeof signingKey==='string'&&Boolean(signingKey);
  const key=available?Buffer.from(crypto.hkdfSync('sha256',Buffer.from(signingKey),Buffer.alloc(0),'tmc-portal-baileys-auth-v1',32)):null;
  let lib=null,lease=null,sock=null,handler=()=>{},generation=0,stopped=false;
- let connected=0,account=null,display=null,qr=null,qrAt=0,status='disabled',lastError=null;
+ let connected=0,account=null,phoneAccount=null,display=null,qr=null,qrAt=0,status='disabled',lastError=null;
  let config={...emptyConfig},groups=new Map(),knownAt=0,groupRequest=null,groupRevision=0,groupRetryAt=0;
  let retry=null,heartbeat=null,attempt=0,control=Promise.resolve(),writes=Promise.resolve(),closing=Promise.resolve(),leaseError=null;
  const lock=fn=>{const p=control.then(fn);control=p.catch(()=>{});return p;};
@@ -74,7 +74,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
   }catch(error){db.release(true);throw error;}
  }
  function closeSocket(){
-  generation++;connected=0;account=null;display=null;qr=null;qrAt=0;knownAt=0;groups.clear();groupRequest=null;groupRevision++;groupRetryAt=0;
+  generation++;connected=0;account=null;phoneAccount=null;display=null;qr=null;qrAt=0;knownAt=0;groups.clear();groupRequest=null;groupRevision++;groupRetryAt=0;
   const old=sock;sock=null;
   if(old)closing=Promise.resolve().then(()=>old.end?.(undefined)).catch(()=>{});
   return closing;
@@ -146,13 +146,14 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
   }
   if(update.passkeyRequired)lastError='WhatsApp requires additional device verification. Complete it on the phone or try pairing again.';
   if(update.connection==='open'){
-   const id=normalize(creds.me?.id)||normalize(current.user?.id)||normalize(creds.me?.lid);
+   const ids=[normalize(creds.me?.id),normalize(current.user?.id),normalize(creds.me?.lid),normalize(current.user?.lid)].filter(Boolean);
+   const id=ids.includes(config.account)?config.account:ids.find(value=>value.endsWith('@lid'))||ids[0];
    if(!id){await release();status='needs_pairing';lastError='Unable to verify the connected account.';return;}
    if(config.account!==id){
     await db.query("UPDATE baileys_settings SET account=$1,approved='{}' WHERE singleton",[id]);
     config={...config,account:id,approved:[]};
    }
-   account=id;display=String(current.user?.name||id).slice(0,160);
+   account=id;phoneAccount=ids.find(value=>value.endsWith('@s.whatsapp.net'))||null;display=String(current.user?.name||'').slice(0,160)||null;
    connected=Date.now();status='connected';qr=null;qrAt=0;attempt=0;lastError=null;
    void refreshGroups();
   }
@@ -160,8 +161,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    const reason=update.lastDisconnect?.error?.output?.statusCode,registered=Boolean(creds.registered);
    await closeSocket();await writes;
    if(reason===401){
-    await db.query('DELETE FROM baileys_auth');
-    await db.query("UPDATE baileys_settings SET account=NULL,approved='{}' WHERE singleton");
+    await db.query("WITH removed AS (DELETE FROM baileys_auth), links AS (DELETE FROM baileys_links), challenges AS (DELETE FROM baileys_link_challenges) UPDATE baileys_settings SET account=NULL,approved='{}' WHERE singleton");
     config={...config,account:null,approved:[]};
     await release();status='needs_pairing';lastError='Linked device was removed. Connect again.';return;
    }
@@ -198,15 +198,23 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    });
    current.ev.on('connection.update',update=>{void lock(()=>onConnection(current,update,db,state.creds)).catch(()=>{void lock(async()=>{if(sock===current){await release();fail('Connection could not be initialized.');}});});});
    current.ev.on('messages.upsert',upsert=>{if(manager.isCurrent(current))void Promise.resolve().then(()=>handler(current,upsert)).catch(()=>{});});
-   for(const name of ['groups.update','group-participants.update','groups.upsert'])current.ev.on(name,()=>{if(sock===current){knownAt=0;groups.clear();groupRevision++;}});
+   for(const name of ['groups.update','group-participants.update','groups.upsert'])current.ev.on(name,()=>{
+    // groupFetchAllParticipating itself emits groups.update; keep the returned snapshot.
+    if(sock===current&&!(name==='groups.update'&&groupRequest)){knownAt=0;groups.clear();groupRevision++;}
+   });
    void Promise.resolve(current.connect()).catch(()=>{void lock(async()=>{if(sock===current){await release();fail('Connection unavailable. Please try again.');}});});
   }catch{
    await release();status='needs_pairing';lastError='Unable to restore the connection. Disconnect and pair again.';
   }
  }
+ async function assertActor(actor){
+  if(!actor?.sid||!actor.personId)throw problem('Please sign in again.',401);
+  const {rows}=await getPool().query('SELECT 1 FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()',[actor.personId,actor.version,actor.sid]);
+  if(!rows.length)throw problem('Administrator access required.',403);
+ }
  const manager={
   start(){if(!available)return;stopped=false;void lock(async()=>{await initDb();config=await readConfig();if(config.enabled)await connect(false);}).catch(()=>fail('Could not load connection settings.'));},
-  stop(){stopped=true;clearRetry();closeSocket();void lock(release).catch(()=>{});},
+  stop(){stopped=true;clearRetry();closeSocket();return lock(release);},
   getSocket(){return connected?sock:null;},
   isCurrent(current){return Boolean(current&&sock===current&&lease&&connected&&config.enabled&&!stopped);},
   accountId(current=manager.getSocket()){return manager.isCurrent(current)?account:null;},
@@ -224,10 +232,11 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    if(!available)return {available:false,enabled:false,connected:false,status:'unavailable',account:null,qr:null,groups:[],lastError:null,hasSession:false};
    if(!lease){config=await readConfig();if(config.enabled&&status==='disabled')status='needs_pairing';}
    if(refresh&&connected)await refreshGroups(true);
-   return {available:true,enabled:config.enabled,connected:Boolean(connected),status:config.enabled||status==='needs_pairing'?status:'disabled',account:display,qr:qr&&Date.now()-qrAt<qrAge?qr:null,
+   return {available:true,enabled:config.enabled,connected:Boolean(connected),status:config.enabled||status==='needs_pairing'?status:'disabled',account:phoneAccount||account,accountName:display,qr:qr&&Date.now()-qrAt<qrAge?qr:null,
     groups:connected?[...groups.values()].map(({id,name})=>({id,name,approved:config.approved.includes(id)})).sort((a,b)=>a.name.localeCompare(b.name)):[],lastError,hasSession:Boolean(config.account)};
   },
-  enable(){return lock(async()=>{
+  enable(actor){return lock(async()=>{
+   await assertActor(actor);
    if(!available||stopped)throw problem('WhatsApp linked devices are unavailable.',503);
    clearRetry();
    if(!await acquire())throw problem('Connection is managed by another portal process.',409);
@@ -236,25 +245,28 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    if(!sock)await connect(true);
    return manager.getStatus();
   });},
-  disable(){return lock(async()=>{
+  disable(actor){return lock(async()=>{
+   await assertActor(actor);
    if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
    if(!await acquire())throw problem('Connection is managed by another portal process.',409);
    clearRetry();await lease.query('UPDATE baileys_settings SET enabled=FALSE WHERE singleton');
    config=await readConfig(lease);await release();status='disabled';lastError=null;
    return manager.getStatus();
   });},
-  forget(){return lock(async()=>{
+  forget(actor){return lock(async()=>{
+   await assertActor(actor);
    if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
    if(!await acquire())throw problem('Connection is managed by another portal process.',409);
    clearRetry();connected=0;
    const current=sock;
    if(current){let timeout;try{await Promise.race([current.logout(),new Promise(resolve=>{timeout=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timeout);}}
    await closeSocket();await writes;
-   await lease.query("WITH removed AS (DELETE FROM baileys_auth) UPDATE baileys_settings SET enabled=FALSE,account=NULL,approved='{}' WHERE singleton");
+   await lease.query("WITH removed AS (DELETE FROM baileys_auth), links AS (DELETE FROM baileys_links), challenges AS (DELETE FROM baileys_link_challenges) UPDATE baileys_settings SET enabled=FALSE,account=NULL,approved='{}' WHERE singleton");
    config=await readConfig(lease);await release();status='disabled';lastError=null;
    return manager.getStatus();
   });},
-  approve(ids){return lock(async()=>{
+  approve(ids,actor){return lock(async()=>{
+   await assertActor(actor);
    if(!available||!manager.isCurrent(sock))throw problem('Connect WhatsApp before approving groups.',409);
    if(!Array.isArray(ids)||ids.length>500||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!GROUP.test(id)))throw problem('Choose valid groups.');
    if(Date.now()-knownAt>=groupAge)await refreshGroups(true);
@@ -272,10 +284,10 @@ function registerBaileysAdmin(app,{manager,session,requireMember,requireAdmin}){
  const noStore=(_req,res,next)=>{res.set('Cache-Control','private, no-store');next();};
  const route=fn=>async(req,res)=>res.json(await fn(req));
  app.get(base,...auth,noStore,route(req=>manager.getStatus({refresh:req.query.refresh==='1'})));
- app.post(base+'/connect',...auth,noStore,route(()=>manager.enable()));
- app.post(base+'/disable',...auth,noStore,route(()=>manager.disable()));
- app.delete(base,...auth,noStore,route(()=>manager.forget()));
- app.patch(base+'/groups',express.json({limit:'32kb'}),...auth,noStore,route(req=>manager.approve(req.body?.groups)));
+ app.post(base+'/connect',...auth,noStore,route(req=>manager.enable(req.user)));
+ app.post(base+'/disable',...auth,noStore,route(req=>manager.disable(req.user)));
+ app.delete(base,...auth,noStore,route(req=>manager.forget(req.user)));
+ app.patch(base+'/groups',express.json({limit:'32kb'}),...auth,noStore,route(req=>manager.approve(req.body?.groups,req.user)));
 }
 
 module.exports={schema,createBaileysManager,registerBaileysAdmin};
