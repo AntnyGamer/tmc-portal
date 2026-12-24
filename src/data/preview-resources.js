@@ -1,4 +1,5 @@
 'use strict';
+const {unavailableError:fail}=require('../http-error');
 const crypto=require('node:crypto');
 const fs=require('node:fs/promises');
 const {Readable}=require('node:stream');
@@ -7,8 +8,6 @@ const {resourceUploadMetadata}=require('./drive-resources');
 const FOLDER_MIME='application/vnd.google-apps.folder';
 const PNG_1X1=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64');
 const SAMPLE_PDF=Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n2 0 obj<< /Type /Catalog /Pages 3 0 R >>endobj\n3 0 obj<< /Type /Pages /Kids [4 0 R] /Count 1 >>endobj\n4 0 obj<< /Type /Page /Parent 3 0 R /MediaBox [0 0 300 144] >>endobj\ntrailer<< /Root 2 0 R >>\n%%EOF\n','utf8');
-
-function fail(message,status=503){return Object.assign(Error(message),{status});}
 
 function seedItems(scope,rootId,now){
  const folder=(id,name,parentId)=>({id,name,mimeType:FOLDER_MIME,parentId,size:null,modifiedTime:now,createdTime:now,hasThumbnail:false,bytes:null});
@@ -38,6 +37,7 @@ function createPreviewResourceDrive({scope='member'}={}){
  const now=new Date().toISOString();
  const entries=new Map();
  for(const item of seedItems(scope,rootId,now))entries.set(item.id,item);
+ const videoUnavailable=async()=>{throw fail('Video playback is unavailable in preview.',404);};
  const safeItem=item=>({id:item.id,name:item.name,mimeType:item.mimeType,folder:item.mimeType===FOLDER_MIME,size:item.size,modifiedTime:item.modifiedTime,hasThumbnail:item.hasThumbnail});
  function folderPath(id=rootId){
   const target=id||rootId;
@@ -118,8 +118,8 @@ function createPreviewResourceDrive({scope='member'}={}){
    return {ok:true,previousName};
   },
   purgeStaleVideoAssets:async()=>{},
-  videoSourceInfo:async()=>{throw fail('Video playback is unavailable in preview.',404);},
-  videoForTicket:async()=>{throw fail('Video playback is unavailable in preview.',404);}
+  videoSourceInfo:videoUnavailable,
+  videoForTicket:videoUnavailable
  };
 }
 

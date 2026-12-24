@@ -1800,6 +1800,42 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('settingsDialog').open,true,'Closing Push notifications should also return to Settings');
 });
 
+test('Discord settings exposes assignable privileged roles in a styled leadership disclosure',async t=>{
+ const privileged='100000000000000010',member='100000000000000011',managed='100000000000000012';
+ const settings={verseEnabled:false,verseChannel:'',verseTime:'09:00',eventsEnabled:false,eventsChannel:'',remindersEnabled:false,memberRole:member,leaderRole:'',positionRole_president:''};
+ let saved;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/admin/discord'){
+   if(options?.method==='PATCH'){saved=JSON.parse(options.body);return json({settings:saved});}
+   return json({online:true,linked:1,disconnecting:0,settings,channels:[],roles:[
+    {id:privileged,name:'Administrator',eligible:true,reason:''},
+    {id:member,name:'Member',eligible:true,reason:''},
+    {id:managed,name:'Integration',eligible:false,reason:'Managed by Discord or another integration'}
+   ],positions:[{name:'President',key:'positionRole_president'}]});
+  }
+  if(url==='/api/admin/bot-integrations')return json({discord:{configured:true,enabled:true}});
+  if(url==='/api/admin/discord/commands')return json({commands:[]});
+ });
+ p.activate();p.client.render();p.$('openSettings').click();await turn();await turn();
+ const mobile=p.$('settingsMobileSection');mobile.value='discordAdminPanel';mobile.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ await turn();await turn();
+ const form=p.$('discordAdmin'),details=p.$('discordPositionRoles').parentElement;
+ assert.equal(form.hidden,false);
+ assert.ok(details.classList.contains('settings-links'));
+ assert.ok(details.querySelector('summary').classList.contains('settings-link'));
+ assert.equal(details.open,false);details.querySelector('summary').click();assert.equal(details.open,true);
+ const select=form.elements.namedItem('positionRole_president');
+ assert.equal(select.querySelector('option[value="'+privileged+'"]').disabled,false);
+ assert.equal(select.querySelector('option[value="'+managed+'"]').disabled,true);
+ assert.match(form.textContent,/Choose roles below the bot\./);assert.doesNotMatch(form.textContent,/without management permissions/);
+ select.value=privileged;form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
+ await turn();await turn();
+ assert.equal(saved.positionRole_president,privileged);
+ assert.equal(saved.memberRole,member);
+ p.$('settingsMobileSection').value='displayPreferences';p.$('settingsMobileSection').dispatchEvent(new p.w.Event('change',{bubbles:true}));
+ assert.equal(details.open,false);
+});
+
 test('personal display settings change dark mode, time and date rendering and reset on Lock',async t=>{
  let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
  const p=await portal(t,(url,options)=>{

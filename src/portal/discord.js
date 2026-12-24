@@ -38,7 +38,7 @@ const schema=`
 const origin='https://portal.themoralcoalition.org';
 const redirect=origin+'/settings';
 const {discordRequest,syncCommands,snowflake}=require('./discord-api');
-const {guildMetadata}=require('./discord-role-eligibility');
+const {guildMetadata,guildRoles}=require('./discord-role-eligibility');
 const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings}=require('./bot-commands');
 const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -302,15 +302,15 @@ async function syncRoles(db,request,config,preferences){
  const guild='/guilds/'+config.guild;
  const {rows}=await db.query('SELECT d.discord_id,p.is_active,p.password_hash IS NOT NULL AS has_password,p.portal_type,p.other_label,p.roles FROM discord_links d LEFT JOIN people p ON p.id=d.person_id ORDER BY d.checked_at NULLS FIRST,d.discord_id LIMIT 10');
  if(!rows.length)return;
- let safeRoles=null;
+ let assignableRoles=null;
  if(preferences.memberRole||preferences.leaderRole||Object.keys(positionFields).some(key=>preferences[key])){
-  try{safeRoles=new Set((await guildMetadata(request,config)).roles.filter(role=>role.eligible).map(role=>role.id));}
+  try{assignableRoles=new Set((await guildRoles(request,config)).filter(role=>role.eligible).map(role=>role.id));}
   catch(error){console.error('Discord role metadata unavailable:',error.status||error.name);}
- }else safeRoles=new Set();
+ }else assignableRoles=new Set();
  for(const row of rows){
   const id=row.discord_id;
   try{
-   const candidates=desiredRoles(row,preferences).filter(role=>safeRoles?.has(role));
+   const candidates=desiredRoles(row,preferences).filter(role=>assignableRoles?.has(role));
    // Persist possible grants before the remote mutation so a crash cannot orphan a role.
    await db.query('UPDATE discord_links SET managed_roles=ARRAY(SELECT DISTINCT unnest(managed_roles||$2::text[])),checked_at=NOW() WHERE discord_id=$1',[id,candidates]);
    await withTransaction(db,async tx=>{
@@ -324,7 +324,7 @@ async function syncRoles(db,request,config,preferences){
     const wanted=member.pending?[]:desiredRoles(person,preferences);
     // If metadata is temporarily unavailable, keep eligible existing grants but never add new ones.
     // Disconnects/demotions can still revoke known managed roles.
-    const desired=wanted.filter(role=>link.managed_roles.includes(role)&&(safeRoles?safeRoles.has(role):current.has(role)));
+    const desired=wanted.filter(role=>link.managed_roles.includes(role)&&(assignableRoles?assignableRoles.has(role):current.has(role)));
     for(const role of link.managed_roles)if(current.has(role)&&!desired.includes(role))await request(guild+'/members/'+id+'/roles/'+role,{method:'DELETE'});
     for(const role of desired)if(!current.has(role))await request(guild+'/members/'+id+'/roles/'+role,{method:'PUT'});
     if(!person?.is_active||!person.has_password)await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);

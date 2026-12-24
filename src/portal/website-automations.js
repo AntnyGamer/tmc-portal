@@ -1,4 +1,5 @@
 'use strict';
+const {httpError:bad}=require('../http-error');
 const builtins=require('./builtin-automations');
 
 const {createHash,randomUUID}=require('node:crypto');
@@ -45,7 +46,6 @@ const labels={
  newsletter_subscribed:'Newsletter subscription recorded',upcoming_event:'Public event within 24 hours',
  website_form:'Website form submitted',article_published:'Blog article published'
 };
-const bad=(message,status=400)=>Object.assign(Error(message),{status});
 const bounded=(value,min,max)=>{
  if(typeof value!=='string'||value.includes('\0'))return false;
  const length=value.trim().length;

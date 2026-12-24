@@ -1,4 +1,5 @@
 'use strict';
+const {httpError:invalid}=require('../http-error');
 const {renderEmail}=require('../notifications/email-template');
 const socialLinks=require('./social-links');
 const {allowed}=require('./permissions');
@@ -81,7 +82,6 @@ function email(kind,edits,{origin,name,details,link,event,join}){
  }
 }
 
-const invalid=(message,status=400)=>Object.assign(Error(message),{status});
 function validateEmail(defaults,input){
  if(!defaults||!input||typeof input!=='object'||Array.isArray(input))throw invalid('Choose an email.');
  const result={};
