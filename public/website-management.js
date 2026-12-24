@@ -687,9 +687,9 @@ function analyticsTrendChart(daily,selectedRange){
    updateReadout();
   };
   const nearestIndex=clientX=>{
-   const rect=svg.getBoundingClientRect();
-   if(!rect.width)return activeIndex;
-   const xSvg=((clientX-rect.left)/rect.width)*width;
+   const matrix=svg.getScreenCTM();
+   if(!matrix)return activeIndex;
+   const xSvg=(clientX-matrix.e)/matrix.a;
    let best=0,bestDist=Infinity;
    for(let i=0;i<points.length;i++){
     const dist=Math.abs(xFor(points[i].ts)-xSvg);
@@ -738,9 +738,13 @@ function analyticsTrendChart(daily,selectedRange){
  draw();
  return section;
 }
+function outcomeCount(report,event,period){
+ const row=report.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period));
+ return row?row.metrics[0]??null:report.thresholded?null:0;
+}
 function analyticsOutcomesPanel(conversion,summary){
  const {section}=analyticsPanel('Website outcomes',conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
- const find=(event,period)=>conversion.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period))?.metrics[0]??null;
+ const find=(event,period)=>outcomeCount(conversion,event,period);
  const sessions=name=>summary?.rows.find(item=>item.dimensions.includes(name))?.metrics[1]??null;
  const curSessions=sessions('current');
  const {scroll,body}=createDataTable([['Event',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
@@ -926,7 +930,7 @@ function exportAnalyticsCsv(data){
  if(data.reports.conversions){
   const conv=data.reports.conversions;
   const curSessions=summary?.rows.find(r=>r.dimensions.includes('current'))?.metrics[1]??null;
-  const find=(ev,per)=>conv.rows.find(r=>r.dimensions.includes(ev)&&r.dimensions.includes(per))?.metrics[0]??null;
+  const find=(ev,per)=>outcomeCount(conv,ev,per);
   push('Website outcomes');
   if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
   push('Event','Selected','Previous','Change','Rate per session');
