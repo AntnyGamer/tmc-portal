@@ -1163,6 +1163,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #login.center-screen,#identity.center-screen,#activation.center-screen{background:#f7f6fa;padding:28px 16px}
 #login .login-card,#identity .login-card,#activation .login-card{width:min(100%,740px);padding:34px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
 #login .login-card{width:min(100%,500px)}
+#login .login-card>p.muted:has(+[data-entry-type]){margin-bottom:4px}
 #login .login-card>[data-entry-type]+[data-entry-type]{margin-top:-6px}
 .login-heading{display:flex;align-items:center;gap:16px}
 .login-heading :is(h1,h2){min-width:0;flex:1}
