@@ -29,6 +29,8 @@ const schema=`
   CHECK(status NOT IN ('paid','partial','refunded','refund_pending') OR paid_at IS NOT NULL)
  );
  CREATE UNIQUE INDEX IF NOT EXISTS pos_reference ON pos_sales(method,sandbox,lower(reference)) WHERE reference IS NOT NULL AND (method='card' OR status<>'void');
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_transfer_refund ON pos_sales(method,sandbox,lower(refund_id))
+  WHERE method IN ('cashapp','zelle') AND refund_id IS NOT NULL;
  CREATE UNIQUE INDEX IF NOT EXISTS pos_reader_pending ON pos_sales(reader,sandbox) WHERE method='card' AND status='pending';
  CREATE INDEX IF NOT EXISTS pos_history ON pos_sales(sandbox,created_at DESC,id);
  CREATE INDEX IF NOT EXISTS pos_fund_history ON pos_sales(fundraiser,created_at DESC);
@@ -58,6 +60,11 @@ function field(value,max,required=true){
 function cents(value,min=1,max=99999999){
  check(Number.isSafeInteger(value)&&value>=min&&value<=max,'Enter a valid amount in cents.');
  return value;
+}
+function transferId(value){
+ const ref=field(value,80);
+ check(/^[\w.-]{3,80}$/.test(ref)&&!/(?:\d[._-]*){13}/.test(ref),'Use the transfer ID only. Never enter card numbers.');
+ return ref;
 }
 function configuration(body){
  const name=field(body.name,90);
@@ -110,8 +117,8 @@ async function findSale(db,key,user,lock=false){
  return sale;
 }
 function receipt(row){
- const {id,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox}=row;
- return {id,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox};
+ const {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox}=row;
+ return {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox};
 }
 async function checkout(db,user,body,terminal){
  const key=id(body.id),fundraiser=id(body.fundraiser);
@@ -120,11 +127,12 @@ async function checkout(db,user,body,terminal){
  const amount=cents(body.amount),custom=cents(body.custom,0);
  const tendered=method==='cash'?cents(body.tendered,amount):null;
  check(method==='card'||body.confirmed===true,'Confirm receipt of payment first.');
- const reference=['zelle','cashapp'].includes(method)?field(body.reference,80):null;
- if(reference)check(/^[\w.-]{3,80}$/.test(reference)&&!/^\d{13,19}$/.test(reference),'Use the transfer ID only. Never enter card numbers.');
+ const reference=['zelle','cashapp'].includes(method)?transferId(body.reference):null;
  check(Array.isArray(body.items)&&body.items.length<=30&&(!body.items.length||kind==='purchase'),'Products must be recorded as a purchase.');
  const lines=body.items.map(item=>[cents(item?.index,0,29),cents(item.quantity,1,99)]);
  check(new Set(lines.map(([index])=>index)).size===lines.length&&Number.isInteger(version));
+ const card=method==='card';
+ if(card)check(terminal&&body.cardMode===(terminal.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
  const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference])).digest('hex');
  const {rows:[existing]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
  if(existing){
@@ -140,8 +148,6 @@ async function checkout(db,user,body,terminal){
   return {...product,quantity};
  });
  check(amount===items.reduce((total,p)=>total+p.price*p.quantity,custom),'Total changed. Check the amounts.');
- const card=method==='card';
- if(card)check(terminal&&body.cardMode===(terminal.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
  if(card)check(amount>=50,'Card payments need a configured reader and at least $0.50.');
  const {rows:[sale]}=await db.query(`INSERT INTO pos_sales
   (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at)
@@ -157,4 +163,4 @@ async function checkout(db,user,body,terminal){
  await audit(db,sale,user,card?'Card requested':'Payment confirmed',method+' · '+amount+' cents');
  return sale;
 }
-module.exports={schema,check,id,field,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout};
+module.exports={schema,check,id,field,transferId,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout};

@@ -26,9 +26,12 @@ function createTerminal(pool,config){
  }
  // Persist the intent before handing it to a reader. A lost create response can
  // be safely retried, since an unattached intent never reaches the reader.
- async function start(row){
+ const active=(action,pi)=>action?.status==='in_progress'&&action.process_payment_intent?.payment_intent===pi.id;
+ async function start(row,resume=false){
   checkMode(row);
   if(row.status!=='pending')return row;
+  // Replaying checkout can recover a lost response without prompting twice.
+  if(row.reference&&!resume)return sync(row);
   let sale=row;
   if(!sale.reference){
    const pi=await stripe.paymentIntents.create({amount:sale.amount,currency:'usd',allowed_payment_method_types:['card_present'],
@@ -42,15 +45,23 @@ function createTerminal(pool,config){
   }
   const pi=await stripe.paymentIntents.retrieve(sale.reference);
   verify(sale,pi);
-  if(pi.status==='requires_payment_method'&&!pi.last_payment_error){
-   await stripe.terminal.readers.processPaymentIntent(sale.reader,{payment_intent:pi.id},options(sale,'reader'));
-   return sale;
+  if(pi.status!=='requires_payment_method')return sync(sale);
+  if(row.reference){
+   const {action}=await stripe.terminal.readers.retrieve(sale.reader);
+   if(active(action,pi))return {...sale,ready:true};
+   // Only an explicit retry gets a fresh reader action. Keep the same
+   // PaymentIntent even on decline and serialize retries by sale revision.
+   const {rows:[retry]}=await pool.query(`UPDATE pos_sales SET revision=revision+1
+    WHERE id=$1 AND revision=$2 AND status='pending' RETURNING *`,[sale.id,sale.revision]);
+   if(!retry)return sync(await findSale(pool,sale.id));
+   sale=retry;
   }
-  return sync(sale);
+  const reader=await stripe.terminal.readers.processPaymentIntent(sale.reader,{payment_intent:pi.id},options(sale,'reader-'+sale.revision));
+  return active(reader.action,pi)?{...sale,ready:true}:sync(sale);
  }
  // Events are hints only. Re-read the intent and settlement from Stripe, then
  // reject stale snapshots if another webhook, refund or poll won the race.
- async function sync(sale){
+ async function sync(sale,retries=2){
   checkMode(sale);
   if(!sale.reference||sale.status==='void')return sale;
   const pi=await stripe.paymentIntents.retrieve(sale.reference,{expand:['latest_charge.balance_transaction']});
@@ -65,41 +76,51 @@ function createTerminal(pool,config){
    const balance=charge.balance_transaction;
    if(balance?.currency==='usd'&&Number.isSafeInteger(balance.fee))fee=balance.fee;
    let pending=false;
-   if(charge.amount_refunded||sale.refund_key||sale.refunded||sale.status==='refund_pending'){
-    refunded=0;
-    for await(const r of stripe.refunds.list({payment_intent:pi.id,limit:100})){
-     check(r.currency==='usd'&&r.payment_intent===pi.id,'Unexpected refund currency or reference.',409);
-     if(r.status==='succeeded'){refunded+=r.amount;refundId=r.id;}
-     if(['pending','requires_action'].includes(r.status))pending=true;
-     if(r.metadata?.tmc_refund===refundKey){
-      refundId=r.id;
-      if(['failed','canceled','succeeded'].includes(r.status))refundKey=null;
-     }
-    }
-    check(refunded<=sale.amount,'Reconcile this refund in Stripe.',409);
+   // List even when amount_refunded is zero. A refund initiated in the
+   // Stripe Dashboard may still be pending. Stripe returns newest first.
+   refunded=0;refundId=null;
+   for await(const r of stripe.refunds.list({payment_intent:pi.id,limit:100})){
+    check(r.currency==='usd'&&r.payment_intent===pi.id&&Number.isSafeInteger(r.amount)&&r.amount>0,'Unexpected refund currency, amount or reference.',409);
+    if(r.status==='succeeded')refunded+=r.amount;
+    if(['pending','requires_action'].includes(r.status))pending=true;
+    if(!refundId&&!['failed','canceled'].includes(r.status))refundId=r.id;
+    // Once Stripe knows this request there is nothing left to submit.
+    if(refundKey&&r.metadata?.tmc_refund===refundKey)refundKey=null;
    }
+   check(refunded<=sale.amount,'Reconcile this refund in Stripe.',409);
+   if(refunded===sale.amount||pending)refundKey=null;
    status=refunded===sale.amount?'refunded':pending||refundKey?'refund_pending':refunded?'partial':'paid';
-  }else return {...sale,declined:!!pi.last_payment_error};
+  }else if(pi.status==='requires_payment_method'){
+   const {action}=await stripe.terminal.readers.retrieve(sale.reader);
+   const ready=active(action,pi);
+   return {...sale,ready,declined:!ready&&!!pi.last_payment_error};
+  }else return {...sale,processing:true};
   if(status===sale.status&&fee===sale.fee&&refunded===sale.refunded&&refundId===sale.refund_id&&refundKey===sale.refund_key)return sale;
-  return withTransaction(pool,async db=>{
+  const result=await withTransaction(pool,async db=>{
    const {rows:[updated]}=await db.query(`UPDATE pos_sales SET status=$2,fee=$3,refunded=$4,refund_id=$5,refund_key=$6,
-    paid_at=CASE WHEN $2='void' THEN paid_at ELSE COALESCE(paid_at,now()) END,revision=revision+1
-    WHERE id=$1 AND revision=$7 RETURNING *`,[sale.id,status,fee,refunded,refundId,refundKey,sale.revision]);
-   if(!updated)return findSale(db,sale.id);
+    paid_at=CASE WHEN $2='void' THEN paid_at ELSE COALESCE(paid_at,to_timestamp($8),now()) END,revision=revision+1
+    WHERE id=$1 AND revision=$7 RETURNING *`,[sale.id,status,fee,refunded,refundId,refundKey,sale.revision,pi.latest_charge?.created??null]);
+   if(!updated)return null;
    await audit(db,updated,null,'Stripe · '+status,'Fee '+(fee??'pending')+' · returned '+refunded+' cents'+(refundId?' · '+refundId:''));
    return updated;
   });
+  if(result)return result;
+  check(retries>0,'Payment changed during reconciliation. Check again.',503);
+  return sync(await findSale(pool,sale.id),retries-1);
  }
  async function refund(sale){
   checkMode(sale);
   check(sale.status==='refund_pending'&&sale.refund_key,'No refund is in progress.',409);
   // Stripe's one remaining refundable balance and a durable attempt key
   // protect both a concurrent submission and a retry after a lost response.
+  sale=await sync(sale);
+  if(!sale.refund_key)return sale;
   const request={payment_intent:sale.reference,amount:sale.amount-sale.refunded,metadata:{tmc_refund:sale.refund_key}};
   try{
    await stripe.refunds.create(request,{idempotencyKey:'tmc-refund-'+sale.refund_key});
   }catch(error){
-   if(error.type==='StripeInvalidRequestError'&&!['charge_already_refunded','refund_disputed_payment'].includes(error.code)){
+   if(error.code==='charge_already_refunded')return sync(await findSale(pool,sale.id));
+   if(error.type==='StripeInvalidRequestError'){
     await withTransaction(pool,async db=>{
      const {rows:[reset]}=await db.query(`UPDATE pos_sales SET status=CASE WHEN refunded>0 THEN 'partial' ELSE 'paid' END,
       refund_key=NULL,revision=revision+1 WHERE id=$1 AND refund_key=$2 AND revision=$3 RETURNING *`,[sale.id,sale.refund_key,sale.revision]);
@@ -148,7 +169,7 @@ function createTerminal(pool,config){
   }
   res.sendStatus(200);
  }
- return {start,sync,cancel,refund,simulate,webhook};
+ return {checkMode,start,sync,cancel,refund,simulate,webhook};
 }
 
 async function stripeRequest(work){

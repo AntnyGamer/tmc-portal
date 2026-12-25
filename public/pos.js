@@ -16,6 +16,7 @@
  const get=(path,opts)=>api('/api/pos/'+path,{timeoutMs:30000,...opts});
  const post=(path,data)=>get(path,{method:'POST',body:JSON.stringify(data)});
  const canManage=()=>canDo('fundraisers');
+ const matchingMode=row=>info.cardMode===(row.sandbox?'sandbox':'live');
  let epoch=0,page='',busy=false,timer=null,info,fund,cart,sale,filters,editKey,attempt;
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
@@ -73,16 +74,26 @@
    if(key){
     try{
      const previous=await get('sales/'+key);
-     if(current===epoch)showSale(previous);
-     return;
-    }catch(err){if(current!==epoch)return;if(err.status!==404)throw err;remember(null);}
+     if(current!==epoch)return;
+     if(previous.status!=='pending'||matchingMode(previous))return showSale(previous);
+    }catch(err){
+     if(current!==epoch)return;
+     if(err.status!==404)throw err;
+     // A write might still be in flight. Reuse the original id so a late
+     // commit and a manual re-entry cannot both record this checkout.
+     if(!info.pending){
+      fresh(key);
+      $('posError').textContent='Previous checkout unconfirmed. Ask a manager to check history before re-entering it. Do not collect money twice.';
+      return;
+     }
+    }
    }
    if(info.pending)showSale(info.pending);else fresh();
   });
  }
- function fresh(){
-  clearTimeout(timer);remember(null);attempt=sale=null;
-  cart={id:crypto.randomUUID(),kind:'donation',custom:0,counts:{},method:null,tendered:0};
+ function fresh(recoverId){
+  clearTimeout(timer);remember(recoverId);attempt=sale=null;
+  cart={id:recoverId||crypto.randomUUID(),kind:'donation',custom:0,counts:{},method:null,tendered:0};
   register();
  }
  const items=()=>Object.entries(cart.counts).filter(([,qty])=>qty).map(([i,quantity])=>({index:Number(i),quantity}));
@@ -148,7 +159,7 @@
      ${instructions.qr?`<img class="pos-qr" alt="${names[method]} payment QR code" src="${e(instructions.qr)}">`:''}
      <label>Payment confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
      <p>Verify the amount in TMC’s ${names[method]} account before confirming.</p>`:
-    '<p>Send the amount to the reader, then ask the customer to tap or insert their card.</p>'}
+    '<p>Send the amount, then wait for the reader prompt.</p>'}
     <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':'Confirm '+names[method]+' received'}</button>
     ${button('back','Edit amount')}
    </form>`);
@@ -175,13 +186,14 @@
    if(current===epoch)showSale(result);
   }catch(error){
    if(current!==epoch)return;
-   if(attempt.method==='card'&&(!error.status||error.status===503)){
+   if(attempt.method==='card'){
     const saved=await get('sales/'+attempt.id).catch(()=>null);
     if(current!==epoch)return;
-    if(saved){showSale(saved);return;}
+    if(saved){showSale(saved);if(saved.status==='pending')throw error;return;}
    }
    if([400,403,409].includes(error.status)){
     remember(null);attempt=null;payment(cart.method);
+    if(error.status!==400)$('posPay').insertAdjacentHTML('beforeend',button('reload','Reload register'));
    }else layout('Payment unconfirmed','<p>Keep this checkout open. Retry the same sale to check its status. Do not collect payment twice.</p>'+button('retry','Check this sale','primary'));
    throw error;
   }
@@ -195,7 +207,7 @@
   lines.push('Total '+money(row.amount));
   if(row.tendered!=null)lines.push('Cash received '+money(row.tendered),'Change '+money(row.tendered-row.amount));
   if(row.refunded)lines.push('Refunded '+money(row.refunded),'Remaining '+money(row.amount-row.refunded));
-  if(row.kind==='donation'&&row.status==='paid')lines.push('The Moral Coalition gratefully acknowledges your donation of '+money(row.amount)+'. No products were recorded.');
+  if(row.kind==='donation'&&row.status==='paid'&&!row.sandbox)lines.push('The Moral Coalition gratefully acknowledges your donation of '+money(row.amount)+'. No products were recorded.');
   lines.push('This receipt does not determine tax deductibility.');
   return lines.join('\n');
  }
@@ -210,15 +222,19 @@
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
  }
  function showSale(row){
-  clearTimeout(timer);sale=row;
+  clearTimeout(timer);sale=row;remember(row.id);
+  fund=info.funds.find(f=>f.id===row.fundraiser)||info.funds[0];
   const pending=row.status==='pending';
   let actions='';
   if(pending){
-   actions=`<p role="status">${row.declined?'Card declined. Cancel this payment before trying again.':row.attached?'Ask the customer to tap or insert their card. Wait for confirmation.':'The reader has not confirmed this checkout.'}</p>
-    ${row.sandbox&&row.attached?button('simulate','Present test card','primary'):''}
-    ${button('check','Check payment')}${!row.declined?button('resume','Resume reader'):''}
+   const prompt=row.ready?'Ask the customer to tap or insert their card. Wait for confirmation.':
+    row.declined?'Card declined. Resume to try another card or cancel this payment.':
+    row.processing?'Waiting for the processor. Do not collect again.':'The reader has not confirmed this checkout.';
+   actions=`<p role="status">${prompt}</p>
+    ${row.sandbox&&row.ready?button('simulate','Present test card','primary'):''}
+    ${button('check','Check payment')}${!row.ready&&!row.processing?button('resume','Resume reader'):''}
     ${button('cancel','Cancel payment')}`;
-   if(row.attached&&!row.declined)timer=setTimeout(()=>run(()=>checkSale('check')),3500);
+   if(row.attached&&!row.declined)timer=setTimeout(()=>run(()=>checkSale('check')),row.ready===undefined&&!row.processing?0:3500);
   }else{
    if(row.status==='paid'&&row.method==='cash')actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
    actions+=button('new','Next sale','primary')+(row.status==='void'?'':button('receipt','Share or save receipt'));
@@ -231,11 +247,20 @@
   const current=epoch;
   clearTimeout(timer);
   if(action==='cancel'&&!window.confirm('Cancel this reader payment?'))return showSale(sale);
-  const result=action==='cancel'?await post('adjust',{id:sale.id,revision:sale.revision,action:'void',reason:'Canceled at register'}):
-   await post('sales/'+sale.id+'/'+(action==='resume'?'resume':'check'),{simulate:action==='simulate'});
+  let result;
+  try{
+   result=action==='cancel'?await post('adjust',{id:sale.id,revision:sale.revision,action:'void',reason:'Canceled at register'}):
+    await post('sales/'+sale.id+'/'+(action==='resume'?'resume':'check'),{simulate:action==='simulate'});
+  }catch(error){
+   if(current===epoch){
+    showSale({...sale,ready:false,processing:false});
+    clearTimeout(timer);
+   }
+   throw error;
+  }
   if(current!==epoch)return;
-  if(action==='check'&&result.status==='pending'&&result.attached===sale.attached&&!result.declined){
-   sale=result;timer=setTimeout(()=>run(()=>checkSale('check')),3500);return;
+  if(action==='check'&&result.status==='pending'&&result.attached===sale.attached&&result.ready===sale.ready&&result.processing===sale.processing&&!result.declined&&!sale.declined){
+   sale=result;if(result.attached)timer=setTimeout(()=>run(()=>checkSale('check')),3500);return;
   }
   showSale(result);
  }
@@ -311,7 +336,7 @@
   return overview();
  }
  function breakdown(t){
-  return `<div class="pos-stats">${[['Gross',money(t.gross)],['Fees',money(t.fees)],['Refunds',money(t.refunds)],['Net',t.unsettled?'Pending':money(t.net)]]
+  return `<div class="pos-stats">${[['Gross',money(t.gross)],['Fees',t.unsettled?'Pending':money(t.fees)],['Refunds',money(t.refunds)],['Net',t.unsettled?'Pending':money(t.net)]]
    .map(([label,value])=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>').join('')}</div>`;
  }
  async function report(){
@@ -347,17 +372,17 @@
   if(current!==epoch)return;
   sale=row;
   const card=row.method==='card',manual=!card&&row.status==='paid';
-  const adjustments=[];
-  if(row.status==='paid'||row.status==='partial')adjustments.push(['refund','Refund '+money(row.amount-row.refunded)]);
-  if(row.status==='pending'||manual)adjustments.push(['void',card?'Cancel reader payment':'Void mistaken entry']);
-  if(row.status==='paid')adjustments.push(['correct','Correct category or fee']);
+  const adjustments=[],available=!card||matchingMode(row);
+  if(available&&(row.status==='paid'||row.status==='partial'))adjustments.push(['refund','Refund '+money(row.amount-row.refunded)]);
+  if(row.status==='pending'&&(available||!row.attached)||manual)adjustments.push(['void',card?'Cancel reader payment':'Void mistaken entry']);
+  if(row.status==='paid'&&(!card||!row.items.length))adjustments.push(['correct',card?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
    <p>Operator · ${e(row.operator)}<br>Fee · ${row.fee==null?'Pending':money(row.fee)}<br>
     Reference · ${e(row.reference||'None')}${row.refundId?'<br>Refund · '+e(row.refundId):''}</p>
    ${['void','pending'].includes(row.status)?'':button('receipt','Share or save receipt')}
-   ${card&&row.status!=='void'?button('sync','Reconcile with Stripe'):''}
-   ${row.retryRefund?button('retry-refund','Retry same refund'):''}
+   ${card&&row.status!=='void'?(available?button('sync','Reconcile with Stripe'):'<p>Connect the matching Stripe environment to reconcile or refund this payment.</p>'):''}
+   ${available&&row.retryRefund?button('retry-refund','Retry same refund'):''}
    ${adjustments.map(([key,title])=>`<details><summary>${title}</summary>
     <form class="pos-stack" data-adjust="${key}">
     ${key==='correct'?`<label>Category<select name="kind"><option value="purchase">Purchase</option>
@@ -393,7 +418,7 @@
   });
  });
  panel.addEventListener('change',({target})=>{
-  if(target.id==='posFund'){fund=info.funds.find(f=>f.id===target.value);fresh();}
+  if(target.id==='posFund'){fund=info.funds.find(f=>f.id===target.value);fresh(remembered());}
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });

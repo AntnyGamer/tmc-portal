@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {isPreview}=require('./deployment-env');
-const {check,id,field,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout}=require('./pos-store');
+const {check,id,field,transferId,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createTerminal,stripeRequest}=require('./pos-terminal');
 
 function reportFilter(query){
@@ -55,13 +55,14 @@ async function exportLedger(pool,req,res){
   [header.join(','),...rows.map(row=>keys.map(k=>csvCell(row[k])).join(','))].join('\r\n')+'\r\n');
 }
 
-async function adjust(db,user,body){
+async function adjust(db,user,body,terminal){
  const row=await findSale(db,body.id,user,true);
  const {action}=body,reason=field(body.reason,300);
  check(!/(?:\d[ -]?){13,19}/.test(reason),'Keep payment numbers out of the reason.');
  const manager=allowed(user,'fundraisers');
  check(manager||action==='void'&&row.method==='card'&&row.status==='pending','Manager access required.',403);
- check(row.revision===body.revision||!manager&&action==='void'||action==='refund'&&row.status==='refund_pending'&&row.refund_key,
+ if(row.method==='card'&&(action==='refund'||action==='void'&&row.reference))terminal().checkMode(row);
+ check(row.revision===body.revision||action==='refund'&&row.status==='refund_pending'&&row.refund_key,
   'This payment changed. Refresh and check the updated status.',409);
  let sql,params=[],detail=reason;
  if(action==='correct'){
@@ -76,7 +77,7 @@ async function adjust(db,user,body){
    await audit(db,row,user,'Cancellation requested',reason);
    return row;
   }
-  sql="status='void'";
+  sql="status='void',fee=0";
  }else if(action==='refund'){
   if(row.status==='refund_pending'&&row.refund_key)return row;
   check(['paid','partial'].includes(row.status),'Payment cannot be refunded.',409);
@@ -85,8 +86,8 @@ async function adjust(db,user,body){
   }else{
    check(body.confirmed===true,'Confirm the money has been returned.');
    sql="status='refunded',refunded=amount,refund_id=$2";
-   const ref=row.method==='cash'?null:field(body.reference,80);
-   if(ref)check(/^[\w.-]{3,80}$/.test(ref)&&!/^\d{13,19}$/.test(ref),'Enter the refund confirmation ID only.');
+   const ref=row.method==='cash'?null:transferId(body.reference);
+   if(ref)check(ref.toLowerCase()!==row.reference.toLowerCase(),'Enter the return transfer ID, distinct from the original payment.');
    params=[ref];
   }
  }else check(false,'Unknown action.');
@@ -110,10 +111,20 @@ function registerPos(app,{pool,access,permissionWrite,config}){
   return terminal;
  }
  const cardMode=!config?'disabled':config.live?'live':'sandbox';
- const summary=row=>({...receipt(row),declined:row.declined,revision:row.revision,attached:!!row.reference});
+ const summary=row=>({...receipt(row),declined:row.declined,ready:row.ready,processing:row.processing,revision:row.revision,attached:!!row.reference});
+ // Any path that can prompt the reader must honor current register access,
+ // including a replay of a previously authorized checkout.
+ async function authorizeReader(req,row){
+  card().checkMode(row);
+  if(row.status!=='pending')return;
+  check(row.reader===config.reader,'Reader settings changed. Check or cancel this payment.',409);
+  const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[row.fundraiser]);
+  check(fund&&canSell(req.user,fund)&&fund.config.methods.includes('card'),'Card payments are closed. Check or cancel this payment.',403);
+ }
  app.get('/api/pos/register',...operate,async(req,res)=>{
   const funds=await pool.query('SELECT * FROM pos_fundraisers WHERE active ORDER BY name,id');
-  const {rows:[pending]}=await pool.query("SELECT * FROM pos_sales WHERE operator_id=$1 AND status='pending' ORDER BY created_at DESC LIMIT 1",[req.user.personId]);
+  const {rows:[pending]}=await pool.query("SELECT * FROM pos_sales WHERE operator_id=$1 AND status='pending' AND reader=$2 AND sandbox=$3 LIMIT 1",
+   [req.user.personId,config?.reader,!config?.live]);
   res.json({funds:funds.rows.filter(f=>canSell(req.user,f)).map(f=>catalog(f,config)),cardMode,preview:isPreview(),pending:pending&&summary(pending)});
  });
  app.get('/api/pos/fundraisers',...manage,async(req,res)=>{
@@ -138,8 +149,9 @@ function registerPos(app,{pool,access,permissionWrite,config}){
  });
  app.post('/api/pos/checkout',...operate,async(req,res)=>{
   const row=await write(req,db=>checkout(db,req.user,req.body??{},config));
-  const sale=row.method==='card'&&row.status==='pending'?await stripeRequest(()=>card().start(row)):row;
-  res.json(summary(sale));
+  if(row.method!=='card'||row.status!=='pending')return res.json(summary(row));
+  await authorizeReader(req,row);
+  res.json(summary(await stripeRequest(()=>card().start(row))));
  });
  app.get('/api/pos/sales/:id',...operate,async(req,res)=>{
   const row=await findSale(pool,req.params.id,req.user);
@@ -149,20 +161,23 @@ function registerPos(app,{pool,access,permissionWrite,config}){
  });
  app.post('/api/pos/sales/:id/resume',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);
-  if(sale.status==='pending'){
-   const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[sale.fundraiser]);
-   check(fund&&canSell(req.user,fund)&&fund.config.methods.includes('card'),'Card payments are closed. Check or cancel this payment.',403);
-  }
-  res.json(summary(await stripeRequest(()=>card().start(sale))));
+  await authorizeReader(req,sale);
+  res.json(summary(await stripeRequest(()=>card().start(sale,true))));
  });
  app.post('/api/pos/sales/:id/check',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);
   const simulate=req.body?.simulate===true;
+  if(simulate)await authorizeReader(req,sale);
   const row=await stripeRequest(()=>simulate?card().simulate(sale):card().sync(sale));
   res.json(summary(row));
  });
  app.post('/api/pos/adjust',...operate,async(req,res)=>{
-  let row=await write(req,db=>adjust(db,req.user,req.body??{}));
+  let row;
+  try{row=await write(req,db=>adjust(db,req.user,req.body??{},card));}
+  catch(error){
+   if(error.code==='23505'&&error.constraint==='pos_transfer_refund')check(false,'That refund reference has already been recorded.',409);
+   throw error;
+  }
   if(row.method==='card'&&req.body.action==='refund')row=await stripeRequest(()=>card().refund(row));
   if(row.method==='card'&&req.body.action==='void'&&row.status==='pending')row=await stripeRequest(()=>card().cancel(row));
   res.json(summary(row));

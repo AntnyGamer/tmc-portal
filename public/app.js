@@ -4388,7 +4388,7 @@ function showFinderResults(){
   results.append(button);
  }
  for(const [key,link] of portalLinks){
-  if(!link.hidden&&key!=='more'&&key!=='resources')add(portalPages[key],()=>{if(!link.hidden)link.click();});
+  if(!link.hidden&&key!=='more')add(key==='resources'?'Saved files':portalPages[key],()=>{if(!link.hidden)link.click();});
  }
  for(const tab of settingsTabs){
   if(tab.closest('[hidden]'))continue;
