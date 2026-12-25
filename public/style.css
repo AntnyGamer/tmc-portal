@@ -1872,7 +1872,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel h4{margin-top:14px}
 #posPanel .pos-heading{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:0 0 12px;border-bottom:1px solid var(--portal-line);margin-bottom:16px}
 #posPanel .pos-heading h2{font-size:21px;flex:1}
-#posTitle .tmc-wordmark{letter-spacing:.1em;font-weight:800}
 #posPanel #posError:not(:empty){margin:12px 0;padding:10px;background:var(--status-neg-bg);color:var(--status-neg)}
 #posPanel :is(button,summary){touch-action:manipulation;cursor:pointer}
 #posPanel button:disabled{opacity:.5;cursor:default}

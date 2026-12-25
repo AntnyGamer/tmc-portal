@@ -62,7 +62,7 @@
  function layout(title,html,tools=''){
   const register=page==='pos';
   panel.innerHTML=`<header class="pos-heading">
-   ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"')+'<img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="36" height="36" alt="The Moral Coalition">':''}<h2 id="posTitle" tabindex="-1">${title==='TMC Register'?'<span class="tmc-wordmark">TMC</span> Register':e(title)}</h2>${tools}
+   ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"')+'<img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="36" height="36" alt="The Moral Coalition">':''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
   $('posTitle').focus({preventScroll:true});
