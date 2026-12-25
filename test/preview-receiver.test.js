@@ -38,6 +38,15 @@ test('preview receiver trusts only the protected default-branch workflow',()=>{
  const claims=verifyToken(token(),jwks,now);
  assert.deepEqual(authorize(claims),{runId:123456789,runAttempt:1});
  assert.deepEqual(authorize({...claims,event_name:'push'}),{runId:123456789,runAttempt:1});
+ const ownerPreview={repository_visibility:'public',actor_id:'79328760',runner_environment:'github-hosted'};
+ const publicClaims=overrides=>verifyToken(token({...ownerPreview,...overrides}),jwks,now);
+ assert.deepEqual(authorize(publicClaims()),{runId:123456789,runAttempt:1});
+ for(const invalid of [{actor_id:'1'},{actor_id:undefined},{repository_owner_id:'1'},{repository_id:'1'},
+  {runner_environment:'self-hosted'},{event_name:'push'},{event_name:'pull_request'},{repository_visibility:'internal'}]){
+  assert.throws(()=>publicClaims(invalid),/not from the preview repository/);
+ }
+ assert.throws(()=>authorize(publicClaims({ref:'refs/heads/other'})),/trusted preview workflow/);
+ assert.throws(()=>authorize(publicClaims({workflow_ref:'AntnyGamer/tmc-portal/.github/workflows/test.yml@refs/heads/main'})),/trusted preview workflow/);
  assert.throws(()=>authorize({...claims,event_name:'pull_request'}),/trusted preview workflow/);
  assert.throws(()=>authorize({...claims,ref:'refs/heads/attacker'}),/trusted preview workflow/);
  assert.throws(()=>authorize({...claims,workflow_ref:'attacker/.github/workflows/preview-build.yml@refs/heads/main'}),

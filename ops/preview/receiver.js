@@ -41,8 +41,12 @@ function verifyToken(token,jwks,now=Math.floor(Date.now()/1000)){
  if(!Number.isInteger(claims.exp)||!Number.isInteger(claims.iat)||!Number.isInteger(claims.nbf)||
   claims.exp<=now||claims.iat>now+60||claims.nbf>now+60||claims.exp-claims.iat>600)
   throw Error('Expired or invalid token.');
+ // Public previews must originate from the owner's GitHub-hosted PR workflow.
+ // The trusted workflow path and main ref are checked by authorize() below.
+ const publicPreview=claims.repository_visibility==='public'&&String(claims.actor_id)===OWNER_ID&&
+  claims.event_name==='pull_request_target'&&claims.runner_environment==='github-hosted';
  if(claims.repository!==REPOSITORY||String(claims.repository_id)!==REPOSITORY_ID||
-  String(claims.repository_owner_id)!==OWNER_ID||claims.repository_visibility!=='private')
+  String(claims.repository_owner_id)!==OWNER_ID||(claims.repository_visibility!=='private'&&!publicPreview))
   throw Error('Token is not from the preview repository.');
  if(typeof claims.run_id!=='string'||!/^[1-9]\d{0,15}$/.test(claims.run_id)||
   !Number.isSafeInteger(Number(claims.run_id))||
