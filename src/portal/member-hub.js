@@ -33,7 +33,7 @@ function registerMemberHub(app, dependencies) {
  app.get('/api/hub/dashboard', ...member, async (req,res) => {
   const user = req.user;
   const now = new Date();
-  const [events,opportunities,{rows:[onboarding]},recap,pendingApplicationCount] = await Promise.all([
+  const [upcoming,opportunities,{rows:[onboarding]},recap,pendingApplicationCount] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
    listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
    pool.query(`WITH visit AS (
@@ -48,7 +48,11 @@ function registerMemberHub(app, dependencies) {
     ? pool.query("SELECT count(*)::int AS count FROM membership_applications WHERE status='pending'").then(({rows:[row]})=>row.count)
     : null
   ]);
-  res.json({events,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
+  // Keep the event list compact. Only the featured event needs a venue and introduction.
+  const events=upcoming.map(({id,title,mode,starts_at,deadline,event_tag,response})=>({id,title,mode,starts_at,deadline,event_tag,response}));
+  const first=upcoming[0];
+  const nextEvent=first&&{id:first.id,ends_at:first.ends_at,location:first.location,summary:first.summary};
+  res.json({events,nextEvent,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
    ...(pendingApplicationCount!==null?{pendingApplicationCount}:{})});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {

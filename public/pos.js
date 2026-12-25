@@ -2,6 +2,20 @@
 (()=>{
  const panel=$('posPanel'),e=escapeHtml;
  const names={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const symbol={
+  cash:'M2 5h20v14H2zM12 9a3 3 0 100 6 3 3 0 000-6M5 12h.1M19 12h.1',
+  card:'M2 5h20v14H2zM2 10h20M6 15h3',
+  zelle:'M6 7h12L6 17h12m-6-10V3m0 14v4',
+  cashapp:'M17 7c-2-3-10-2-10 2 0 5 10 1 10 6 0 4-8 5-11 2M12 5V2m0 20v-3',
+  back:'M20 12H4m7-7-7 7 7 7',
+  manage:'M4 6h10m4 0h2M4 12h2m4 0h10M4 18h8m4 0h4M14 4h4v4h-4zM6 10h4v4H6zM12 16h4v4h-4z',
+  edit:'m4 16 12-12 4 4L8 20l-5 1zM14 6l4 4',
+  plus:'M12 5v14M5 12h14',
+  filter:'M3 4h18l-7 8v6l-4 2v-8z',
+  export:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  register:'M4 15h16l2 6H2zM6 15V3h12v12M9 7h6m-6 4h1m4 0h1'
+ };
+ const icon=key=>'<svg class="tmc-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"><path d="'+symbol[key]+'"/></svg>';
  const states={paid:'Paid',pending:'Awaiting payment',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
  const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
  const money=n=>dollars.format(n/100);
@@ -48,7 +62,7 @@
  function layout(title,html,tools=''){
   const register=page==='pos';
   panel.innerHTML=`<header class="pos-heading">
-   ${register?button('exit','← Portal','text-btn'):''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
+   ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"')+'<img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="36" height="36" alt="The Moral Coalition">':''}<h2 id="posTitle" tabindex="-1">${title==='TMC Register'?'<span class="tmc-wordmark">TMC</span> Register':e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
   $('posTitle').focus({preventScroll:true});
@@ -100,7 +114,7 @@
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode · No real payment</p>';
  function register(){
-  const manage=canManage()?button('manage','Manage'):'';
+  const manage=canManage()?button('manage',icon('manage'),'small-btn','aria-label="Manage fundraisers" title="Manage fundraisers"'):'';
   if(!fund){
    layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh'),manage);
    return;
@@ -120,7 +134,7 @@
     </div>
     <div class="pos-stack">
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
-     <div class="pos-pay">${fund.methods.map(k=>button('method',names[k]+(k==='card'&&info.cardMode==='sandbox'?' · Test':''),'primary','data-method="'+k+'"')).join('')}</div>
+     <div class="pos-pay">${fund.methods.map(k=>button('method',icon(k)+names[k]+(k==='card'&&info.cardMode==='sandbox'?' · Test':''),'primary','data-method="'+k+'"')).join('')}</div>
      ${fund.methods.length?'':'<p>No available payment methods. Ask a manager to check configuration.</p>'}
     </div>
    </div>`,manage);
@@ -160,8 +174,8 @@
      <label>Payment confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
      <p>Verify the amount in TMC’s ${names[method]} account before confirming.</p>`:
     '<p>Send the amount, then wait for the reader prompt.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':'Confirm '+names[method]+' received'}</button>
-    ${button('back','Edit amount')}
+    <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
+    ${button('back',icon('back')+'Edit amount')}
    </form>`);
   if(method==='cash')change();
  }
@@ -269,13 +283,19 @@
  function overview(){
   const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.name)}</strong>
    <small>${f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
-   ${button('edit','Edit','small-btn','data-id="'+f.id+'"')}</div>`).join('');
+   ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="Edit fundraiser" data-id="'+f.id+'"')}</div>`).join('');
+  const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
-   <div class="pos-line"><h3>Register setup</h3>${button('edit','New fundraiser','primary')}</div>
-   <div>${funds||'<p>Create a fundraiser to start accepting payments.</p>'}</div>
-   <div class="pos-line"><h3>Transactions</h3>${button('export','Ledger CSV')}</div>
-   <form class="pos-filters" id="posFilters">
+   <section class="pos-fund-list">
+    <div class="pos-line"><h3>Register setup</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
+    <div>${funds||'<p>Create a fundraiser to start accepting payments.</p>'}</div>
+   </section>
+   <section class="pos-report-block">
+   <div class="pos-line"><h3>Transactions</h3>
+    ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
+    ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
+   <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
     <label>Fundraiser<select name="fundraiser"><option value="">All fundraisers</option>
     ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.name)+'</option>').join('')}</select></label>
     <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
@@ -284,7 +304,8 @@
     <button class="primary" type="submit">Apply</button>
    </form>
    <div id="posReport" aria-live="polite"></div>
-  </div>`,button('register','Open register'));
+   </section>
+  </div>`,button('register',icon('register')+'Open register','primary'));
   return report();
  }
  function productRow(product){
@@ -346,7 +367,9 @@
   if(current!==epoch)return;
   const sum={gross:0,fees:0,refunds:0,net:0,unsettled:0,pending:0,count:0};
   for(const t of data.totals)for(const key in sum)sum[key]+=Number(t[key]);
+  const scope=[info.funds.find(f=>f.id===filters.fundraiser)?.name,filters.from&&'From '+filters.from,filters.to&&'Through '+filters.to].filter(Boolean);
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
+   ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
@@ -355,7 +378,7 @@
    </details>
    <div class="pos-history">${data.rows.map(row=>`<button type="button" class="pos-line" data-pos="detail" data-id="${row.id}">
      <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}</small></span>
-     <span>${names[row.method]} · ${row.kind}<small>${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p>No payments match these filters.</p>'}</div>
+     <span>${names[row.method]} · ${row.kind}<small class="sale-state sale-${row.status}">${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p>No payments match these filters.</p>'}</div>
    <div class="pos-line">${filters.page?button('previous','Previous'):''}${data.more?button('next','Next'):''}</div>`;
  }
  async function exportLedger(){
@@ -459,6 +482,9 @@
      $('posProducts').lastElementChild.querySelector('input').focus();return;
     case 'overview':return overview();
     case 'previous':case 'next':filters.page+=action==='next'?1:-1;return report();
+    case 'filters':
+     $('posFilters').hidden=!$('posFilters').hidden;
+     control.setAttribute('aria-expanded',String(!$('posFilters').hidden));return;
     case 'export':return exportLedger();
     case 'detail':return detail(id);
     case 'sync':

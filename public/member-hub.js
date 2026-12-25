@@ -168,8 +168,8 @@
    badge.classList.toggle('hidden',!label);
   }
  }
- function dashboardRow(action,title,id,caption,badges='') {
-  return `<button class="hub-dashboard-row" type="button" data-hub="${action}" data-item="${esc(id)}">
+ function dashboardRow(action,title,id,caption,badges='',late=false) {
+  return `<button class="hub-dashboard-row${late?' late':''}" type="button" data-hub="${action}" data-item="${esc(id)}">
    <strong${badges?' class="hub-event-title-row"':''}>${badges?'<span class="hub-event-title">'+esc(title)+'</span>'+badges:esc(title)}</strong><span>${esc(caption)}</span></button>`;
  }
 
@@ -197,15 +197,45 @@
   return task.status==='future'?'Future assignment':'Ready to work on';
  }
 
+ function clockLabel(value){
+  return (preferredTimeFormatters||timeFormatters)[displaySettings.timeFormat].format(new Date(value));
+ }
+ function timeRange(item){
+  if(!item.starts_at)return '';
+  const end=item.ends_at;
+  const until=end&&(dateString(item.starts_at)===dateString(end)?clockLabel(end):dateTimeString(end));
+  return clockLabel(item.starts_at)+(until?' – '+until:'');
+ }
  function renderDashboardPriority(){
-  const event=dashboard?.events?.[0];
-  const upcoming=requiredAnnouncement
-   ? dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required')
-   : nextAssignment?dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,assignmentCaption(nextAssignment))
-   : event?dashboardRow('events',event.title,event.id,eventDateRange(event.starts_at,event.ends_at)):'';
-  $('hubPriority').hidden=!upcoming;
-  $('hubPriorityTitle').textContent=requiredAnnouncement?'Needs attention':'Up next';
-  cardList($('hubPriorityAction'),upcoming);
+  if(!authenticated())return;
+  const today=dateString(new Date().toISOString());
+  const events=(dashboard?.events||[]).filter(item=>item.response!=='declined'&&item.starts_at&&
+   (dateString(item.starts_at)===today||Date.parse(item.starts_at)<=Date.now()&&Date.parse(item.ends_at)>Date.now()));
+  const tasks=tasksFor(state.personId,'current').filter(task=>dateString(task.due_at||task.due_date)===today);
+  const agenda=[
+   ...events.map(event=>({at:Date.parse(event.starts_at),row:dashboardRow('events',event.title,event.id,timeRange(event))})),
+   ...tasks.map(task=>({at:Date.parse(task.due_at)||Infinity,row:dashboardRow('task-workspace',task.title,task.id,task.due_at?'Due '+clockLabel(task.due_at):'Due today')}))
+  ].sort((a,b)=>a.at-b.at);
+  const rows=agenda.slice(0,4).map(entry=>entry.row);
+  if(requiredAnnouncement)rows.unshift(dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required'));
+  if(nextAssignment&&!tasks.includes(nextAssignment)&&(!agenda.length||overdueAt()(nextAssignment))){
+   rows.unshift(dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,overdueAt()(nextAssignment)?'Overdue':'Next assignment · '+assignmentCaption(nextAssignment)));
+  }
+  if(!agenda.length&&dashboard)rows.unshift('<p class="day-clear">No events or deadlines today.</p>');
+  if(agenda.length>4)rows.push('<details><summary>Show '+(agenda.length-4)+' more today</summary>'+agenda.slice(4).map(entry=>entry.row).join('')+'</details>');
+  $('hubPriority').hidden=false;
+  cardList($('hubPriorityAction'),rows.join(''),'Loading today’s schedule…');
+ }
+ function featuredEvent(item){
+  if(!item)return '';
+  const symbols={date:'M4 4h16v17H4zM4 9h16M8 2v4m8-4v4',time:'M12 2a10 10 0 100 20 10 10 0 000-20ZM12 6v6l4 2',place:'M12 22S4 15 4 10a8 8 0 0116 0c0 5-8 12-8 12ZM12 7a3 3 0 100 6 3 3 0 000-6Z'};
+  const line=(icon,label)=>label?'<span class="event-line"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+symbols[icon]+'"/></svg>'+esc(label)+'</span>':'';
+  const date=item.starts_at?dateString(item.starts_at):'';
+  return '<button type="button" class="hub-dashboard-row" data-hub="events" data-item="'+esc(item.id)+'">'+
+   '<strong>'+esc(item.title)+'</strong><span class="event-flags">'+eventBadges(item)+(item.response==='going'?'<span>Going</span>':'')+'</span>'+
+   '<span class="event-times">'+line('date',date)+line('time',timeRange(item))+line('place',item.location||modes[item.mode])+'</span>'+
+   '<span class="view-event">View event</span>'+
+   (item.summary?'<span class="event-intro">'+esc(item.summary)+'</span>':'')+'</button>';
  }
 
  function renderApplicationCount(){
@@ -228,9 +258,11 @@
  function renderDashboard() {
   renderApplicationCount();
   if (!authenticated()) return;
-  $('homeDate').textContent=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:displaySettings.timeZone==='auto'?undefined:displaySettings.timeZone}).format(new Date());
-  const greeting = state.personName?.trim().split(/\s+/)[0];
-  const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
+  const zone=displayZone(),now=new Date();
+  $('homeDate').textContent=new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:zone}).format(now);
+  const hour=Number(new Intl.DateTimeFormat('en-US',{hour:'numeric',hourCycle:'h23',timeZone:zone}).format(now));
+  const name=state.personName?.trim().split(/\s+/)[0];
+  const welcome='Good '+(hour<12?'morning':hour<18?'afternoon':'evening')+(name?', '+name:'')+'!';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
   const assigned=[...tasksFor(state.personId,'current'),...tasksFor(state.personId,'future')];
   const ranked=[];
@@ -246,7 +278,12 @@
    ranked.splice(index,0,entry);
    if(ranked.length>3)ranked.pop();
   }
-  const html = ranked.map(({task})=>dashboardRow('task',task.title,task.id,assignmentCaption(task))).join('');
+  const late=overdueAt(),today=dateString(now.toISOString());
+  const html = ranked.map(({task})=>{
+   const due=task.due_at||task.due_date;
+   const label=late(task)?'Overdue':due&&dateString(due)===today?'Due today':due?'Due '+dateString(due):assignmentCaption(task);
+   return dashboardRow('task',task.title,task.id,label,'',late(task));
+  }).join('');
   cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
   nextAssignment=next?.task??null;
   renderDashboardPriority();
@@ -255,8 +292,7 @@
   const progress=dashboard.onboarding?setupProgress(dashboard.onboardingCompleted??0):'';
   if($('hubDashboardSetupCount').textContent!==progress)$('hubDashboardSetupCount').textContent=progress;
   $('hubDashboardSetupProgress').value=dashboard.onboardingCompleted??0;
-  cardList($('hubEvents'),dashboard.events.slice(0,3).map(item=>dashboardRow('events',item.title,item.id,
-   eventDateRange(item.starts_at,item.ends_at)+(item.response==='going'?' · Going':''),eventBadges(item))).join(''),'No upcoming events are scheduled.');
+  cardList($('hubEvents'),featuredEvent(dashboard.events[0]),'No upcoming events are scheduled.');
   updateEventUrgency($('hubEvents'));
   cardList($('hubVolunteer'),dashboard.opportunities.slice(0,3).map(item=>dashboardRow('opportunities',item.title,item.id,
    (labels[item.response] || opportunityDeadline(item.deadline))+' · '+modes[item.mode])).join(''),'No opportunities are listed right now.');
@@ -271,6 +307,7 @@
   try {
    const result = await pending;
    if (version!==sessionVersion || dashboardPending!==pending) return;
+   if(result.nextEvent&&result.events[0]?.id===result.nextEvent.id)Object.assign(result.events[0],result.nextEvent);
    dashboard = result;
    renderDashboard();
    if(result.recap&&location.pathname==='/'&&!location.hash&&!document.querySelector('dialog[open]'))showRecap(result.recap,true);

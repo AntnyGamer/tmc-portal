@@ -226,7 +226,8 @@ async function lockedEditableActivity(db, actor, id, kind) {
 async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false, calendar = false, review = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
  const fields = calendar ? 'a.id::text,a.title,a.location,a.starts_at,a.ends_at,a.updated_at,a.revision,a.archived_at,a.published' :
-  summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response' :
+  summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response'+
+   (kind==='event'?',a.ends_at,a.location,left(a.description,180) AS summary':'') :
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
   a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,

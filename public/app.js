@@ -29,6 +29,19 @@ const landingPages=["home","tasks","events","opportunities","announcements","lib
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+const compactNav=$('compactNav');
+function setCompactNav(compact){
+ $('portalSidebar').classList.toggle('compact',compact);
+ compactNav.setAttribute('aria-pressed',String(compact));
+ compactNav.title=compact?'Expand sidebar':'Collapse sidebar';
+}
+for(const item of $('portalSidebar').querySelectorAll('.portal-nav-item,summary'))item.title=item.textContent.trim();
+try{setCompactNav(localStorage.getItem('tmc-compact-nav')==='1');}catch{}
+compactNav.onclick=()=>{
+ const compact=compactNav.getAttribute('aria-pressed')!=='true';
+ setCompactNav(compact);
+ try{localStorage.setItem('tmc-compact-nav',compact?'1':'0');}catch{}
+};
 const mobileNavigation=document.querySelector('.portal-mobile-nav');
 const mobileLinks=new Map([...mobileNavigation.querySelectorAll('a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const resourceViewLinks=$('resourceViewLinks');
@@ -121,6 +134,7 @@ function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
  $('portalAvatar').textContent=nameInitials(name);
+ $('accountMenuButton').setAttribute('aria-label','Account menu for '+nameInitials(name));
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
  for(const item of $('app').querySelectorAll('[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
@@ -581,6 +595,7 @@ function clearPrivateData(){
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm','emailForm','settingsForm','deactivateForm','changePasswordForm'])$(id).reset();
  for(const id of ['resourcesPath','donationGrid','donationTab','notificationsList','leaders','archivedTasks','activityEntries','trashEntries','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['resourcesScope','donationEdit','overviewError','clearPeopleSearch','notificationsFooter','loadNotificationsMore','notificationBadge','personalProfile','loadArchiveMore','loadActivityMore','activityToggle','overdueFilter','trashToggle','loadTrashMore','adminTools','downloadBackup','notice','emailPendingNotice'])$(id).classList.add('hidden');
+ $('accountMenuButton').setAttribute('aria-label','Account menu');
  for(const id of ['pushMessage','installHomeInstructions','resourcePreviewMessage','resourcesMessage','donationMessage','notificationsHistoryError','notificationBadge','portalPersonName','portalPersonRole','portalAvatar','signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice','emailMessage','changePasswordMessage','settingsMessage','deactivateMessage','emailPendingMessage'])$(id).textContent='';
 }
 function setChangePasswordDisabled(disabled){
@@ -3951,6 +3966,7 @@ function openMyTasks(upcoming=false){
 }
 $('shortcutTasks').addEventListener('click',()=>openMyTasks());
 $('clearTaskWindow').onclick=()=>openMyTasks();
+$('showDeadlines').onclick=()=>openMyTasks(true);
 $('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
 for(const [card,shortcut] of [
  ['dashboardCurrentCard','shortcutTasks'],
@@ -4051,7 +4067,7 @@ const tourDialog=$('portalTourDialog');
 const tourSteps=[
  {id:'welcome',title:'Welcome to The Moral Coalition',copy:'The Moral Coalition is a youth-led organization grounded in Christian faith, fidelity, and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
  {id:'organization',title:'Meet your organization',copy:'The Board governs The Moral Coalition. Officers lead their teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
- {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
+ {id:'home',target:'#hubAssignments',fallback:'#hubWelcome',title:'Your dashboard',copy:'See your schedule, deadlines and updates. Select View all under My assignments to see all your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part. You can also submit your own.'},

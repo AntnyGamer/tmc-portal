@@ -6,17 +6,18 @@
  <meta name="theme-color" content="#ffffff">
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-title" content="TMC Portal">
+ <link rel="preload" as="font" type="font/woff2" href="/assets/jakarta-latin.woff2" crossorigin>
  <link rel="manifest" href="/manifest.webmanifest">
  <link rel="apple-touch-icon" href="/assets/tmc-app-192.png">
  <meta name="description" content="The Moral Coalition member portal for authorized leaders, members, and volunteers.">
  <meta name="robots" content="noindex,nofollow">
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
- <link rel="stylesheet" href="/assets/style.d1732ddfe9f5.css">
- <script defer src="/assets/app.9706b43328f0.js"></script>
+ <link rel="stylesheet" href="/assets/style.da6f43a0a108.css">
+ <script defer src="/assets/app.9ed06ddf7c43.js"></script>
  <script defer src="/content-features.js?v=5d6721b84bc1"></script>
- <script defer src="/member-hub.js?v=abbce8fc9262"></script>
- <script defer src="/pos.js?v=b39a2b21ae6b"></script>
+ <script defer src="/member-hub.js?v=a26460dd2fc2"></script>
+ <script defer src="/pos.js?v=cc3d57ff1aed"></script>
  <script defer src="/website-management.js?v=8f2697dd2542"></script>
 </head>
 <body>
@@ -122,58 +123,65 @@
  </main>
  <div id="app" class="hidden" data-page="home">
   <nav aria-label="Skip navigation"><a id="portalSkipLink" class="skip-link" href="#portalWorkspace">Skip to main content</a></nav>
-  <aside class="portal-sidebar" aria-label="Main navigation">
- <div class="portal-sidebar-brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="42" height="42" alt=""><div><strong>The Moral Coalition</strong><span>Member portal</span></div></div>
+  <aside id="portalSidebar" class="portal-sidebar" aria-label="Main navigation">
+ <div class="portal-sidebar-brand"><img src="/assets/tmc-logo-148.9a8fe5ff0b2f.webp" width="58" height="58" alt=""><div><strong>TMC</strong><span>The Moral Coalition</span></div></div>
  <nav class="portal-nav" aria-label="Portal navigation">
- <a href="/" class="portal-nav-item" data-page-link="home" data-portal-action="home" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg><span>Home</span></a>
+ <a href="/" class="portal-nav-item" data-page-link="home" data-portal-action="home" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3z"/></svg><span>Dashboard</span></a>
 <a href="/assignments" class="portal-nav-item" data-page-link="tasks" data-hub="tasks"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M7.5 12l1.5 1.5 3-3 M14 12h3 M7.5 17l1.5 1.5 3-3 M14 17h3"/></svg><span>Assignments</span></a>
 <a href="/events" class="portal-nav-item" data-page-link="events" data-hub="events"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></svg><span>Events</span></a>
 <a href="/announcements" class="portal-nav-item" data-page-link="announcements" data-hub="announcements"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l11-5v16L7 15H3z M7 15l2 5 M21 9v6"/></svg><span>Announcements</span></a>
 <a href="/resources" class="portal-nav-item" data-page-link="library" data-hub="library"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7l2 2h9v12H3z"/></svg><span>Resources</span></a>
 <a class="portal-nav-item" href="/pos" data-page-link="pos" data-portal-action="pos" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v11H5z M2 20l3-5h14l3 5z M9 8h6 M9 11h2"/></svg><span>Register</span></a>
- <details class="portal-nav-group"><summary>Community <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+ <details class="portal-nav-group"><summary><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a4 4 0 110 8 4 4 0 010-8ZM2 20v-1a5 5 0 015-5h4a5 5 0 015 5v1m0-16a4 4 0 010 8m2 2a5 5 0 014 5v1"/></svg><span>Community</span> <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/opportunities" class="portal-nav-item" data-page-link="opportunities" data-hub="opportunities"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l4-4 5 4 5-4 4 4-7 7h-4z M12 12l-3 3"/></svg><span>Get Involved</span></a>
 <a href="/polls-feedback" class="portal-nav-item" data-page-link="engagement" data-hub="engagement"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg><span>Polls & feedback</span></a>
 <a href="/recruitment" class="portal-nav-item" data-page-link="recruitment" data-hub="recruitment"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M3 21v-3a7 7 0 0 1 14 0v3 M20 9v6 M17 12h6"/></svg><span>Recruitment</span></a>
 <a href="/socials" class="portal-nav-item" data-page-link="socials" data-hub="socials"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 11l6-4 M9 13l6 4"/></svg><span>Socials</span></a>
  </details>
- <details class="portal-nav-group" data-membership-group><summary>Membership <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+ <details class="portal-nav-group" data-membership-group><summary><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6a2 2 0 012-2h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2ZM6 15c.5-2 5.5-2 6 0M9 8a2 2 0 100 4 2 2 0 000-4Zm6 2h4m-4 4h3"/></svg><span>Membership</span> <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/getting-started" class="portal-nav-item" data-page-link="onboarding" data-hub="onboarding"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4z M7 10l2 2 4-4 M7 16h10"/></svg><span>Getting started</span></a>
 <a href="/member-rules" class="portal-nav-item" data-page-link="rules" data-hub="rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 13-8.4 8.4a2.12 2.12 0 0 1-3-3L11 10 M16 16l6-6 M8 8l6-6 M9 7l8 8 M21 11l-8-8"/></svg><span>Member rules</span></a>
 <a href="/membership" class="portal-nav-item" data-page-link="profile" data-hub="profile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Membership history</span></a>
 <a href="/offers" class="portal-nav-item" data-page-link="offers" data-hub="offers"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor" stroke="none"/></svg><span>Member offers</span></a>
  </details>
- <details class="portal-nav-group" data-management-group><summary>Management <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+ <details class="portal-nav-group" data-management-group><summary><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>Management</span> <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/applications" class="portal-nav-item" data-page-link="applications" data-hub="applications" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span>Membership applications</span></a>
 <a href="/website-management" class="portal-nav-item" data-page-link="website" data-admin-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11"/></svg><span>Website management</span></a>
 <a href="/member-roster" class="portal-nav-item" data-page-link="roster" data-hub="roster" data-roster-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg><span>Member roster</span></a>
 <a class="portal-nav-item" href="/fundraisers" data-page-link="fundraisers" data-portal-action="fundraisers" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18M5 16v-5h3v5 M11 16V4h3v12 M17 16V8h3v8"/></svg><span>Fundraisers</span></a>
 <a id="donationLog" href="/donations" class="portal-nav-item" data-page-link="donations" data-portal-action="donations"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20 M17 6H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H6"/></svg><span>Donation log</span></a>
  </details>
- <details class="portal-nav-group"><summary>Account &amp; support <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
+ <details class="portal-nav-group"><summary><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 100 20 10 10 0 000-20ZM9 9a3 3 0 116 0c0 2-3 2.5-3 4.5m0 3h.01"/></svg><span>Account &amp; support</span> <svg class="ui-arrow arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></summary>
 <a href="/account" class="portal-nav-item" data-page-link="account" data-portal-action="account" data-personal-only hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Account overview</span></a>
-<a href="/notifications" class="portal-nav-item" data-page-link="notifications" data-portal-action="notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/></svg><span>Notifications</span></a>
-<a href="/settings" class="portal-nav-item" data-page-link="settings" data-portal-action="settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.53 4.81L10.19 2.67L13.81 2.67L14.47 4.81L15.33 5.17L17.31 4.12L19.88 6.69L18.83 8.67L19.19 9.53L21.33 10.19L21.33 13.81L19.19 14.47L18.83 15.33L19.88 17.31L17.31 19.88L15.33 18.83L14.47 19.19L13.81 21.33L10.19 21.33L9.53 19.19L8.67 18.83L6.69 19.88L4.12 17.31L5.17 15.33L4.81 14.47L2.67 13.81L2.67 10.19L4.81 9.53L5.17 8.67L4.12 6.69L6.69 4.12L8.67 5.17Z M15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0z"/></svg><span>Settings</span></a>
+
 <a href="mailto:themoralcoalition@gmail.com" class="portal-nav-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Email support</span></a>
 <a href="/diagnostics" class="portal-nav-item" data-page-link="diagnostics" data-hub="diagnostics"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H3z M8 21h8 M12 17v4 M6 11h3l2-4 2 7 2-3h3"/></svg><span>Diagnostics</span></a>
 <button type="button" class="portal-nav-item" data-page-link="signout" data-portal-action="signout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4"/></svg><span>Sign out</span></button>
  </details>
+ <div class="portal-nav-end">
+<a href="/notifications" class="portal-nav-item" data-page-link="notifications" data-portal-action="notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/></svg><span>Notifications</span></a>
+<a href="/settings" class="portal-nav-item" data-page-link="settings" data-portal-action="settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.53 4.81L10.19 2.67L13.81 2.67L14.47 4.81L15.33 5.17L17.31 4.12L19.88 6.69L18.83 8.67L19.19 9.53L21.33 10.19L21.33 13.81L19.19 14.47L18.83 15.33L19.88 17.31L17.31 19.88L15.33 18.83L14.47 19.19L13.81 21.33L10.19 21.33L9.53 19.19L8.67 18.83L6.69 19.88L4.12 17.31L5.17 15.33L4.81 14.47L2.67 13.81L2.67 10.19L4.81 9.53L5.17 8.67L4.12 6.69L6.69 4.12L8.67 5.17Z M15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0z"/></svg><span>Settings</span></a>
+ </div>
  </nav>
- <div class="portal-sidebar-footer"><div class="portal-sidebar-person"><span id="portalAvatar" aria-hidden="true">M</span><div><strong id="portalPersonName"></strong><small id="portalPersonRole"></small></div></div></div>
+ <button id="compactNav" type="button" aria-pressed="false" aria-label="Compact navigation" title="Collapse sidebar"><svg width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M9 4v16m8-11-3 3 3 3"/></svg></button>
  </aside>
   <header class="header">
    <div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" srcset="/assets/tmc-logo-74.3e213b97ea2f.webp 1x, /assets/tmc-logo-148.9a8fe5ff0b2f.webp 2x, /assets/tmc-logo-222.e0b7ce65176a.webp 3x" alt="The Moral Coalition flag logo" width="42" height="42"><div><strong>The Moral Coalition</strong><span>Portal</span></div></div>
+   <div class="home-heading"><h2 id="hubWelcome" tabindex="-1">Dashboard</h2><p>Your schedule and updates for today</p></div>
+   <button type="button" class="back-dashboard" data-portal-action="home">Dashboard</button>
    <h1 id="portalPageTitle" class="portal-page-title">Home</h1>
    <nav class="header-actions" aria-label="Account">
-    <button class="find-page" id="findPage" type="button" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg><span>Find a page</span> <kbd>Ctrl K</kbd></button>
+    <button class="home-calendar" type="button" data-hub="events" title="Open events"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 012-2h12a2 2 0 012 2v13a2 2 0 01-2 2H6a2 2 0 01-2-2ZM8 2v4m8-4v4M4 9h16M8 13h2m4 0h2m-8 4h2"/></svg><time id="homeDate"></time></button>
+    <button class="find-page" id="findPage" aria-label="Find a page" title="Find a page (Ctrl or ⌘ K)" type="button" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg><span>Find a page</span> <kbd>Ctrl K</kbd></button>
     <span id="signedInName" class="signed-in"></span>
     <div class="notifications-area" id="portalNotificationAnchor">
      <button id="notificationsButton" class="notification-button" type="button" aria-label="Notifications" aria-controls="notificationsPanel" aria-expanded="false" title="Notifications"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span id="notificationBadge" class="notification-badge hidden"></span></button>
      <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notifications"><div class="notifications-heading"><h2>Notifications</h2><button id="markNotificationsRead" class="inline-button" type="button">Mark all read</button><button id="closeNotifications" class="close" type="button" aria-label="Close notifications"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="notifications-body"><div id="notificationsList" class="notifications-list"></div><div id="notificationsFooter" class="notifications-footer hidden"><p id="notificationsHistoryError" class="error hidden" role="status"></p><button id="loadNotificationsMore" type="button" class="small-btn hidden">Show older notifications</button></div></div><button id="portalAllNotifications" type="button" data-portal-action="notifications">View all notifications</button></section>
     </div>
     <div class="account-menu-area">
-     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="2.5"/><path d="M6.5 18a5.7 5.7 0 0 1 11 0"/></svg></button>
+     <button id="accountMenuButton" class="account-menu-button" type="button" aria-label="Account menu" title="Account menu" aria-controls="accountMenu" aria-expanded="false"><span id="portalAvatar" aria-hidden="true">M</span><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
      <div id="accountMenu" class="account-menu hidden" role="group" aria-label="Account options">
+      <div class="account-identity"><strong id="portalPersonName"></strong><small id="portalPersonRole"></small></div>
       <a class="account-menu-item" href="/account" data-page-link="account" data-portal-action="account" data-personal-only hidden>Account overview</a>
       <a class="account-menu-item" href="/member-rules" data-page-link="rules" data-hub="rules">Member Rules</a>
       <button id="openSettings" class="account-menu-item" type="button">Settings</button>
@@ -184,45 +192,43 @@
   </header>
   <main class="content" id="portalWorkspace" tabindex="-1">
    <section id="hubHome" class="hub-home" aria-labelledby="hubWelcome">
-    <div class="hub-hero">
-     <div><time id="homeDate"></time><h2 id="hubWelcome" tabindex="-1">My dashboard</h2></div>
-     <button type="button" class="small-btn hub-card-button" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog">Membership card</button>
-    </div>
-    <section id="hubPriority" class="hub-panel hub-priority" aria-labelledby="hubPriorityTitle" hidden>
-     <h2 id="hubPriorityTitle">Up next</h2>
-     <div id="hubPriorityAction"></div>
-    </section>
-    <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
-    <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
-    <div class="dashboard-grid">
-     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current assignments</span></button>
-     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
-     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
-     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New files (last 7 days)</span></button>
-    </div>
-    <div id="dashboardNotice" class="dashboard-notice" hidden>
+    <div class="hub-home-grid">
+     <section id="hubPriority" class="hub-panel day-panel" aria-labelledby="hubPriorityTitle">
+      <header><h2 id="hubPriorityTitle"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 012-2h12a2 2 0 012 2v13a2 2 0 01-2 2H6a2 2 0 01-2-2ZM8 2v4m8-4v4M4 9h16M8 13h2m4 0h2m-8 4h2"/></svg>Today’s schedule</h2><button type="button" class="text-btn" aria-label="View upcoming deadlines" id="showDeadlines" title="View upcoming deadlines"><svg class="tmc-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button></header>
+      <div id="hubPriorityAction" class="schedule"></div>
+      <div id="dashboardNotice" class="dashboard-notice" hidden>
      <button type="button" class="text-btn" id="dashboardOverdue" hidden></button>
      <button type="button" class="text-btn" id="dashboardPending" hidden></button>
     </div>
-   </section>
-    <div class="hub-home-grid">
-     <section class="hub-panel" aria-labelledby="hubAssignmentsHeading">
-      <header><h2 id="hubAssignmentsHeading">My assignments</h2><button id="shortcutTasks" type="button" class="text-btn" aria-label="View all assignments" aria-controls="leaders">View all</button></header>
-      <div id="hubAssignments"></div>
      </section>
-     <section class="hub-panel" aria-labelledby="hubEventsHeading">
-      <header><h2 id="hubEventsHeading">Upcoming events</h2><button type="button" class="text-btn" data-hub="events" aria-label="View all events">View all</button></header>
+     <section class="hub-panel next-event" aria-labelledby="hubEventsHeading">
+      <header><h2 id="hubEventsHeading"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 012-2h12a2 2 0 012 2v13a2 2 0 01-2 2H6a2 2 0 01-2-2ZM8 2v4m8-4v4M4 9h16m-11 6 2 2 4-4"/></svg>Next event</h2><button type="button" class="text-btn" aria-label="View all events" data-hub="events" title="View all events"><svg class="tmc-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></header>
       <div id="hubEvents"></div>
      </section>
+     <section class="hub-panel" aria-labelledby="hubAssignmentsHeading">
+      <header><h2 id="hubAssignmentsHeading"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H5a2 2 0 00-2 2v13a2 2 0 002 2h13a2 2 0 002-2v-8M8 11l4 4L22 4"/></svg>My assignments</h2><button type="button" class="text-btn" aria-label="View all assignments" id="shortcutTasks" aria-controls="leaders" title="View all assignments"><svg class="tmc-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></header>
+      <div id="hubAssignments"></div>
+     </section>
      <section class="hub-panel" aria-labelledby="hubUpdatesHeading">
-      <header><h2 id="hubUpdatesHeading">Unread announcements</h2><button id="shortcutUpdates" type="button" class="text-btn" aria-label="View all announcements" aria-controls="announcementsDialog">View all</button></header>
+      <header><h2 id="hubUpdatesHeading"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9v6h4l13 5V4L7 9ZM8 9v6m-3 0 2 6h3l-2-6"/></svg>Announcements</h2><button type="button" class="text-btn" aria-label="View all announcements" id="shortcutUpdates" aria-controls="announcementsDialog" title="View all announcements"><svg class="tmc-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></header>
       <div id="hubUpdates"></div>
      </section>
-     <section class="hub-panel" aria-labelledby="hubVolunteerHeading">
-      <header><h2 id="hubVolunteerHeading">Get Involved</h2><button type="button" class="text-btn" data-hub="opportunities" aria-label="View all volunteer opportunities">View all</button></header>
-      <div id="hubVolunteer"></div>
-     </section>
     </div>
+
+    <section class="hub-panel quick-panel" aria-labelledby="quickTitle">
+     <header><h2 id="quickTitle"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 3.5 14H11l-1 8 10.5-12H13Z"/></svg>Quick actions</h2></header>
+     <div class="quick-grid">
+      <button type="button" class="small-btn" data-hub="card" aria-haspopup="dialog" aria-controls="membershipCardDialog"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6a2 2 0 012-2h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2ZM6 15c.5-2 5.5-2 6 0M9 8a2 2 0 100 4 2 2 0 000-4Zm6 2h4m-4 4h3"/></svg>Membership card</button>
+      <button type="button" class="small-btn" id="shortcutResources" aria-controls="resourcesDialog"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7V5a1 1 0 011-1h6l2 3h10a1 1 0 011 1v10a2 2 0 01-2 2H4a2 2 0 01-2-2ZM2 10h20"/></svg>Browse files</button>
+      <button type="button" class="small-btn" data-hub="opportunities"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21 3.5 12a5.5 5.5 0 018.5-7 5.5 5.5 0 018.5 7Z"/></svg>Get involved</button>
+      <button type="button" class="small-btn" data-page-link="pos" data-portal-action="pos" hidden><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h16l2 5H2zM6 16V4h12v12M9 8h6m-6 4h1m4 0h1"/></svg>Open register</button>
+      <button type="button" class="small-btn" id="quickPolls" data-hub="engagement"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m8 11V4m8 16v-7"/></svg>Polls &amp; feedback</button>
+     </div>
+    </section>
+    <section class="hub-panel volunteer-panel" aria-labelledby="hubVolunteerHeading">
+     <header><h2 id="hubVolunteerHeading"><svg class="tmc-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a4 4 0 110 8 4 4 0 010-8ZM2 20v-1a5 5 0 015-5h4a5 5 0 015 5v1m0-16a4 4 0 010 8m2 2a5 5 0 014 5v1"/></svg>Volunteer opportunities</h2><button type="button" class="text-btn" aria-label="View all volunteer opportunities" data-hub="opportunities" title="View all volunteer opportunities"><svg class="tmc-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></header>
+     <div id="hubVolunteer"></div>
+    </section>
     <section id="hubGettingStarted" class="hub-onboarding-tip hidden" aria-labelledby="gettingStartedTitle">
      <div><h2 id="gettingStartedTitle">Getting started</h2>
       <span id="hubDashboardSetupCount"></span><progress id="hubDashboardSetupProgress" tabindex="-1" value="0" max="5" aria-label="Checklist progress"></progress>
@@ -233,11 +239,20 @@
         <button type="button" class="text-btn hub-tool-card" data-hub="applications" data-admin-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg></span><span class="hub-tool-copy"><strong>Membership applications <span id="hubPendingApplications" class="hub-application-count" aria-hidden="true" hidden></span></strong><small>Review new applicants</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
         <button type="button" class="text-btn hub-tool-card" data-hub="roster" data-roster-only hidden><span class="hub-tool-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg></span><span class="hub-tool-copy"><strong>Member roster</strong><small>View member records</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
     </div>
-    <details class="home-tools"><summary>Member tools</summary>
+    <details class="home-tools"><summary>Activity &amp; member tools</summary>
+     <section id="memberDashboard" class="member-dashboard" aria-labelledby="dashboardTitle">
+    <div class="dashboard-heading"><h2 id="dashboardTitle">At a glance</h2></div>
+    <div class="dashboard-grid">
+     <button id="dashboardCurrentCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardCurrent">0</strong><span>Current assignments</span></button>
+     <button id="dashboardUpcomingCard" class="dashboard-metric" type="button" aria-controls="leaders"><strong id="dashboardUpcoming">0</strong><span>Upcoming deadlines</span></button>
+     <button id="dashboardUnreadCard" class="dashboard-metric" type="button" aria-controls="announcementsDialog"><strong id="dashboardUnread">—</strong><span>Unread announcements</span></button>
+     <button id="dashboardNewFilesCard" class="dashboard-metric" type="button" aria-controls="resourcesDialog"><strong id="dashboardNewFiles" title="Includes files in all nested member resource folders.">—</strong><span>New files (last 7 days)</span></button>
+    </div>
+
+   </section>
     <nav class="hub-utility" aria-labelledby="hubToolsHeading">
      <h2 class="sr-only" id="hubToolsHeading">Member tools</h2>
      <div class="hub-tool-grid">
-      <button type="button" class="text-btn hub-tool-card" id="shortcutResources" aria-controls="resourcesDialog"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span class="hub-tool-copy"><strong>Resources</strong><small>Browse shared files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="profile"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span><span class="hub-tool-copy"><strong>Membership history</strong><small>View your contributions</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="resources"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg></span><span class="hub-tool-copy"><strong>Saved files</strong><small>Your favorite files</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <button type="button" class="text-btn hub-tool-card" data-hub="engagement"><span class="hub-tool-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"/></svg></span><span class="hub-tool-copy"><strong>Polls &amp; feedback</strong><small>Vote and give feedback</small></span><svg class="hub-tool-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
