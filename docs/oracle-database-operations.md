@@ -137,7 +137,7 @@ root-managed path `/opt/tmc-node/current/bin`, not a versioned executable
 path. The production deployer checks that the actual runtime matches the
 approved commit's `.node-version` before installing its dependencies.
 
-For the initial migration, install the official Linux ARM64 distribution
+For a fresh host installation, install the official Linux ARM64 distribution
 matching `.node-version` side by side with the old runtime. Verify its
 signed SHA-256 manifest and `node --version`. Keep the installation and
 `/opt/tmc-node` root-owned and non-writable by service accounts. Create the

@@ -59,9 +59,7 @@ Email and encrypted push notifications support direct links. Push subscriptions 
 
 ## Custom domain
 
-Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Use the custom domain exclusively; migrate any saved subscription URLs from the retired host.
-
-Members must sign in again on the new domain and re-enable push notifications or reinstall home-screen shortcuts.
+Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Use the custom domain exclusively.
 
 ## Development and rollout
 
@@ -71,7 +69,7 @@ Test administrator, organizer and ordinary member access in staging, including D
 
 ### Optional inactivity reminders
 
-Members can opt in to a personalized email after seven days away from the portal in Settings > Email alerts or the first-time notification setup. The seven-day period starts when they enable reminders (after address verification if required); the first-time setup preselects this reminder, but saving is required and existing preferences are unchanged. Only authenticated sign-ins, foreground visits and interactions count, not background notification polling. Interactions are reported with one-minute throttling and a best-effort keepalive request when leaving the page. A reminder is sent once per absence, with bounded retries if email delivery fails. A new visit begins a new inactivity period. Deactivation and turning off reminders stop delivery. Free hosting sleep can delay scheduled delivery until the service wakes.
+Members can opt in to a personalized email after seven days away from the portal in Settings > Email alerts or the first-time notification setup. The seven-day period starts when they enable reminders (after address verification if required); the first-time setup preselects this reminder, but saving is required and existing preferences are unchanged. Only authenticated sign-ins, foreground visits and interactions count, not background notification polling. Interactions are reported with one-minute throttling and a best-effort keepalive request when leaving the page. A reminder is sent once per absence, with bounded retries if email delivery fails. A new visit begins a new inactivity period. Deactivation and turning off reminders stop delivery.
 
 Administrators can view each account?s recorded visit count and latest activity under Edit Person. A new visit counts after 30 minutes without recorded activity. Tracking begins at rollout, does not infer historical visits, and is independent of the optional reminder preference.
 
