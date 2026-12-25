@@ -611,7 +611,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app [hidden],#registerAccessField[hidden]{display:none!important}
 .portal-sidebar{position:fixed;inset:0 auto 0 0;width:var(--sidebar-width);display:flex;flex-direction:column;z-index:30;background:#241b3b;color:#fcfaff;padding:0 14px 14px;overflow:hidden}
 .portal-sidebar-brand{display:grid;place-items:center;flex:none;height:108px}
-.portal-sidebar-brand .portal-wordmark{display:block;width:158px;height:auto;filter:brightness(0) invert(1)}
+.portal-sidebar-brand .portal-wordmark{display:block;width:158px;height:auto;transform:translateX(-4px);filter:brightness(0) invert(1)}
 .portal-sidebar-brand .portal-seal,.header>.portal-wordmark{display:none}
 .pos-heading img{flex:none;border-radius:50%;box-shadow:0 0 0 1px #cf8fdfa6}
 #compactNav{display:grid;place-items:center;width:44px;height:42px;flex:none;margin:8px 0 0;border:none;border-radius:8px;background:transparent;color:#e5d2ee}
@@ -1163,6 +1163,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #login.center-screen,#identity.center-screen,#activation.center-screen{background:#f7f6fa;padding:28px 16px}
 #login .login-card,#identity .login-card,#activation .login-card{width:min(100%,740px);padding:34px;border:1px solid #e6dfeb;border-radius:20px;background:white;box-shadow:0 10px 45px #42294f0c}
 #login .login-card{width:min(100%,500px)}
+#login .login-card>[data-entry-type]+[data-entry-type]{margin-top:-6px}
 .login-heading{display:flex;align-items:center;gap:16px}
 .login-heading :is(h1,h2){min-width:0;flex:1}
 .login-back{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:44px;white-space:nowrap}
