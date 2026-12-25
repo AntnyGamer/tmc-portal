@@ -14,6 +14,8 @@ const labels={
  campaigns:'Manage email campaigns and subscribers',
  automations:'Manage automations',
  automationEmail:'Edit automation emails',
+ register:'Operate the fundraiser register',
+ fundraisers:'Manage fundraisers, register access, financial reports and refunds',
  reports:'View activity and export Portal data'
 };
 const keys=Object.keys(labels);

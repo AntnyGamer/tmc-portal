@@ -172,6 +172,14 @@ async function seed(){
     throw error;
    }
   }
+  // A reviewable register in the isolated preview, with no live destinations.
+  await db.query(`INSERT INTO pos_fundraisers(id,name,active,config)
+   VALUES('3536c672-2e70-4098-850f-a82ea1afc5a8','Community drive',true,$1)
+   ON CONFLICT DO NOTHING`,[JSON.stringify({
+    methods:['cash','zelle','cashapp'],presets:[500,1000,2000,5000],operators:[],
+    products:[{name:'Canvas tote',price:1250},{name:'Fundraiser shirt',price:2000}],
+    instructions:{zelle:{text:'Practice only. Use a fictional confirmation ID.'},cashapp:{text:'Practice only. Use a fictional confirmation ID.'}}
+   })]);
  }finally{
   await db.end();
  }

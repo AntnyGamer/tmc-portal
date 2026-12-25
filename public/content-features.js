@@ -32,11 +32,11 @@
   setDashboardText('dashboardUpcoming',String(upcoming));
   setDashboardText('dashboardUnread',f.unread==null?'—':String(f.unread));
   setDashboardText('dashboardNewFiles',f.newFiles==null?'—':String(f.newFiles));
-  const bits=[];
-  if(overdue)bits.push(overdue+' overdue task'+(overdue===1?'':'s'));
-  if(f.pending)bits.push(f.pending+' acknowledgment'+(f.pending===1?'':'s')+' awaiting your confirmation');
-  setDashboardText('dashboardNotice',bits.join(' · '));
-  $('dashboardNotice').hidden=!bits.length;
+  $('dashboardOverdue').hidden=!overdue;
+  $('dashboardPending').hidden=!f.pending;
+  setDashboardText('dashboardOverdue',overdue?overdue+' overdue task'+(overdue===1?'':'s'):'');
+  setDashboardText('dashboardPending',f.pending?f.pending+' acknowledgment'+(f.pending===1?'':'s')+' to review':'');
+  $('dashboardNotice').hidden=!overdue&&!f.pending;
   window.TMCHub?.announcements(state.admin?f.items:f.items.filter(addressedToMe));
  }
  function recalc(){
@@ -293,6 +293,14 @@
   }
  }
  window.addEventListener('hashchange',openLinkedAnnouncement);
+ $('dashboardOverdue').addEventListener('click',()=>{
+  openMyTasks();state.overdueOnly=true;render();
+ });
+ $('dashboardPending').addEventListener('click',()=>{
+  const item=f.items.find(item=>addressedToMe(item)&&item.requires_ack&&!item.is_acknowledged);
+  if(item)focusAnnouncement(item.id);
+  else portalLinks.get('rules').click();
+ });
  $('shortcutUpdates').addEventListener('click',()=>openAnnouncements());
  $('announcementsRefresh').addEventListener('click',()=>{refreshAnnouncementList(true);refreshRules(true);});
  $('announcementsNew').addEventListener('click',()=>{if(canDo('announcements'))editAnnouncement(null);});

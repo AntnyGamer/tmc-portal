@@ -24,9 +24,9 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',fundraisers:'Fundraisers',more:'More'};
 const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
-const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel'].map($);
+const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const mobileNavigation=document.querySelector('.portal-mobile-nav');
@@ -44,6 +44,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const app=$('app'),changed=app.dataset.page!==page;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
+ if(changed&&['pos','fundraisers'].includes(app.dataset.page)&&!['pos','fundraisers'].includes(page))window.TMCPos?.close();
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
@@ -121,6 +122,10 @@ function updatePortalIdentity(){
  $('portalPersonName').textContent=name;
  $('portalAvatar').textContent=nameInitials(name);
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
+ for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
+ for(const item of $('app').querySelectorAll('[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
+ const currentPage=$('app').dataset.page;
+ if(['pos','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
  const personal=state.gateType==='other'&&!state.admin&&!canDo('assignments');
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
@@ -188,6 +193,7 @@ function handleDocumentClick(event){
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
+  else if((action==='pos'||action==='fundraisers')&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
@@ -510,6 +516,10 @@ function resetPersonEmailControls(){
  emailSelect.replaceChildren();$('personEmailStatus').textContent='';
 }
 function clearPrivateData(){
+ window.TMCPos?.close();
+ if($('pageFinder').open)$('pageFinder').close();
+ $('findResults').replaceChildren();$('findQuery').value='';
+ for(const group of document.querySelectorAll('.portal-nav-group'))group.open=false;
  videoPreviewRequest++;
  sessionVersion++;
  for(const panel of portalPanels)delete panel.dataset.activePage;
@@ -1022,6 +1032,10 @@ function render(){
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
+ $('peopleSearch').closest('.people-search-wrap').hidden=state.mineOnly&&!$('peopleSearch').value;
+ const windowButton=$('clearTaskWindow');
+ windowButton.hidden=!state.upcomingOnly&&(!state.overdueOnly||canDo('assignments'));
+ if(!windowButton.hidden)windowButton.textContent=(state.upcomingOnly?'Due within 7 days':'Overdue')+' · Show all';
  const overdueFilter=$('overdueFilter');
  overdueFilter.classList.toggle('hidden',!canDo('assignments'));
  const reports=canDo('reports'),backupLink=$('downloadBackup');
@@ -1262,6 +1276,8 @@ function showPermissions(person){
  $('extraPermissions').open=false;
  admin.checked=admin.defaultChecked=Boolean(person?.is_admin);
  list.replaceChildren();
+ const register=$('registerAccess');
+ register.checked=register.defaultChecked=person?.extra_permissions?.includes('register')??admin.checked;
  if(!personPermissionsEditable)return;
  const saved=[person?.is_admin?'Administrator':'',person?.has_extra_permissions?'Has Extra Perms':''].filter(Boolean);
  $('permissionSummary').textContent='Saved: '+(saved.join(', ')||'None');
@@ -1384,6 +1400,7 @@ function personAreaFields(){
  const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
  $('leadershipRoleFields').classList.toggle('hidden',other||state.owner===false);
  $('otherLabelFields').classList.toggle('hidden',!other);
+ $('registerAccessField').hidden=!(other&&personPermissionsEditable&&state.permissionLabels?.register&&!$('personAdmin').defaultChecked);
  const show=area==='leadership'&&personPermissionsEditable;
  permissions.classList.toggle('hidden',!show);
  if(!show)permissions.open=false;
@@ -1580,6 +1597,9 @@ function donationCellMarkup(cell){
 function updateDonationControls(){
  const {loading,saving,page}=donations;
  const pagingUnavailable=loading||saving||!page;
+ $('donationPrevious').closest('.donation-toolbar').hidden=!page||page.totalRows<=25;
+ $('donationGrid').hidden=!page;
+ $('donationTab').hidden=$('donationDialog').querySelector('label[for=donationTab]').hidden=$('donationTab').options.length<2;
  $('donationPrevious').disabled=pagingUnavailable||page.start<=1;
  $('donationNext').disabled=pagingUnavailable||page.end>=page.totalRows;
  for(const id of ['donationTab','donationRefresh','donationSave','donationValue'])$(id).disabled=saving;
@@ -2346,13 +2366,15 @@ function syncSettingsMobileNav(){
  const select=$('settingsMobileSection'),visible=[...settingsTabs].filter(button=>!button.closest('[hidden]'));
  const signature=visible.map(button=>button.getAttribute('aria-controls')).join(',');
  if(select.dataset.sections!==signature){
-  const personal=document.createElement('optgroup'),admin=document.createElement('optgroup');
-  personal.label='Personal';admin.label='Administration';
+  const groups=new Map();
   for(const button of visible){
-   const option=new Option(button.textContent.trim(),button.getAttribute('aria-controls'));
-   (button.closest('#settingsAdmin')?admin:personal).append(option);
+   const label=button.closest('.settings-nav-group').querySelector('h3').textContent;
+   if(!groups.has(label)){
+    const group=document.createElement('optgroup');group.label=label;groups.set(label,group);
+   }
+   groups.get(label).append(new Option(button.textContent.trim(),button.getAttribute('aria-controls')));
   }
-  select.replaceChildren(...[personal,admin].filter(group=>group.children.length));
+  select.replaceChildren(...groups.values());
   select.dataset.sections=signature;
  }
  const active=visible.find(button=>button.hasAttribute('aria-current'));
@@ -3610,6 +3632,13 @@ $('personForm').addEventListener('submit',async e=>{
    if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:Boolean(state.people.find(p=>same(p.id,id))?.is_admin),portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
+   if(state.owner&&personPermissionsEditable&&body.portal_type==='other'&&!$('registerAccessField').hidden){
+    const register=$('registerAccess');
+    if(register.checked!==register.defaultChecked){
+     const previous=state.people.find(p=>same(p.id,id))?.extra_permissions||[];
+     body.extra_permissions=register.checked?[...previous,'register']:previous.filter(key=>key!=='register');
+    }
+   }
    if(state.owner&&personPermissionsEditable&&body.portal_type==='leadership'){
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
@@ -3921,6 +3950,7 @@ function openMyTasks(upcoming=false){
  if(entering)$('taskPageTitle').focus({preventScroll:true});
 }
 $('shortcutTasks').addEventListener('click',()=>openMyTasks());
+$('clearTaskWindow').onclick=()=>openMyTasks();
 $('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
 for(const [card,shortcut] of [
  ['dashboardCurrentCard','shortcutTasks'],
@@ -4345,4 +4375,50 @@ for(const [id,action] of [
  });
 }
 
+// Use the same links and permission checks as the navigation.
+function showFinderResults(){
+ const search=$('findQuery').value.toLowerCase().trim().split(/\s+/);
+ const results=$('findResults');
+ results.replaceChildren();
+ function add(label,go){
+  if(!search.every(word=>label.toLowerCase().includes(word)))return;
+  const button=document.createElement('button');
+  button.type='button';button.textContent=label;
+  button.onclick=()=>{$('pageFinder').close();go();};
+  results.append(button);
+ }
+ for(const [key,link] of portalLinks){
+  if(!link.hidden&&key!=='more'&&key!=='resources')add(portalPages[key],()=>{if(!link.hidden)link.click();});
+ }
+ for(const tab of settingsTabs){
+  if(tab.closest('[hidden]'))continue;
+  add('Settings / '+tab.textContent.trim(),()=>{
+   $('openSettings').click();activateSettingsTab(tab);
+   $(tab.getAttribute('aria-controls')).querySelector('h3')?.scrollIntoView?.({block:'center'});
+  });
+ }
+ if(!results.children.length)results.textContent='No matching pages.';
+}
+$('findPage').onclick=()=>{
+ if(!authenticated()||$('app').dataset.page==='pos')return;
+ toggleAccountMenu(false);toggleNotifications(false);
+ $('findQuery').value='';showFinderResults();$('pageFinder').showModal();$('findQuery').focus();
+};
+$('findQuery').oninput=showFinderResults;
+$('closeFinder').onclick=()=>$('pageFinder').close();
+$('pageFinder').addEventListener('keydown',event=>{
+ const first=$('findResults').firstElementChild;
+ if(event.key==='Enter'&&event.target===$('findQuery')){event.preventDefault();first?.click();}
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+  event.preventDefault();
+  const item=event.target.closest('#findResults button');
+  if(event.key==='ArrowDown')(item?.nextElementSibling||first)?.focus();
+  else (item?.previousElementSibling||$('findQuery')).focus();
+ }
+});
+document.addEventListener('keydown',event=>{
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&authenticated()&&!document.querySelector(portalModalSelector)&&$('app').dataset.page!=='pos'){
+  event.preventDefault();$('findPage').click();
+ }
+});
 restorePortal();

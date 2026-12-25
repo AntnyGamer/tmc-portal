@@ -228,6 +228,7 @@
  function renderDashboard() {
   renderApplicationCount();
   if (!authenticated()) return;
+  $('homeDate').textContent=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:displaySettings.timeZone==='auto'?undefined:displaySettings.timeZone}).format(new Date());
   const greeting = state.personName?.trim().split(/\s+/)[0];
   const welcome=greeting?'Welcome, '+greeting+'!':'My dashboard';
   if($('hubWelcome').textContent!==welcome)$('hubWelcome').textContent=welcome;
@@ -695,8 +696,8 @@
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
    viewButton('activity-list','Open',!past)+viewButton('opportunity-past','Past',past);
   return '<div class="hub-tools hub-activity-views" role="group" aria-label="Views">'+controls+'</div>'+
-   subscription+editor+submissions+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
-   empty(event?'There are no events in this view.':'There are no opportunities in this view.'));
+   editor+submissions+(month?calendarView(items):items.map(item=>activityCard(item,false)).join('') ||
+   empty(event?'There are no events in this view.':'There are no opportunities in this view.'))+subscription;
  }
  function calendarView(items) {
   const name=calendarMonthFormat.format(month);
@@ -1422,7 +1423,8 @@
   const local=diagnosticPanel('This device',device,
    '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
-   diagnosticPanel('Portal',release)+local+integrations+server+backups+owner;
+   diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local)+
+   (server?details('Server performance',server):'')+(owner?details('Advanced controls',owner):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
@@ -1513,7 +1515,7 @@
     rosterEmailControl('Email options for applicant '+item.name,item.applicationId,item.options)+(unverified?button('application-dismiss','Dismiss unverified application',item.applicationId,'','hub-application-dismiss','remove'):'')+'</div>';
   };
   const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') '+disclosureArrow+'</summary><div class="archive-list">'+applicants.map(applicantRow).join('')+'</div></details>':'';
-  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div><div class="hub-roster-actions"><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(canDo('members')?button('roster-add','+ Person','','','primary'):'')+'</div></div></div>'+
+  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><details class="roster-options"><summary>Sort &amp; filter</summary><div class="resources-toolbar" role="group" aria-label="Roster controls"><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></div></details><div class="hub-roster-actions"><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(canDo('members')?button('roster-add','+ Person','','','primary'):'')+'</div></div></div>'+
    (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted portal-empty-state" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applicationFields(item,fields){

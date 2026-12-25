@@ -31,7 +31,7 @@ const html=`<!doctype html>
  <main class="roles-content" id="role-content">
   <div class="roles-intro"><h1>Leadership Roles</h1><p class="roles-lead">Responsibilities and example duties for each position, listed in order of authority.</p></div>
   <section class="authority-note" aria-labelledby="authority-heading"><h2 id="authority-heading">${escape(data.authorityTitle)}</h2><p>${escape(data.authority)}</p></section>
-  <div class="roles-layout"><aside class="role-index"><details open><summary>Jump to a role</summary><nav aria-label="Leadership positions"><ol>${navigation}</ol></nav></details></aside><div class="role-profiles">${profiles}</div></div>
+  <div class="roles-layout"><aside class="role-index"><details><summary>Jump to a role</summary><nav aria-label="Leadership positions"><ol>${navigation}</ol></nav></details></aside><div class="role-profiles">${profiles}</div></div>
  </main>
  <footer class="public-footer"><span>The Moral Coalition</span><a href="#top">Back to top <svg class="ui-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5 M5 12l7-7 7 7"/></svg></a></footer>
 </body>

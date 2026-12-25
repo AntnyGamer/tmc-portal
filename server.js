@@ -1,5 +1,8 @@
 'use strict';
 const express = require('express');
+const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
+const {registerPos}=require('./src/portal/pos');
+const {terminalConfig}=require('./src/portal/pos-terminal');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
 const {schema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations}=require('./src/portal/bot-integration-controls');
@@ -80,7 +83,7 @@ app.use((req,res,next)=>{
  if(apiPath.test(req.path))res.setHeader('Cache-Control','no-store');
  next();
 });
-const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|website-management|member-roster|member-rules|offers|socials|diagnostics|more)\/?)?$/;
+const portalPagePath=/^\/(?:(?:assignments|announcements|events|opportunities|resources|saved-files|recruitment|polls-feedback|membership|getting-started|account|settings|donations|notifications|applications|website-management|member-roster|member-rules|offers|socials|diagnostics|more|pos|fundraisers)\/?)?$/;
 app.use('/api',(req,res,next)=>(req.baseUrl+req.path).toLowerCase()===APPLY?next():restrictOrigin(req,res,next),(req,res,next)=>{
  const hasBody=Number(req.headers['content-length'])>0||req.headers['transfer-encoding'];
  const websiteUpload=req.method==='POST'&&/^\/website\/upload$/i.test(req.path)&&req.is(['image/png','image/jpeg','image/webp','image/avif','video/mp4']);
@@ -94,6 +97,9 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
 const discordConfig=isPreview()?null:discordConfiguration(),whatsappConfig=isPreview()?null:whatsappConfiguration();
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
 registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
+// Signature verification must receive the exact bytes, before JSON parsing.
+app.post('/api/pos/stripe-webhook',express.raw({type:'application/json',limit:'256kb'}),
+ (req,res)=>posTerminal?posTerminal.webhook(req,res,initDb):res.sendStatus(404));
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -464,6 +470,7 @@ async function initializeDatabase(){await pool.query(`
  );
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
+ ${POS_SCHEMA}
  ${DISCORD_SCHEMA}
  ${WHATSAPP_SCHEMA}
  ${BOT_COMMAND_SCHEMA}
@@ -627,6 +634,7 @@ const integrationHealth=createIntegrationHealth(()=>{
  return [
   ...Object.entries(resourceDrives).map(([scope,drive])=>[scope==='member'?'Member resources':'Administrator resources',Boolean(previewResources||driveCredentials),
    ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
+  ['Stripe Terminal',Boolean(posTerminal)],
   ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
@@ -2058,6 +2066,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,requireAdmin:requirePermission('members'),safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 const access=(...keys)=>[session,requireMember,requirePermission(...keys)];
 registerWebsiteManagement(app,{session,requireMember,requireAdmin:requirePermission('website'),previewAccess:requirePermission('campaigns','automations','automationEmail'),campaignAccess:requirePermission('campaigns')});
+const posTerminal=registerPos(app,{pool,access,permissionWrite,config:terminalConfig()});
 registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
 registerSubscribers(app,{pool,access:access('campaigns')});
