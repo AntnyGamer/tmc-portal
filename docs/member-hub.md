@@ -59,7 +59,7 @@ Email and encrypted push notifications support direct links. Push subscriptions 
 
 ## Custom domain
 
-Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Existing iCalendar event UIDs retain the legacy hostname to avoid creating duplicate events. Use the custom domain exclusively.
+Use [portal.themoralcoalition.org](https://portal.themoralcoalition.org) after verifying DNS and HTTPS and setting `PUBLIC_BASE_URL` to that origin on Oracle. Use the custom domain for browser links, API requests and calendar subscriptions. Use the custom domain exclusively.
 
 ## Development and rollout
 

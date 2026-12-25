@@ -77,13 +77,13 @@ test('meeting links accept a missing HTTPS scheme without weakening URL validati
  assert.throws(()=>webUrl('https://user:pass@meet.example','meeting link'),/valid HTTPS/);
 });
 
-test('calendar UIDs survive the custom domain change while links use the new domain',()=>{
- const legacy='https://tmc-leadership-portal.onrender.com',current='https://portal.themoralcoalition.org';
+test('calendar UIDs use the canonical domain while links use the configured origin',()=>{
+ const legacy='https://preview.example.org',current='https://portal.themoralcoalition.org';
  const event={id:'42',title:'Event',starts_at:'2026-12-01T18:00:00Z',ends_at:'2026-12-01T19:00:00Z',updated_at:'2026-11-26T12:00:00Z'};
  const task={id:'42',title:'Task',due_date:'2026-12-01',updated_at:event.updated_at};
  for(const [kind,item] of [['event',event],['task',task]]){
   const oldEntry=calendarEntry(kind,item,legacy),newEntry=calendarEntry(kind,item,current);
-  assert.equal(oldEntry.uid,'tmc-'+kind+'-42@tmc-leadership-portal.onrender.com');
+  assert.equal(oldEntry.uid,'tmc-'+kind+'-42@portal.themoralcoalition.org');
   assert.equal(newEntry.uid,oldEntry.uid);
   assert.equal(newEntry.url,current+'/#'+kind+'-42');
   assert.deepEqual(newEntry,{...oldEntry,url:newEntry.url});
@@ -403,7 +403,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
   const previousOrigin=process.env.PUBLIC_BASE_URL;
   try {
-   for(const origin of ['https://tmc-leadership-portal.onrender.com','https://portal.themoralcoalition.org']){
+   for(const origin of ['https://preview.example.org','https://portal.themoralcoalition.org']){
     process.env.PUBLIC_BASE_URL=origin;
     const subscription=await call('/tmc-events.ics');
     assert.equal(subscription.status,200);
