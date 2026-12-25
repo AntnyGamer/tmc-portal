@@ -3224,6 +3224,7 @@ let setupLoading=false,setupWriting=false;
 let deferredInstallPrompt=null,installHandled=false,installPromptPending=false;
 const homeDisplayMode=window.matchMedia?.('(display-mode: standalone)');
 const installPreference='tmc-hide-install-suggestion';
+const installReminderDelay=7*24*60*60*1000;
 const installConfirmedPreference='tmc-install-confirmed';
 function isAppleMobile(){
  return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -3235,13 +3236,13 @@ function isInstalledHome(){
  return navigator.standalone===true||Boolean(homeDisplayMode?.matches)||installHandled;
 }
 function hideInstallRecommendation(){
- try{localStorage.setItem(installPreference,'1');}catch{}
- installRecommendationDismissed=true;
+ installReminderUntil=Date.now()+installReminderDelay;
+ try{localStorage.setItem(installPreference,String(installReminderUntil));}catch{}
  updateStartActions();
 }
-let installRecommendationDismissed=false,installConfirmed=false;
+let installReminderUntil=0,installConfirmed=false;
 try{
- installRecommendationDismissed=localStorage.getItem(installPreference)==='1';
+ installReminderUntil=Number(localStorage.getItem(installPreference))||0;
  installConfirmed=localStorage.getItem(installConfirmedPreference)==='1';
 }catch{}
 function rememberInstallConfirmation(confirmed){
@@ -3253,7 +3254,7 @@ function rememberInstallConfirmation(confirmed){
 }
 function updateStartActions(root=document){
  const installed=isInstalledHome();
- const suggest=Boolean(authenticated()&&!installed&&!installRecommendationDismissed&&!installConfirmed&&(
+ const suggest=Boolean(authenticated()&&!installed&&Date.now()>=installReminderUntil&&!installConfirmed&&(
   deferredInstallPrompt||isAppleMobile()||isMacSafari()||/Android|(?:Chrome|Chromium|Edg)\//i.test(navigator.userAgent)));
  for(const promo of root.querySelectorAll('[data-install-recommendation]'))promo.hidden=!suggest;
  for(const button of root.querySelectorAll('[data-portal-install],#installHomeButton,#setupInstallHome,#profileInstall')){
@@ -3278,13 +3279,14 @@ window.addEventListener('appinstalled',()=>{
  deferredInstallPrompt=null;installHandled=true;rememberInstallConfirmation(true);updateStartActions();
 });
 homeDisplayMode?.addEventListener?.('change',()=>updateStartActions());
+window.addEventListener('focus',()=>updateStartActions());
 window.addEventListener('storage',event=>{
- if(event.key===installPreference||event.key===null)installRecommendationDismissed=event.newValue==='1';
+ if(event.key===installPreference||event.key===null)installReminderUntil=Number(event.newValue)||0;
  if(event.key===installConfirmedPreference||event.key===null)installConfirmed=event.newValue==='1';
  if(event.key===installPreference||event.key===installConfirmedPreference||event.key===null)updateStartActions();
 });
 function canOpenInstallHome(){
- return authenticated()&&!document.querySelector(portalModalSelector+':not(#notificationSetupDialog):not(#portalTourDialog)');
+ return authenticated()&&!document.querySelector(portalModalSelector+':not(#notificationSetupDialog):not(#portalTourDialog):not(#settingsDialog)');
 }
 function openInstallHome(source){
  if(!canOpenInstallHome()||installPromptPending)return;
