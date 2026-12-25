@@ -2596,6 +2596,7 @@ $('openSettings').addEventListener('click',async()=>{
  populateLandingPages();
  const version=sessionVersion;
  if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;activateSettingsTab($('discordSettingsButton'));}
+ else if(!$('securitySettings').hidden)void loadAccountSessions();
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
