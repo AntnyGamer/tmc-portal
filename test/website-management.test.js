@@ -70,7 +70,7 @@ test('management routes reuse administrator authorization and the production ser
   assert.equal((await fetch(origin+'/api/website/status',{headers:{'x-test-role':'member'}})).status,403);
   assert.equal((await fetch(origin+'/api/website/status',{headers})).status,204);
   assert.match(calls[3][0],/\/_manage\/ready$/);
-  for(const asset of ['/crops/6f5dcbb9c724a77c25c7d295.webp','/posters/example.webp','/apply/example.svg']){
+  for(const asset of ['/crops/6f5dcbb9c724a77c25c7d295.webp','/crops/peaceful-advocacy-dd68d861cef1e740.jpg','/crops/peaceful-advocacy-dd68d861cef1e740.480.webp','/posters/example.webp','/posters/by9vO9rA0Pg.jpg','/apply/example.svg']){
    const path='/api/website/assets'+asset;
    assert.equal((await fetch(origin+path)).status,401);
    assert.equal((await fetch(origin+path,{headers:{'x-test-role':'member'}})).status,403);
@@ -78,6 +78,7 @@ test('management routes reuse administrator authorization and the production ser
    assert.equal(new URL(calls.at(-1)[0]).pathname,asset);
   }
   assert.equal((await fetch(origin+'/api/website/assets/crops/example.js',{headers})).status,404);
+  assert.equal((await fetch(origin+'/api/website/assets/crops/..secret.webp',{headers})).status,404);
   for (const route of ['components.js','templates','form-inbox','section-source','assets/blocks.js','assets/uploads/'+'b'.repeat(64)+'.woff2']) {
    const path=origin+'/api/website/'+route;
    assert.equal((await fetch(path)).status,401);

@@ -7,7 +7,7 @@ const { pipeline } = require('node:stream/promises');
 
 const readEditor = /^(?:\/|\/(?:editor\.(?:css|js)|(?:sortable|components)\.js|index|draft|history|export|canvas|section-source|form-inbox|templates|media-library|site-settings|articles|article-campaign|seo|redirects|form-inbox-export|link-scan))$/;
 const writeEditor = /^\/(?:page|draft|discard|publish|restore|templates|media-library|media-batch|crop|upload|site-settings|article-schedule|redirects|form-inbox|link-scan)$/;
-const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/(?:site|blocks)\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/(?:crops|posters)\/[a-z0-9_-]+\.webp)|(?:\/apply\/[a-z0-9_-]+\.(?:png|webp|svg))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4|woff2)))$/i;
+const readAsset = /^\/assets(?:(?:\/layout\/[a-z0-9_-]+\.css)|(?:\/(?:site|blocks)\.(?:css|js))|(?:\/fonts\/[a-z0-9_-]+\.woff2)|(?:\/media\/[a-z0-9_~.-]+\.(?:png|avif|gif|jpe?g|svg|webp|mp4))|(?:\/(?:crops|posters)\/[a-z0-9_-]+(?:\.[0-9]{2,4})?\.(?:webp|jpe?g))|(?:\/apply\/[a-z0-9_-]+\.(?:png|webp|svg))|(?:\/uploads\/[a-f0-9]{64}(?:\.(?:360|720|1440))?\.(?:webp|mp4|woff2)))$/i;
 const base = '/api/website';
 const copiedHeaders = ['content-type', 'content-disposition', 'content-security-policy', 'x-frame-options','content-range','accept-ranges'];
 
