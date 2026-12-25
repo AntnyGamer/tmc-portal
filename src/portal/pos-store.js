@@ -91,6 +91,12 @@ function configuration(body){
 }
 const canSell=(user,fund)=>fund.active&&(allowed(user,'fundraisers')||allowed(user,'register')&&
  (!fund.config.operators.length||fund.config.operators.includes(user.personId)));
+function paymentQR(value){
+ const qr=qrCode(0,'M');
+ qr.addData(value,'Byte');
+ qr.make();
+ return qr.createDataURL(7);
+}
 function catalog(fund,terminal){
  const {presets,products,methods,instructions}=fund.config;
  const transfer={};
@@ -98,11 +104,7 @@ function catalog(fund,terminal){
   if(!methods.includes(key))continue;
   const {text,url}=instructions[key];
   transfer[key]={text};
-  if(url){
-   const qr=qrCode(0,'M');
-   qr.addData(new URL(url).href);qr.make();
-   transfer[key].qr=qr.createDataURL(5);
-  }
+  if(url&&!isPreview())transfer[key].qr=paymentQR(new URL(url).href);
  }
  return {id:fund.id,name:fund.name,version:fund.version,presets,products,methods:methods.filter(key=>key!=='card'||terminal),instructions:transfer};
 }
@@ -163,4 +165,4 @@ async function checkout(db,user,body,terminal){
  await audit(db,sale,user,card?'Card requested':'Payment confirmed',method+' · '+amount+' cents');
  return sale;
 }
-module.exports={schema,check,id,field,transferId,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout};
+module.exports={schema,check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout};

@@ -158,10 +158,13 @@
   else if(cart.custom<10000000)cart.custom=cart.custom*10+Number(key);
   updateTotal();
  }
- function payment(method){
+ async function payment(method){
   if(!navigator.onLine)throw Error('Reconnect before accepting a payment.');
   cart.method=method;
-  const amount=total(),instructions=fund.instructions[method];
+  const current=epoch,amount=total(),instructions=fund.instructions[method];
+  const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
+  if(current!==epoch)return;
+  const qr=sample?.qr||instructions?.qr;
   const suggestions=[...new Set([amount,...[500,1000,2000,5000,10000].map(n=>Math.ceil(amount/n)*n)])].filter(n=>n<=99999999).slice(0,4);
   layout(names[method],`<form id="posPay" class="pos-stack pos-narrow">
     ${info.preview||method==='card'&&info.cardMode==='sandbox'?sandboxLabel:''}
@@ -169,12 +172,12 @@
     ${method==='cash'?`<label>Cash received ($)<input id="posTendered" inputmode="decimal" value="${amt(amount)}" required></label>
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
       <output id="posChange" aria-live="polite"></output>`:
-    instructions?`<p class="pos-instructions">${e(instructions.text)}</p>
-     ${instructions.qr?`<img class="pos-qr" alt="${names[method]} payment QR code" src="${e(instructions.qr)}">`:''}
-     <label>Payment confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
-     <p>Verify the amount in TMC’s ${names[method]} account before confirming.</p>`:
+    instructions?`${qr?`<img class="pos-qr" alt="${names[method]} ${sample?'practice':'payment'} QR code" src="${e(qr)}">`:''}
+     <p class="pos-instructions">${sample?'Scan for a practice ID or use <strong>'+e(sample.reference)+'</strong>.':e(instructions.text)}</p>
+     <label>${sample?'Practice':'Payment'} confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
+     ${sample?'':`<p>Verify the amount in TMC’s ${names[method]} account before confirming.</p>`}`:
     '<p>Send the amount, then wait for the reader prompt.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
+    <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':sample?'Record practice payment':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
     ${button('back',icon('back')+'Edit amount')}
    </form>`);
   if(method==='cash')change();
@@ -206,7 +209,8 @@
     if(saved){showSale(saved);if(saved.status==='pending')throw error;return;}
    }
    if([400,403,409].includes(error.status)){
-    remember(null);attempt=null;payment(cart.method);
+    remember(null);attempt=null;await payment(cart.method);
+    if(current!==epoch)return;
     if(error.status!==400)$('posPay').insertAdjacentHTML('beforeend',button('reload','Reload register'));
    }else layout('Payment unconfirmed','<p>Keep this checkout open. Retry the same sale to check its status. Do not collect payment twice.</p>'+button('retry','Check this sale','primary'));
    throw error;
@@ -317,7 +321,10 @@
  function edit(key){
   const record=info.funds.find(f=>f.id===key);
   editKey=record?.id||crypto.randomUUID();
-  const data=record?.config||{presets:[500,1000,2000,5000],products:[],methods:['cash'],operators:[],instructions:{}};
+  const data=record?.config||{presets:[500,1000,2000,5000],products:[],methods:['cash'],operators:[],instructions:{
+   zelle:{text:'Scan with Zelle in your banking app. Confirm The Moral Coalition as the recipient.',url:'https://enroll.zellepay.com/qr-codes?data=eyJuYW1lIjoiVGhlIE1vcmFsIENvYWxpdGlvbiBJbmMuIiwidG9rZW4iOiJ0aGVtb3JhbGNvYWxpdGlvbiJ9'},
+   cashapp:{text:'Scan with Cash App. Confirm The Moral Coalition as the recipient.',url:'https://cash.app/$TheMoralCoalition?qr=1'}
+  }};
   const operators=info.operators.map(person=>`<label class="pos-check"><input type="checkbox" name="operator" value="${person.id}"${checked(data.operators.includes(person.id))}> ${e(person.name)} (#${person.id})</label>`).join('');
   layout(record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
    <label>Fundraiser name<input name="name" required maxlength="90" value="${e(record?.name)}"></label>
@@ -326,6 +333,7 @@
    <details${data.products.length?' open':''}><summary>Products (${data.products.length})</summary>
     <div id="posProducts">${data.products.map(productRow).join('')}</div>${button('add-product','Add product')}</details>
    <fieldset class="pos-stack"><legend>Payment methods</legend>
+    ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
     ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
      <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}> ${name}</label>
      ${k==='card'?'<small>Stripe Terminal · '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}

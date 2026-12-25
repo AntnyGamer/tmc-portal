@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {isPreview}=require('./deployment-env');
-const {check,id,field,transferId,cents,configuration,canSell,catalog,audit,findSale,receipt,checkout}=require('./pos-store');
+const {check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createTerminal,stripeRequest}=require('./pos-terminal');
 
 function reportFilter(query){
@@ -121,6 +121,15 @@ function registerPos(app,{pool,access,permissionWrite,config}){
   const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[row.fundraiser]);
   check(fund&&canSell(req.user,fund)&&fund.config.methods.includes('card'),'Card payments are closed. Check or cancel this payment.',403);
  }
+ // Preview codes contain plain text only. Never lead a practice checkout to a payment app.
+ if(isPreview())app.post('/api/pos/practice-qr',...operate,(req,res)=>{
+  const {method,amount}=req.body||{};
+  check(method==='zelle'||method==='cashapp','Select a transfer method.');
+  const name=method==='zelle'?'Zelle':'Cash App';
+  const reference='DEMO-'+randomUUID().slice(0,8).toUpperCase();
+  const qr=paymentQR(`TMC practice only - no payment\n${name} $${(cents(amount)/100).toFixed(2)}\nSample ID: ${reference}`);
+  res.json({qr,reference});
+ });
  app.get('/api/pos/register',...operate,async(req,res)=>{
   const funds=await pool.query('SELECT * FROM pos_fundraisers WHERE active ORDER BY name,id');
   const {rows:[pending]}=await pool.query("SELECT * FROM pos_sales WHERE operator_id=$1 AND status='pending' AND reader=$2 AND sandbox=$3 LIMIT 1",

@@ -610,17 +610,18 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme=dark] #app{--portal-bg:#17141e;--portal-surface:#24202d;--portal-text:#f0ecf5;--portal-muted:#b6aebe;--portal-line:#40364b;--portal-accent:#cfc1f7;--portal-soft:#37304a}
 #app [hidden],#registerAccessField[hidden]{display:none!important}
 .portal-sidebar{position:fixed;inset:0 auto 0 0;width:var(--sidebar-width);display:flex;flex-direction:column;z-index:30;background:#241b3b;color:#fcfaff;padding:0 14px 14px;overflow:hidden}
-.portal-sidebar-brand{display:flex;align-items:center;justify-content:center;gap:10px;flex:none;padding:24px 0 26px}
-.portal-sidebar-brand img,.pos-heading img{flex:none;border-radius:50%;box-shadow:0 0 0 1px #cf8fdfa6}
-.portal-sidebar-brand strong{display:block;line-height:1;font-size:30px;font-weight:800;letter-spacing:.12em}
-.portal-sidebar-brand span{display:block;color:#edebf5;font-size:12px;font-weight:600;margin-top:5px}
+.portal-sidebar-brand{display:grid;place-items:center;flex:none;height:108px}
+.portal-sidebar-brand .portal-wordmark{display:block;width:158px;height:auto;filter:brightness(0) invert(1)}
+.portal-sidebar-brand .portal-seal,.header>.portal-wordmark{display:none}
+.pos-heading img{flex:none;border-radius:50%;box-shadow:0 0 0 1px #cf8fdfa6}
 #compactNav{display:grid;place-items:center;width:44px;height:42px;flex:none;margin:8px 0 0;border:none;border-radius:8px;background:transparent;color:#e5d2ee}
 #compactNav:hover{background:#452253}
 #compactNav[aria-pressed=true] svg{transform:scaleX(-1)}
 @media(min-width:851px){
  #app:has(.portal-sidebar.compact){--sidebar-width:78px}
- .portal-sidebar.compact .portal-sidebar-brand img{width:44px;height:44px}
- .portal-sidebar.compact :is(.portal-sidebar-brand div,.portal-nav-item span,summary span){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+ .portal-sidebar.compact .portal-wordmark{display:none}
+ .portal-sidebar.compact .portal-seal{display:block}
+ .portal-sidebar.compact :is(.portal-nav-item span,summary span){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
  .portal-sidebar.compact :is(.portal-nav-item,summary){justify-content:center;padding:0;min-height:44px;gap:2px}
  .portal-sidebar.compact summary{position:relative}
  .portal-sidebar.compact summary .arrow{position:absolute;right:1px;width:12px;margin:0}
@@ -658,7 +659,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #homeDate{font-size:13px;font-weight:650}
 .account-identity{display:grid;gap:3px;overflow-wrap:anywhere;padding:10px 12px 14px;margin-bottom:5px;border-bottom:1px solid var(--portal-line);font-size:14px}
 .account-identity small{color:var(--portal-muted)}
-#app>.header>.brand{display:none}
 .portal-page-title{margin:0;font-size:15px;font-weight:700;min-width:0;color:var(--portal-text)}
 #portalSkipLink{position:fixed;z-index:1000}
 #app .header-actions{margin-left:auto;flex:none}
@@ -1086,10 +1086,8 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #app{padding-left:0}
  .portal-sidebar{display:none}
  #app>.header{height:60px;padding:0 15px}
- #app>.header>.brand{display:flex}
- #app>.header>.brand img{width:32px;height:32px}
- #app>.header>.brand strong{font-size:12px}
- #app>.header>.brand span{font-size:10px}
+ #app>.header>.portal-wordmark{display:block;width:99px;height:auto}
+ :root[data-theme=dark] .header>.portal-wordmark{filter:brightness(0) invert(1)}
  #app .portal-page-title{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
  #app .signed-in{display:none}
  #app .content{padding:20px 15px calc(100px + env(safe-area-inset-bottom,0px));scroll-margin-top:60px}
@@ -1794,7 +1792,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .settings-mobile-nav select{font-size:16px}
  #app .portal-panel :is(input,select,textarea):not([type=checkbox],[type=radio]){font-size:16px}
 }
-@media(max-width:380px){#app>.header>.brand strong{white-space:normal}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
 
@@ -1901,8 +1898,10 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .pos-total :is(output,strong){font-weight:800;font-size:clamp(32px,10vw,54px);letter-spacing:-.04em}
 .pos-total span{color:var(--portal-muted);font-size:14px}
 #posChange,.pos-change{font-size:21px;text-align:center;color:var(--portal-accent);font-weight:700}
-.pos-qr{width:min(100%,240px);justify-self:center}
-.pos-instructions{white-space:pre-line}
+.pos-qr{display:block;width:min(100%,clamp(200px,30dvh,288px));aspect-ratio:1;justify-self:center;image-rendering:pixelated;border-radius:10px;background:white}
+.pos-instructions{white-space:pre-line;text-align:center}
+#posPay:has(.pos-qr){gap:12px}
+#posPanel #posPay .pos-test{margin-bottom:0}
 #app[data-page=pos] #posPanel :is(button,select,input){min-height:48px;font-size:16px}
 #app[data-page=pos] #posPanel .pos-presets button{padding-inline:3px;font-size:14px}
 #app[data-page=pos] #posPanel .pos-keys button{min-height:clamp(46px,6.6dvh,72px);font-size:24px;font-weight:650;background:var(--portal-surface);border:1px solid var(--portal-line);color:var(--portal-text)}
@@ -2009,8 +2008,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .home-heading{order:3;width:100%}
  .home-heading h2{font-size:24px}
  .home-heading p{font-size:13px}
- #app>.header>.brand{gap:8px}
- #app>.header>.brand strong{font-size:13px}
  #portalAvatar{width:34px;height:34px;font-size:13px}
  #app .header-actions{gap:4px}
  #app #hubHome .hub-panel header{min-height:51px}
@@ -2034,8 +2031,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app #hubHome .hub-panel h2{font-size:15px;gap:6px}
  #app #hubHome .next-event .hub-dashboard-row{grid-template-columns:1fr}
  #app .quick-grid button.small-btn{flex-direction:column}
- #app>.header>.brand div{display:none}
- #app>.header>.brand::after{content:"TMC";font-weight:800;font-size:18px;letter-spacing:.12em}
  #app .portal-mobile-nav{grid-template-columns:repeat(5,minmax(0,1fr))}
  #app .portal-mobile-nav .portal-nav-item{min-height:44px}
  #app .portal-mobile-nav .portal-nav-item span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}

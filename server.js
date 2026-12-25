@@ -728,7 +728,7 @@ app.get('/api/session',session,async(req,res)=>{
   portalVisitRecorded=true;
   try{await recordPortalVisit(pool,req.user.personId);}catch(error){portalVisitRecorded=false;console.error('Portal activity update failed:',error.code||error.name);}
  }
- res.json({...sessionAccess(req.user),canAccessRoster:Boolean(req.user&&canManage(req.user,'membership')),stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
+ res.json({...sessionAccess(req.user),...(isPreview()?{preview:true}:{}),canAccessRoster:Boolean(req.user&&canManage(req.user,'membership')),stage:req.user?.level||'locked',admin:req.user?.level==='admin',personId:req.user?.personId||null,personName:req.user?.personName||null,gateType:req.user?.gateType||null,...(req.user?.otherLabel?{otherLabel:req.user.otherLabel}:{}),emailPrompt:Boolean(req.user?.emailPrompt),inactivityEnabled:Boolean(req.user?.inactivityEnabled),portalVisitRecorded});
 });
 function signInIdentity(body){
  const name=typedSignInName(body?.name);

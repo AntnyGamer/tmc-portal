@@ -728,7 +728,7 @@ async function refreshSession(){
  const redraw=!sameSession||r.personName!==state.personName||(r.otherLabel||null)!==state.otherLabel;
  if(authenticated()&&!sameSession)clearPrivateData();
  setAccess(r);
- Object.assign(state,{gateType,otherLabel:r.otherLabel||null,admin:Boolean(r.admin),
+ Object.assign(state,{gateType,preview:r.preview===true,otherLabel:r.otherLabel||null,admin:Boolean(r.admin),
   personId:r.personId||null,personName:r.personName||null,needsEmailPrompt:Boolean(r.emailPrompt)});
  if(redraw)screen(r.stage);
  return r;
@@ -2706,7 +2706,7 @@ async function discordSettings(action='GET'){
    result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
   }else result=await api('/api/account/discord',{method:action});
   if(version!==sessionVersion)return;
-  message.textContent=!result.available?'Discord integration is not configured.':result.enabled===false?(result.linked?'Linked; bot is paused.':'Bot is paused.'):result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
+  message.textContent=!result.available?accountUnavailable():result.enabled===false?(result.linked?'Linked; bot is paused.':'Bot is paused.'):result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
   $('discordConnect').hidden=!result.available||result.enabled===false||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
@@ -2799,6 +2799,9 @@ $('discordAdmin').addEventListener('submit',async event=>{
  finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
 function closeDiscordSettings(){$('discordSettings').hidden=true;clearWhatsappMemberLinks();}
+function accountUnavailable(){
+ return state.preview?'Account linking is disabled in this preview.':'Account linking is not configured.';
+}
 const whatsappLinkViews={whatsapp:{},baileys:{}};
 const whatsappControlNames=['Connect','Check','Confirm','Disconnect'];
 function clearWhatsappLink(provider){
@@ -2813,7 +2816,7 @@ function clearWhatsappMemberLinks(){
 function clearWhatsappSettings(){
  whatsappAdminRequest=null;
  for(const [provider,view] of Object.entries(whatsappLinkViews)){
-  view.available=false;view.request=null;
+  view.available=false;view.request=null;view.failed=false;
   $(provider+'Provider').hidden=true;$(provider+'Message').textContent='';
   for(const name of whatsappControlNames){const control=$(provider+name);control.hidden=true;control.disabled=false;}
   clearWhatsappLink(provider);
@@ -2822,8 +2825,22 @@ function clearWhatsappSettings(){
 }
 function setWhatsappAvailability(provider,available){
  whatsappLinkViews[provider].available=available;
- $(provider+'Provider').hidden=!available;
- if(!available)clearWhatsappLink(provider);
+ if(!available){
+  clearWhatsappLink(provider);
+  for(const name of whatsappControlNames)$(provider+name).hidden=true;
+ }
+}
+function renderWhatsappProviders(){
+ const {whatsapp,baileys}=whatsappLinkViews;
+ const both=whatsapp.available&&baileys.available;
+ $('whatsappTitle').textContent=both?'WhatsApp Cloud API':'WhatsApp';
+ $('baileysTitle').textContent=both?'WhatsApp linked device':'WhatsApp';
+ $('whatsappProvider').hidden=!whatsapp.available&&!!baileys.available;
+ $('baileysProvider').hidden=!baileys.available;
+ if(!whatsapp.available&&!baileys.available){
+  $('whatsappMessage').textContent=whatsapp.request||baileys.request?'Checking availability…':
+   whatsapp.failed||baileys.failed?'Unable to check WhatsApp. Reopen this section to retry.':accountUnavailable();
+ }
 }
 function whatsappStatus(provider,result){
  const view=whatsappLinkViews[provider],el=name=>$(provider+name);
@@ -2843,7 +2860,8 @@ function whatsappStatus(provider,result){
 async function whatsappSettings(action='GET',provider='whatsapp'){
  const view=whatsappLinkViews[provider],el=name=>$(provider+name);
  if(!authenticated()||view.request)return;
- const version=sessionVersion,request={};view.request=request;
+ const version=sessionVersion,request={};view.request=request;view.failed=false;
+ renderWhatsappProviders();
  const current=()=>version===sessionVersion&&view.request===request&&authenticated();
  for(const name of whatsappControlNames)el(name).disabled=true;
  if(view.available)el('Message').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
@@ -2873,9 +2891,10 @@ async function whatsappSettings(action='GET',provider='whatsapp'){
   if(current()){
    if(error.status===404)setWhatsappAvailability(provider,false);
    else if(view.available)el('Message').textContent=error.message;
+   else view.failed=true;
   }
  }finally{
-  if(current()){view.request=null;for(const name of whatsappControlNames)el(name).disabled=false;}
+  if(current()){view.request=null;renderWhatsappProviders();for(const name of whatsappControlNames)el(name).disabled=false;}
  }
 }
 
