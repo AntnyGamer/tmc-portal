@@ -415,10 +415,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
      COALESCE(sum(refunded),0)::text AS refunds
     FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
-   pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount),0)::text AS expenses
+   pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
+     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL),0)::text AS income,
+     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL)::int AS count
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.fundraiser IS NOT NULL AND t.kind='expense' AND NOT t.pending AND t.review_state<>'ignored'
-    GROUP BY t.fundraiser`),
+    WHERE t.fundraiser IS NOT NULL AND t.kind IN ('income','expense') AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+    GROUP BY t.fundraiser`,[isPractice]),
    pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
      count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
     FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
@@ -459,12 +461,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const bIncome=Number(bSum.income),bExpenses=Number(bSum.expenses);
   const rSum=regSumRes.rows[0]||{gross:'0',fees:'0',refunds:'0',net:'0',count:0,unsettled:0,pending:0};
   const regByFund=new Map(fundRegRes.rows.map(r=>[r.fundraiser,r]));
-  const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,Number(r.expenses)]));
+  const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,r]));
   const fundraiserStats=fundsRes.rows.map(f=>{
    const r=regByFund.get(f.id)||{count:0,gross:'0',fees:'0',refunds:'0'};
-   const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),expenses=expByFund.get(f.id)||0;
-   const raised=gross-refunds;
-   return {id:f.id,count:r.count,gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
+   const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),bank=expByFund.get(f.id),expenses=Number(bank?.expenses||0);
+   const raised=gross-refunds+Number(bank?.income||0);
+   return {id:f.id,count:r.count+(bank?.count||0),gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
   });
   const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+(syncRes.rows[0]?.failed||0);
   res.json({

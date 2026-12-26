@@ -191,10 +191,13 @@
    donationSync:data.register.donationSync,reviews:data.reviews};
  }
  async function reloadFinancials(current,params=''){
+  const drafts=new Map([...panel.querySelectorAll('form[data-bank-review]')].map(form=>[form.dataset.bankReview,{fundraiser:form.elements.fundraiser.value,note:form.elements.note.value}]));
   const data=await get('financials'+params);
   if(current!==epoch)return;
   applyFinancials(data);
-  return renderWorkspace();
+  const result=renderWorkspace();
+  for(const form of panel.querySelectorAll('form[data-bank-review]')){const draft=drafts.get(form.dataset.bankReview);if(draft){form.elements.fundraiser.value=draft.fundraiser;form.elements.note.value=draft.note;}}
+  return result;
  }
  function fresh(recoverId){
   clearTimeout(timer);remember(recoverId);attempt=sale=null;
@@ -1006,7 +1009,7 @@
     case 'goto-review':tab='review';return renderWorkspace();
     case 'goto-tx':tab='transactions';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'goto-reg-tx':tab='transactions';filters.source='register';filters.fundraiser='';filters.page=0;return renderWorkspace();
-    case 'fund-tx':tab='transactions';filters.source='register';filters.fundraiser=id;filters.page=0;return renderWorkspace();
+    case 'fund-tx':tab='transactions';filters.source='bank';filters.fundraiser=id;filters.page=0;return renderWorkspace();
     case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace();
     case 'recent':return recent();
     case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent payments')}</div>`);return;}
