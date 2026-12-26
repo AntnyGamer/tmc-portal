@@ -1951,6 +1951,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #hubHome .hub-empty{border:0;margin:4px 0;padding:18px 0;font-size:14px}
 #app #hubHome .schedule{padding-block:7px}
 #app #hubHome .schedule .hub-dashboard-row{flex-direction:column-reverse;position:relative;align-items:start;gap:2px;min-height:54px;border:0;padding:8px 8px 8px 26px}
+#app #hubHome .schedule .day-clear~.hub-dashboard-row{background:var(--portal-soft);border-radius:8px;padding-left:34px;margin-top:4px}#hubHome .schedule .day-clear~.hub-dashboard-row::before{left:12px}
 #hubHome .schedule .hub-dashboard-row>span{color:var(--portal-accent);font-size:12px;font-weight:700}
 #hubHome .schedule .hub-dashboard-row::before{position:absolute;content:"";width:10px;height:10px;border-radius:50%;background:var(--portal-accent);left:4px;top:12px;box-shadow:0 0 0 3px var(--portal-soft)}
 #hubHome .schedule .hub-dashboard-row:has(+.hub-dashboard-row){background-image:linear-gradient(var(--portal-line),var(--portal-line));background-size:2px 100%;background-repeat:no-repeat;background-position:8px 17px}
