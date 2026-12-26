@@ -98,6 +98,15 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   if(column>sheet.gridProperties.columnCount||Number(row)>sheet.gridProperties.rowCount)throw failure('Cell is outside the donation log.',400);
   if(start!==undefined&&(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount||Number(row)<start||Number(row)>=start+PAGE_SIZE))throw failure('Invalid donation log page.',400);
+  if(sheet.sheetId===0&&sheet.gridProperties.columnCount>=11){
+   const registerHeader=(await cells(sheet,'H1'))[0]?.values?.[0]?.userEnteredValue?.stringValue;
+   if(registerHeader==='Register transaction ID'){
+    const linked=(await cells(sheet,'H'+row))[0]?.values?.[0]?.userEnteredValue?.stringValue;
+    if((Number(row)===1&&column>=8&&column<=11)||(linked&&(column===5||column===6||column>=8&&column<=11)))
+     throw failure('Register donation values are managed by the register.',409);
+    if(column===8)throw failure('Register transaction IDs are managed automatically.',409);
+   }
+  }
   const current=(await cells(sheet,address))[0]?.values?.[0]||{};
   if(revision(current.userEnteredValue)!==expected)throw failure('This cell changed. Refresh the log before saving again.',409);
   const range=sheetRange(sheet,address);
