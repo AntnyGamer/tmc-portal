@@ -1602,30 +1602,17 @@ for(const [button,target] of [
  ['profilePush','pushSettingsButton']
 ])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
 let donationSeen=null,donationPolling=false;
-function releaseDonationCell(){
- const page=donations.page,cell=donations.cell;
- if(page&&cell&&!donations.saving&&authenticated())void api('/api/donation-sheet/lock',{method:'POST',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,release:true})}).catch(()=>{});
- donations.cell=null;
-}
-$('donationDialog').addEventListener('close',releaseDonationCell);
 async function donationStatus(){
- if(document.hidden||donationPolling||donations.acquiring||!authenticated()||!$('donationDialog').open||!donations.page||donations.loading||donations.saving)return;
+ if(document.hidden||donationPolling||!authenticated()||!$('donationDialog').open||!donations.page||donations.loading||donations.saving)return;
  donationPolling=true;
  const page=donations.page,version=sessionVersion;
  try{
-  const params=new URLSearchParams({sheetId:page.sheetId});if(donations.cell)params.set('address',donations.cell.address);
-  const status=await api('/api/donation-sheet/status?'+params);
+  const status=await api('/api/donation-sheet/status');
   if(version!==sessionVersion||page!==donations.page||donations.loading||donations.saving)return;
-  for(const button of $('donationGrid').querySelectorAll('[data-cell]')){
-   const locked=lockedCells.has(page.sheetId+':'+button.dataset.cell);
-   button.disabled=locked;button.title=locked?'Someone is editing this cell':'';
-  }
-  if(donations.cell)return;
-  
   if(donationSeen!==status.change){
    donationSeen=status.change;
    const fresh=await api('/api/donation-sheet?'+new URLSearchParams({start:page.start,sheetId:page.sheetId}));
-   if(version===sessionVersion&&page===donations.page&&!donations.cell&&!donations.loading&&!donations.saving)renderDonationPage(fresh);
+   if(version===sessionVersion&&page===donations.page&&!donations.loading&&!donations.saving)renderDonationPage(fresh);
    else donationSeen=page.change??null;
   }
  }catch{donationSeen=null;}finally{donationPolling=false;}
@@ -1661,7 +1648,7 @@ async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
  if(!authenticated()||donations.saving)return;
  const version=sessionVersion,revision=++donations.revision;
  donations.requested={start,sheetId};
- releaseDonationCell();donations.loading=true;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
+ donations.cell=null;donations.loading=true;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
  updateDonationControls();
  try{
   const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
@@ -1675,8 +1662,8 @@ $('donationRefresh').addEventListener('click',()=>loadDonations(donations.reques
 $('donationPrevious').addEventListener('click',()=>{if(donations.page)loadDonations(Math.max(1,donations.page.start-25));});
 $('donationNext').addEventListener('click',()=>{if(donations.page)loadDonations(donations.page.end+1);});
 $('donationTab').addEventListener('change',()=>loadDonations(1,$('donationTab').value));
-$('donationGrid').addEventListener('click',async event=>{
- if(donations.loading||donations.saving||donations.acquiring)return;
+$('donationGrid').addEventListener('click',event=>{
+ if(donations.loading||donations.saving)return;
  const address=event.target.closest('[data-cell]')?.dataset.cell;
  if(!address)return;
  let cell;
@@ -1685,16 +1672,10 @@ $('donationGrid').addEventListener('click',async event=>{
   if(cell)break;
  }
  if(!cell)return;
- const page=donations.page,version=sessionVersion;
- donations.acquiring=true;
- try{await api('/api/donation-sheet/lock',{method:'POST',body:JSON.stringify({sheetId:page.sheetId,address})});}
- catch(error){$('donationMessage').textContent=error.message;return;}
- finally{donations.acquiring=false;}
- if(page!==donations.page||version!==sessionVersion||!$('donationDialog').open)return;
  donations.cell=cell;$('donationCellLabel').textContent='Cell '+cell.address;$('donationValue').value=cell.value;$('donationEdit').classList.remove('hidden');$('donationValue').focus();
 });
 $('donationEdit').addEventListener('submit',async event=>{
- event.preventDefault();if(!donations.cell||donations.acquiring||donations.saving||donations.loading||!authenticated())return;
+ event.preventDefault();if(!donations.cell||donations.saving||donations.loading||!authenticated())return;
  const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
  donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
  try{

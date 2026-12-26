@@ -2019,39 +2019,14 @@ app.delete('/api/resources/:id',session,requireMember,requirePermission('resourc
  res.json({ok:true});
 });
 app.get('/api/donation-log',session,requireMember,requireAdmin,(req,res)=>res.json({url:'https://docs.google.com/spreadsheets/d/'+SPREADSHEET_ID+'/edit'}));
-const donationLocks=new Map();
 let donationChange=crypto.randomUUID();
-function activeDonationLocks(){
- for(const [key,lock] of donationLocks)if(lock.until<=Date.now()&&!lock.saving)donationLocks.delete(key);
- return donationLocks;
-}
-function donationLockKey(body){
- if(!/^\d{1,12}$/.test(String(body?.sheetId))||! /^[A-Z]{1,2}[1-9][0-9]{0,6}$/.test(body?.address||''))throw problem('Invalid donation cell.',400);
- return Number(body.sheetId)+':'+body.address;
-}
-app.get('/api/donation-sheet/status',session,requireMember,(req,res)=>{
- const locks=activeDonationLocks();
- if(req.query.address!==undefined){const lock=locks.get(donationLockKey(req.query));if(lock?.owner===req.user.sid)lock.until=Date.now()+60000;}
- res.json({change:donationChange,locked:[...locks].filter(([,lock])=>lock.owner!==req.user.sid).map(([key])=>key)});
-});
-app.post('/api/donation-sheet/lock',session,requireMember,(req,res)=>{
- const key=donationLockKey(req.body),locks=activeDonationLocks(),lock=locks.get(key);
- if(req.body.release){if(lock?.owner===req.user.sid&&!lock.saving)locks.delete(key);return res.json({ok:true});}
- if(lock&&lock.owner!==req.user.sid)throw problem('Someone is editing this cell.',409);
- for(const [other,value] of locks)if(value.owner===req.user.sid&&other!==key&&!value.saving)locks.delete(other);
- locks.set(key,{owner:req.user.sid,until:Date.now()+60000,saving:lock?.saving||false});
- res.json({ok:true});
-});
+app.get('/api/donation-sheet/status',session,requireMember,(req,res)=>res.json({change:donationChange}));
 app.get('/api/donation-sheet',session,requireMember,async(req,res)=>{
  const start=req.query.start===undefined?1:Number(req.query.start);
  if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
  const change=donationChange;res.json({...await donationSheet.read({sheetId:req.query.sheetId,start}),change});
 });
 app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
- const key=donationLockKey(req.body),locks=activeDonationLocks(),lock=locks.get(key);
- if(lock&&(lock.owner!==req.user.sid||lock.saving))throw problem('Someone is editing this cell.',409);
- locks.set(key,{owner:req.user.sid,until:Date.now()+60000,saving:true});
- try{
  const result=await withTransaction(pool,async client=>{
   // Serializes portal edits across processes without storing any sheet content.
   await client.query('SELECT pg_advisory_xact_lock(214,2)');
@@ -2060,7 +2035,6 @@ app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
   return donationSheet.update(req.body);
  });
  donationChange=crypto.randomUUID();res.json({...result,change:donationChange});
- }finally{locks.delete(key);}
 });
 app.post('/api/notifications/read',session,requireMember,async(req,res)=>{
  await pool.query(`WITH task_reads AS (
