@@ -1551,7 +1551,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .task-actions .primary{min-height:var(--control-height)}
 .task-deadline{display:flex;align-items:center;gap:8px}
 .task-help{margin-top:5px;width:fit-content;max-width:100%}
-.task-help summary{display:list-item;min-height:var(--control-height);padding-block:11px;cursor:pointer;color:var(--portal-accent);font-weight:650}
+.task-help summary{display:list-item;line-height:1.5;padding-block:max(11px,calc((var(--control-height) - 1.5em)/2));cursor:pointer;color:var(--portal-accent);font-weight:650}
 .task-help-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;margin:0 0 8px}
 .task-help-actions :is(select,button){min-height:var(--control-height)}
 .task-help-actions .task-response{display:grid;gap:3px}
