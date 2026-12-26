@@ -1847,6 +1847,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel fieldset{min-width:0;padding:12px 16px;border:1px solid var(--portal-line);border-radius:8px}
 #posPanel legend{font-weight:650}
 #posPanel details{border-block:1px solid var(--portal-line);padding:0 0 4px}
+#posPanel .pos-register .pos-stack>details:last-child{border-bottom:0}
 #posPanel #posEdit>details+details:not([hidden]){border-top:0;margin-top:-14px}
 #posPanel summary{padding:12px 0;font-weight:600;color:var(--portal-accent)}
 #posPanel pre{font:inherit;line-height:1.7;white-space:pre-wrap;padding:12px;background:var(--portal-bg);overflow-wrap:anywhere}
