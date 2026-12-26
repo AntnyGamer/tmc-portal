@@ -305,7 +305,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   const eventId=Number(req.params.eventId);
   check(Number.isSafeInteger(eventId)&&eventId>0,'Invalid event ID.');
   const saleId=id(req.body?.saleId),reason=field(req.body?.reason??'Matched from transfer notification',300);
-  const updated=await write(req,db=>manualMatchEvent(db,req.user,eventId,saleId,reason));
+  let updated;
+  try{updated=await write(req,db=>manualMatchEvent(db,req.user,eventId,saleId,reason));}
+  catch(error){
+   if(error.code==='23505'&&error.constraint==='pos_reference')check(false,'That transaction ID is already recorded on another sale.',409);
+   throw error;
+  }
   res.json(await decorate(updated,req.user));
  });
  app.post('/api/pos/transfer-events/:eventId/dismiss',...manage,async(req,res)=>{

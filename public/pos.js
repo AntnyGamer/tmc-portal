@@ -324,7 +324,7 @@
      ${button('check','Check payment')}
      ${button('cancel','Cancel payment')}`;
    }else{
-    actions=`<p role="status">${row.processing?'Payment is processing in Square. Do not collect again.':row.declined?'Payment was not completed. Open Square to try again or cancel.':appHref?'Tap below to open Square Tap to Pay with this exact amount.':'Open this checkout on an iPhone or Android phone with Square POS for Tap to Pay.'}</p>
+    actions=`<p role="status">${row.processing?'Payment is processing in Square. Do not collect again.':row.declined?'Payment was not completed. Open Square to try again or cancel.':row.errorCode&&/cancel/i.test(row.errorCode)?'Square checkout was canceled. Open Square to try again or cancel this sale.':appHref?'Tap below to open Square Tap to Pay with this exact amount.':'Open this checkout on an iPhone or Android phone with Square POS for Tap to Pay.'}</p>
      ${appHref?`<a class="primary" href="${e(appHref)}">Open Square Tap to Pay</a>`:''}
      ${row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:''}
      ${button('check','Check Square status')}
@@ -568,7 +568,7 @@
   const adjustments=[],available=!squareCard||matchingMode(row);
   if(!legacyCard&&available&&(row.status==='paid'||row.status==='partial'))adjustments.push(['refund','Refund '+money(row.amount-row.refunded)]);
   if(!legacyCard&&(row.status==='pending'&&available||row.status==='awaiting_transfer'||manual))adjustments.push(['void',squareCard?'Cancel Square payment':row.status==='awaiting_transfer'?'Cancel transfer checkout':'Void mistaken entry']);
-  if(row.status==='paid'&&(!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
+  if(row.status==='paid'&&(row.method!=='card'||!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>

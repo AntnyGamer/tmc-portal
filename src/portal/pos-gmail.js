@@ -177,8 +177,12 @@ function parseCashAppReceipt(subject,parts){
  const section=fullHtml.split(/don't forward this email/i)[0]||fullHtml;
  const bodyForCheck=section||fullPlain;
  if(!bodyForCheck)return {skip:true,reason:'Empty Cash App notification body'};
- if(fullHtml&&(!/\bcomplete\b/i.test(section)||!/\bpayment received\b/i.test(section)||/\b(?:pending|failed|declined|cancel(?:l?ed)|refunded|dispute|chargeback)\b/i.test(section))){
-  return {skip:true,reason:'Cash App receipt is not marked Complete'};
+ if(fullHtml){
+  // Inspect the "Transaction details" status block specifically so harmless donor note text never triggers false rejections.
+  const details=/\btransaction\s+details\b([\s\S]{0,160}?)(?:\bpayment\s+between\b|\bdeposited\s+to\b|\btransaction\s+number\b|$)/i.exec(section)?.[1]||section;
+  if(!/\bcomplete\b/i.test(details)||!/\bpayment received\b/i.test(details)||/\b(?:pending|failed|declined|cancel(?:l?ed)|refunded|dispute|chargeback)\b/i.test(details)){
+   return {skip:true,reason:'Cash App receipt is not marked Complete'};
+  }
  }
  if(!fullHtml&&!/\byou were sent\s+\$[0-9]/i.test(fullPlain)){
   return {skip:true,reason:'Unrecognized Cash App payment text'};
@@ -384,7 +388,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
      matchState='unmatched';matchReason='Checkout reference not found';
     }else if(sale.method!==event.method){
      matchState='conflict';matchReason='Payment method does not match checkout';
-    }else if(sale.status==='paid'&&event.providerTxId&&sale.reference&&sale.reference.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
+    }else if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&sale.reference&&sale.reference.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
      matchState='reconciled';matchReason='Already confirmed manually with same transaction ID';matchedSale=sale.id;
     }else if(sale.status!=='awaiting_transfer'){
      matchState='conflict';matchReason='Reference already used on another transaction';
@@ -456,29 +460,36 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   runningPromise=(async()=>{
    const clauses=[...config.cashappSenders,...config.zelleSenders,...config.zelleDomains].map(s=>'from:'+s);
    const query=`(${clauses.join(' OR ')}) -in:spam -in:trash newer_than:7d`;
-   const list=await request({url:GMAIL_BASE+'/messages',method:'GET',params:{q:query,maxResults:25}});
-   const messages=list.data?.messages||[];
-   if(!messages.length)return {skipped:false,scanned:0,matched:0,unmatched:0};
-   const ids=messages.map(m=>String(m.id||'')).filter(Boolean);
-   const {rows:known}=await pool.query('SELECT gmail_message_id FROM pos_payment_events WHERE gmail_message_id=ANY($1::text[])',[ids]);
-   const seen=new Set(known.map(r=>r.gmail_message_id));
-   let scanned=0,matched=0,unmatched=0;
-   for(const msgId of ids){
-    if(seen.has(msgId))continue;
-    const {data:full}=await request({url:GMAIL_BASE+'/messages/'+encodeURIComponent(msgId),method:'GET',params:{format:'full'}});
-    scanned++;
-    const parsed=parsePaymentEmail(full,config);
-    if(parsed.skip){
-     await pool.query(
-      `INSERT INTO pos_payment_events(gmail_message_id,method,received_at,auth_ok,match_state,match_reason,raw_sha256)
-       VALUES($1,'unknown',now(),false,'ignored',$2,$3) ON CONFLICT DO NOTHING`,
-      [msgId,parsed.reason.slice(0,120),createHash('sha256').update(msgId).digest('hex')]
-     );
-     continue;
+   let scanned=0,matched=0,unmatched=0,pageToken=null;
+   for(let page=0;page<4;page++){
+    const params={q:query,maxResults:50,...(pageToken?{pageToken}:{})};
+    const list=await request({url:GMAIL_BASE+'/messages',method:'GET',params});
+    const messages=list.data?.messages||[];
+    if(!messages.length)break;
+    const ids=messages.map(m=>String(m.id||'')).filter(Boolean);
+    const {rows:known}=await pool.query('SELECT gmail_message_id FROM pos_payment_events WHERE gmail_message_id=ANY($1::text[])',[ids]);
+    const seen=new Set(known.map(r=>r.gmail_message_id));
+    const unseen=ids.filter(msgId=>!seen.has(msgId));
+    // Gmail returns newest messages first; once a page is completely seen, older pages were already processed.
+    if(!unseen.length)break;
+    for(const msgId of unseen){
+     const {data:full}=await request({url:GMAIL_BASE+'/messages/'+encodeURIComponent(msgId),method:'GET',params:{format:'full'}});
+     scanned++;
+     const parsed=parsePaymentEmail(full,config);
+     if(parsed.skip){
+      await pool.query(
+       `INSERT INTO pos_payment_events(gmail_message_id,method,received_at,auth_ok,match_state,match_reason,raw_sha256)
+        VALUES($1,'unknown',now(),false,'ignored',$2,$3) ON CONFLICT DO NOTHING`,
+       [msgId,parsed.reason.slice(0,120),createHash('sha256').update(msgId).digest('hex')]
+      );
+      continue;
+     }
+     const result=await ingestEvent(parsed);
+     if(result.outcome==='matched')matched++;
+     else if(result.outcome==='unmatched'||result.outcome==='conflict')unmatched++;
     }
-    const result=await ingestEvent(parsed);
-    if(result.outcome==='matched')matched++;
-    else if(result.outcome==='unmatched'||result.outcome==='conflict')unmatched++;
+    pageToken=list.data?.nextPageToken||null;
+    if(!pageToken)break;
    }
    return {skipped:false,scanned,matched,unmatched};
   })().finally(()=>{runningPromise=null;});
