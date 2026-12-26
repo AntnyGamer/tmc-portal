@@ -1221,8 +1221,8 @@ function newsletterAnalyticsPanel(report){
  if(report.tracking)rates.push('Open rate: '+rate(current.opened,current.delivered),'Click rate: '+rate(current.clicked,current.delivered));
  section.append(el('p',{className:'analytics-note'},rates.join(' · ')));
  if(current.campaigns.length){
-  const {scroll,body}=createDataTable([['Campaign',false],['Status',false],['Scheduled',false],['Recipients',true],['Accepted',true],['Delivered',true],['Bounced',true],['Failed',true],...(report.tracking?[['Opened',true],['Clicked',true]]:[])],'Newsletter campaigns');
-  for(const item of current.campaigns)row(body,[item.subject,item.status,date(item.scheduled_at),fmtInt(item.recipients),fmtInt(item.accepted),fmtInt(item.delivered),fmtInt(item.bounced),fmtInt(item.failed),...(report.tracking?[fmtInt(item.opened),fmtInt(item.clicked)]:[])]);
+  const {scroll,body}=createDataTable([['Campaign',false],['Status',false],['Scheduled',false],['Recipients',true],['Accepted',true],['Delivered',true],['Bounced',true],['Failed',true],['Skipped',true],['Needs review',true],...(report.tracking?[['Opened',true],['Clicked',true]]:[])],'Newsletter campaigns');
+  for(const item of current.campaigns)row(body,[item.subject,item.status,date(item.scheduled_at),fmtInt(item.recipients),fmtInt(item.accepted),fmtInt(item.delivered),fmtInt(item.bounced),fmtInt(item.failed),fmtInt(item.skipped),fmtInt(item.attention),...(report.tracking?[fmtInt(item.opened),fmtInt(item.clicked)]:[])]);
   section.append(scroll);
  }else section.append(emptyState('No campaigns were sent during this period.'));
  return section;

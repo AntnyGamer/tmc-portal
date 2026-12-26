@@ -199,7 +199,7 @@ async function newsletterCampaignStats(pool,range){
  const join=` FROM newsletter_campaign c LEFT JOIN newsletter_delivery d ON d.campaign=c.id WHERE ${filter}`;
  const [{rows:[totals]},{rows:campaigns}]=await Promise.all([
   pool.query(`SELECT COUNT(DISTINCT c.id)::int AS campaign_count,${stats}${join}`,params),
-  pool.query(`SELECT c.id,c.subject,c.status,c.scheduled_at,${stats}${join} GROUP BY c.id ORDER BY c.scheduled_at DESC LIMIT 40`,params)
+  pool.query(`SELECT c.id,c.subject,c.status,c.scheduled_at,${stats}${join} GROUP BY c.id ORDER BY c.scheduled_at DESC,c.id`,params)
  ]);
  return {...totals,campaigns};
 }
