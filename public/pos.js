@@ -119,7 +119,7 @@
  function register(){
   const manage=registerTools();
   if(!fund){
-   layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh'),manage);
+   layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh')+button('recent','Recent transactions'),manage);
    return;
   }
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
@@ -384,7 +384,7 @@
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
    ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
-   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>For the selected checkout dates. Refunds restate the original sale date. Include other cash movements in your count separately.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.totals.find(t=>t.method==='cash')?.gross||0)-Number(data.totals.find(t=>t.method==='cash')?.refunds||0)}"></output></div></details>`:'<small>Select a fundraiser and both dates to reconcile cash.</small>'}
+   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select a fundraiser and both dates to reconcile cash.</small>'}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
    <details><summary>Breakdown by payment method · ${sum.count} collected</summary>
@@ -484,7 +484,7 @@
     case 'recent':return recent();
     case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent transactions')}</div>`);return;}
     case 'new':return fresh();
-    case 'back':return register();
+    case 'back':sale=null;return register();
     case 'key':return enter(control.textContent);
     case 'preset':cart.custom=Number(amount);return updateTotal();
     case 'purchase':case 'donation':

@@ -41,7 +41,11 @@ async function report(pool,req,res){
    count(*) FILTER(WHERE status IN ('pending','refund_pending'))::int AS pending
    FROM pos_ledger WHERE ${where} GROUP BY method ORDER BY method`,values);
   const {rows}=await db.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY created_at DESC,id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40]);
-  return {totals,rows:rows.slice(0,40),more:rows.length>40};
+  const cash=req.query.fundraiser&&req.query.from&&req.query.to?(await db.query(`SELECT COALESCE(sum(delta),0)::text AS amount FROM (
+    SELECT amount AS delta FROM pos_sales WHERE fundraiser=$1 AND sandbox=$2 AND method='cash' AND status<>'void' AND paid_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND paid_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
+    UNION ALL SELECT -s.refunded FROM pos_audit a JOIN pos_sales s ON s.id=a.sale WHERE s.fundraiser=$1 AND s.sandbox=$2 AND s.method='cash' AND a.action='refund' AND a.recorded_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND a.recorded_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
+   ) movements`,[req.query.fundraiser,values[0],req.query.from,req.query.to])).rows[0].amount:null;
+  return {totals,rows:rows.slice(0,40),more:rows.length>40,cash};
  },'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
  res.json(result);
 }
