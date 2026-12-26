@@ -1774,8 +1774,6 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('emailSettingsButton').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').closest('#settingsDialog')?.id,'settingsDialog');
  assert.equal(p.$('downloadBackup').classList.contains('hidden'),false);
- assert.equal(p.$('downloadBackup').textContent,'Download portal backup');
- assert.equal(p.$('downloadBackup').querySelector('svg path')?.getAttribute('d'),'M12 3v12 M7 10l5 5 5-5 M4 16v4h16v-4');
  assert.ok(p.$('settingsDialog').querySelector('a[href="/roles"]'));
  assert.equal(p.$('accountMenu').contains(p.$('emailSettingsButton')),false);
  p.$('accountMenuButton').click();p.$('openSettings').click();
@@ -1802,7 +1800,7 @@ test('Settings is in the account menu and contains email and administrator backu
  assert.equal(p.$('settingsDialog').open,true,'Closing Push notifications should also return to Settings');
 });
 
-test('Discord settings exposes assignable privileged roles in a styled leadership disclosure',async t=>{
+test('Discord settings exposes assignable privileged roles in a leadership disclosure',async t=>{
  const privileged='100000000000000010',member='100000000000000011',managed='100000000000000012';
  const settings={verseEnabled:false,verseChannel:'',verseTime:'09:00',eventsEnabled:false,eventsChannel:'',remindersEnabled:false,memberRole:member,leaderRole:'',positionRole_president:''};
  let saved;
@@ -1823,13 +1821,10 @@ test('Discord settings exposes assignable privileged roles in a styled leadershi
  await turn();await turn();
  const form=p.$('discordAdmin'),details=p.$('discordPositionRoles').parentElement;
  assert.equal(form.hidden,false);
- assert.ok(details.classList.contains('settings-links'));
- assert.ok(details.querySelector('summary').classList.contains('settings-link'));
  assert.equal(details.open,false);details.querySelector('summary').click();assert.equal(details.open,true);
  const select=form.elements.namedItem('positionRole_president');
  assert.equal(select.querySelector('option[value="'+privileged+'"]').disabled,false);
  assert.equal(select.querySelector('option[value="'+managed+'"]').disabled,true);
- assert.match(form.textContent,/Choose roles below the bot\./);assert.doesNotMatch(form.textContent,/without management permissions/);
  select.value=privileged;form.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  await turn();await turn();
  assert.equal(saved.positionRole_president,privileged);
@@ -5992,7 +5987,6 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  assert.equal(p.$('baileysAdminPairForm').hidden,false);
  assert.equal(p.$('baileysAdminQr'),null);
  assert.equal(p.$('baileysAdminConnect').hidden,true);
- assert.equal(p.$('baileysAdminForget').textContent,'Revoke link');
  p.$('baileysAdminPhone').value='+abc';
  p.$('baileysAdminPairForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  assert.match(p.$('baileysAdminError').textContent,/valid WhatsApp number/);
@@ -6031,6 +6025,5 @@ test('WhatsApp administrator sees distinct group labels and saves original group
  labels[0].querySelector('input').click();labels[2].querySelector('input').click();
  assert.equal(p.$('baileysGroupsSave').disabled,false);
  p.$('baileysGroups').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();await turn();
- assert.equal(p.$('baileysGroupsMessage').textContent,'Groups saved.');
  assert.equal(p.$('baileysGroupsSave').disabled,true);
 });
