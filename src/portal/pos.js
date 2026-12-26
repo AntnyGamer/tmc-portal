@@ -90,7 +90,7 @@ async function adjust(db,user,body,square){
   const fee=row.method==='card'?row.fee:cents(body.fee,0,row.amount);
   check(fee!==row.fee||body.kind!==row.kind,'No changes to record.');
   detail+=' · '+row.kind+' → '+body.kind+' · fee '+(row.fee??'pending')+' → '+(fee??'pending');
-  sql='kind=$2,fee=$3';params=[body.kind,fee];
+  sql=body.kind==='purchase'?"kind=$2,fee=$3,donor=donor-'acknowledge'-'restriction'":'kind=$2,fee=$3';params=[body.kind,fee];
  }else if(action==='void'){
   check(row.method==='card'?row.status==='pending':row.status==='awaiting_transfer'||row.status==='paid',
    'Only an unpaid checkout or an erroneous manual entry can be voided.',409);
@@ -234,7 +234,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const view=await decorate(row,req.user);
   if(!allowed(req.user,'fundraisers'))return res.json(view);
   const {rows:history}=await pool.query('SELECT actor,action,detail,recorded_at FROM pos_audit WHERE sale=$1 ORDER BY id DESC',[row.id]);
-  res.json({...view,history,restriction:row.kind==='donation'?row.donor?.restriction:undefined});
+  res.json({...view,history,contactDetails:row.donor?{first:row.donor.first,last:row.donor.last,email:row.donor.email,phone:row.donor.phone,contact:row.donor.contact===true}:undefined,restriction:row.kind==='donation'?row.donor?.restriction:undefined});
  });
  app.post('/api/pos/sales/:id/square-callback',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);

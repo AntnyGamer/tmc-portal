@@ -315,16 +315,16 @@ async function checkout(db,user,body,square){
  const lines=body.items.map(item=>[cents(item?.index,0,29),cents(item.quantity,1,99)]);
  check(new Set(lines.map(([index])=>index)).size===lines.length&&Number.isInteger(version));
  if(card)check(square&&body.cardMode===(square.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
- const raw=kind==='donation'?body.donor:null;
+ const raw=body.donor;
  let donor=null;
  if(raw!=null){
-  check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Check donor details.');
-  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
-  check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
+  check(raw&&typeof raw==='object'&&!Array.isArray(raw),kind==='donation'?'Check donor details.':'Check customer details.');
+  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:kind==='donation'?field(raw.date??'',10,false):'',contact:raw.contact===true};
+  check(!donor.email||emailAddress(donor.email),'Enter a valid email address.');
   check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
-  const restriction=field(raw.restriction??'',120,false);
+  const restriction=kind==='donation'?field(raw.restriction??'',120,false):'';
   if(restriction)donor.restriction=restriction;
-  if(raw.acknowledge===true){
+  if(kind==='donation'&&raw.acknowledge===true){
    check(acknowledgmentsEnabled(process.env)&&(!card||square.live),'Donation email is unavailable for this checkout.');
    check(donor.email&&donor.contact,'Confirm the donor’s email address and permission to contact them.');
    check(!donor.date||donor.date<=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()),'Check the donation date before requesting an acknowledgment.');

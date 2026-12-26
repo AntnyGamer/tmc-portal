@@ -192,6 +192,7 @@
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
   }
+  const donation=cart.kind==='donation',contactLabel=donation?'Donor':'Customer';
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
@@ -204,7 +205,7 @@
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
-     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label class="pos-check"><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label>'+(info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':'')+'</div></details>':''}
+     <details class="pos-products"><summary>${contactLabel} details (optional)</summary><div class="pos-stack">${[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],...(donation?[['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]]:[])].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')}<label class="pos-check"><input type="checkbox" data-donor="contact"${cart.donor.contact?' checked':''}> May contact ${contactLabel.toLowerCase()}</label>${donation&&info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':''}</div></details>
     </div>
     <div class="pos-stack">
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
@@ -271,7 +272,7 @@
     id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
     tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim(),donor:cart.kind==='donation'?cart.donor:undefined
+    reference:$('posReference')?.value.trim(),donor:cart.donor
    };
   }
   const current=epoch;
@@ -819,6 +820,7 @@
   if(row.status==='paid'&&(row.method!=='card'||!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
+   ${row.contactDetails?`<details><summary>${row.kind==='donation'?'Donor':'Customer'} details</summary>${[['Name',[row.contactDetails.first,row.contactDetails.last].filter(Boolean).join(' ')],['Email',row.contactDetails.email],['Phone',row.contactDetails.phone],['Contact permission',row.contactDetails.contact?'Yes':'No']].filter(([,value])=>value).map(([label,value])=>`<div>${label}: ${e(value)}</div>`).join('')}</details>`:''}
    ${row.restriction?'<p>Donor restriction · '+e(row.restriction)+'</p>':''}
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
     ${row.payment_ref?'Reference: '+e(row.payment_ref)+'<br>':''}
@@ -964,7 +966,7 @@
     case 'purchase':case 'donation':
      if(cart.kind===action)return;
      if(action==='donation'&&items().length&&!window.confirm('Remove the products to record a donation?'))return;
-     cart.kind=action;cart.counts={};if(action==='purchase')cart.donor={};return register();
+     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
