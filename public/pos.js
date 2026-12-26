@@ -13,7 +13,7 @@
   plus:'M12 5v14M5 12h14',
   filter:'M3 4h18l-7 8v6l-4 2v-8z',
   export:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
-  register:'M4 15h16l2 6H2zM6 15V3h12v12M9 7h6m-6 4h1m4 0h1'
+  register:'M5 4h14v11H5z M2 20l3-5h14l3 5z M9 8h6 M9 11h2'
  };
  const icon=key=>'<svg class="tmc-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"><path d="'+symbol[key]+'"/></svg>';
  const states={paid:'Paid',pending:'Awaiting payment',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
@@ -64,7 +64,7 @@
  function layout(title,html,tools=''){
   const register=page==='pos';
   panel.innerHTML=`<header class="pos-heading">
-   ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"')+'<img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="36" height="36" alt="The Moral Coalition">':''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
+   ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"'):''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
   $('posTitle').focus({preventScroll:true});
@@ -76,7 +76,7 @@
   if(page===target&&busy)return;
   close();page=target;
   showPortalPage(panel,target);
-  layout(target==='pos'?'TMC Register':'Fundraisers','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
+  layout(target==='pos'?'Register':'Fundraisers','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
   run(async()=>{
    const current=epoch;
    const data=await get(target==='pos'?'register':'fundraisers');
@@ -119,14 +119,14 @@
  function register(){
   const manage=registerTools();
   if(!fund){
-   layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh')+button('recent','Recent transactions'),manage);
+   layout('Register','<h3>No open fundraisers</h3><p>Contact a fundraiser manager.</p>'+button('reload','Refresh')+button('recent','Recent transactions'),manage);
    return;
   }
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
    ${button('add','+','small-btn',`data-index="${i}" aria-label="Add ${e(p.name)}"`)}</div>`).join('');
-  layout('TMC Register',`${info.preview?sandboxLabel:''}
+  layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
      <label>Fundraiser<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.name)}</option>`).join('')}</select></label>
@@ -347,7 +347,7 @@
        <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
    </fieldset>
    <details><summary>Register access</summary>
-    <p>Owners grant register permission in account permissions. Managers always have access.</p>
+    <p>Managers always have access.</p>
     <label class="pos-check"><input type="checkbox" name="restrict"${checked(data.operators.length)}> Limit this fundraiser to selected operators</label>
     <div id="posOperators"${data.operators.length?'':' hidden'}>${operators||'<p>No register operators have been assigned.</p>'}</div>
    </details>

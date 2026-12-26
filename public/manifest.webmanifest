@@ -7,7 +7,6 @@
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#5e4d8b",
-  "shortcuts": [{"name":"TMC Register","url":"/pos","icons":[{"src":"/assets/tmc-app-192.png","sizes":"192x192"}]}],
   "icons": [
     {
       "src": "/assets/tmc-app-192.png",
