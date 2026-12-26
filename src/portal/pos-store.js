@@ -80,7 +80,7 @@ function configuration(body){
  const enabled=methods.filter(v=>body.methods.includes(v));
  const instructions={};
  for(const key of ['zelle','cashapp']){
-  const text=field(body.instructions?.[key]?.text??'',300,enabled.includes(key));
+  const text=field(body.instructions?.[key]?.text??'',300,false);
   const url=field(body.instructions?.[key]?.url??'',350,false);
   if(url){
    const target=URL.parse(url);

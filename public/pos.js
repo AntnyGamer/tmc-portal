@@ -178,9 +178,9 @@
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
       <output id="posChange" aria-live="polite"></output>`:
     instructions?`${qr?`<img class="pos-qr" alt="${names[method]} ${sample?'practice':'payment'} QR code" src="${e(qr)}">`:''}
-     <p class="pos-instructions">${sample?'Scan for a practice ID or use <strong>'+e(sample.reference)+'</strong>.':e(instructions.text)}</p>
+     ${sample||instructions.text?`<p class="pos-instructions">${sample?'Scan for a practice ID or use <strong>'+e(sample.reference)+'</strong>.':e(instructions.text)}</p>`:''}
      <label>${sample?'Practice':'Payment'} confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
-     ${sample?'':`<p>Verify the amount in TMC’s ${names[method]} account before confirming.</p>`}`:
+     `:
     '<p>Send the amount, then wait for the reader prompt.</p>'}
     <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':sample?'Record practice payment':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
     ${button('back',icon('back')+'Edit amount')}
@@ -344,7 +344,7 @@
      <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
      ${k==='card'?'<small>Stripe Terminal · '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
      ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
-       <label>${name} payment instructions<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
+       <label>${name} payment instructions (optional)<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
        <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
    </fieldset>
    <details ${general?'hidden':''}><summary>Register access</summary>
