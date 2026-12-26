@@ -4,13 +4,13 @@ const {UUID_INSENSITIVE:validId}=require('./member-hub-common');
 const {httpError:bad}=require('../http-error');
 const builtins=require('./builtin-automations');
 
-const {createHash,randomUUID}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const {liveDeployment}=require('./deployment-env');
 const {assign,deadline,eligible}=require('./responsibilities');
 const roles=require('../../content/roles.json').roles.map(r=>r.name);
 const {onboardingSteps}=require('./member-profile');
 const {withTransaction}=require('../data/transaction');
-const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
+const {emailAttemptDigest,emailBackoffSeconds,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 
 const {activeAccountSql,allowed,permissionSql,requirePermission}=require('./permissions');
@@ -241,7 +241,7 @@ async function deliverAutomation(pool,env,send){
   const mail={to,subject:'TMC Portal: '+job.name,text:job.content+'\n\n'+origin,
    html:renderEmail({title:job.name,paragraphs:[job.content],action:{label:'Open portal',url:origin},
     footer:['You can manage announcement emails in Portal Settings.']}),idempotencyKey:'tmc-automation-'+job.id};
-  const digest=createHash('sha256').update(JSON.stringify([env.EMAIL_FROM,env.RESEND_API_KEY,mail])).digest('hex');
+  const digest=emailAttemptDigest(mail,env,{senderFirst:true});
   if(job.first_attempt&&job.attempted_payload!==digest){await finish('attention');return true;}
   const marked=await pool.query(`UPDATE website_automation_job j SET first_attempt=COALESCE(first_attempt,NOW()),
    attempted_address=$3,attempted_payload=$4,attempts=attempts+1 WHERE j.id=$1 AND j.claim=$2
@@ -255,7 +255,7 @@ async function deliverAutomation(pool,env,send){
   }catch(error){
    if([400,401,403,422].includes(error.providerStatus))await finish(job.first_attempt?'attention':'failed');
    else await pool.query(`UPDATE website_automation_job SET claim_until=NULL,run_at=NOW()+$3::integer*INTERVAL '1 second'
-     WHERE id=$1 AND claim=$2`,[job.id,claim,Math.max(120*2**job.attempts,error.retryAfter??0)]);
+     WHERE id=$1 AND claim=$2`,[job.id,claim,emailBackoffSeconds(job.attempts,error.retryAfter)]);
   }
   return true;
  }catch(error){

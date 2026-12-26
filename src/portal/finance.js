@@ -1,6 +1,6 @@
 'use strict';
-const {createHash,randomUUID}=require('node:crypto');
-const {emailAddress,sendEmail}=require('../notifications/email-delivery');
+const {randomUUID}=require('node:crypto');
+const {emailAddress,emailAttemptDigest,emailBackoffSeconds,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 const {fiscalPeriods}=require('./obligations');
 const {UUID_INSENSITIVE:uuid}=require('./member-hub-common');
@@ -223,7 +223,7 @@ async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  const mail={to:emailAddress(gift.email),subject:'Your donation to The Moral Coalition',
   text:[...paragraphs,...details.map(row=>row.join(': '))].join('\n\n'),
   html:renderEmail({title:'Thank you for your donation',paragraphs,details}),idempotencyKey:'tmc-donation-'+gift.id};
- const digest=createHash('sha256').update(JSON.stringify([env.RESEND_API_KEY,env.EMAIL_FROM,mail])).digest('hex');
+ const digest=emailAttemptDigest(mail,env);
  if(!mail.to||!/^\d{4}-\d\d-\d\d$/.test(gift.day)||Date.parse(gift.day)>Date.now()||gift.expired||gift.ack_attempts>=6||gift.ack_digest&&gift.ack_digest!==digest){await review();return true;}
  const marked=await db.query(`UPDATE pos_donation_sync d SET ack_attempts=ack_attempts+1,ack_digest=$3,
   ack_first=COALESCE(ack_first,NOW()) FROM pos_sales s WHERE d.sale=$1 AND d.ack_claim=$2 AND s.id=d.sale
@@ -233,7 +233,7 @@ async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  catch(error){
   if([400,401,403,422].includes(error.providerStatus)||gift.ack_attempts>=5)await review();
   else await db.query(`UPDATE pos_donation_sync SET ack_claim=NULL,ack_after=NOW()+$3::int*INTERVAL '1 second'
-   WHERE sale=$1 AND ack_claim=$2`,[gift.id,claim,Math.max(120*2**gift.ack_attempts,error.retryAfter||0)]);
+   WHERE sale=$1 AND ack_claim=$2`,[gift.id,claim,emailBackoffSeconds(gift.ack_attempts,error.retryAfter)]);
   return true;
  }
  await db.query(`WITH sent AS (

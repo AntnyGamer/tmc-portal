@@ -355,12 +355,13 @@ function makeGuard(check){
  return ()=>version===sessionVersion&&check();
 }
 // Start work synchronously so browser permission prompts retain the user gesture.
-async function runAction(setBusy,onError,work){
+async function runAction(setBusy,onError,work,guard=()=>true){
  const version=sessionVersion;
+ const active=()=>version===sessionVersion&&guard();
  setBusy(true);
  try{await work(version);}
- catch(error){if(version===sessionVersion)onError(error.message);}
- finally{if(version===sessionVersion)setBusy(false);}
+ catch(error){if(active())onError(error.message);}
+ finally{if(active())setBusy(false);}
 }
 function renderDl(className,fields,{rowClass='',format=escapeHtml}={}){
  const attr=rowClass?' class="'+rowClass+'"':'';

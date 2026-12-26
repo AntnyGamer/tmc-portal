@@ -13,6 +13,11 @@ const emailAddress=value=>{
  return address;
 };
 const tokenHash=token=>crypto.createHash('sha256').update(token).digest('hex');
+// Preserve per-worker hash field order so persisted attempt digests never invalidate across upgrades.
+const emailAttemptDigest=(payload,env,{senderFirst=false}={})=>
+ crypto.createHash('sha256').update(JSON.stringify(senderFirst?[env.EMAIL_FROM,env.RESEND_API_KEY,payload]:[env.RESEND_API_KEY,env.EMAIL_FROM,payload])).digest('hex');
+const emailBackoffSeconds=(attempts,retryAfter,{base=120,factor=2,max=Infinity,floor=0}={})=>
+ Math.max(floor,retryAfter||0,Math.min(max,base*factor**attempts));
 const EMAIL_VERBS=Object.freeze({
  automatic:'New assignment',missed:'Previous assignment cycle incomplete',overdue:'Assignment overdue',escalated:'Assignment needs follow-up',
  assigned:'New task assigned',reassigned:'Task reassigned to you',unassigned:'Task reassigned away',
@@ -164,4 +169,4 @@ async function sendPendingEmails(pool){
  }catch(error){console.error('Email queue processing failed:',error.code||error.name||'Error');}
  finally{processing=false;}
 }
-module.exports={emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails,checkEmailQueue};
+module.exports={emailAvailable,emailAddress,tokenHash,emailAttemptDigest,emailBackoffSeconds,publicPortalOrigin,sendEmail,sendPendingEmails,checkEmailQueue};

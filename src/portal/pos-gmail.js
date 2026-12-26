@@ -12,6 +12,7 @@ const MAX_BODY_BYTES=200*1024;
 // - Fulton Bank Business Zelle sends from fultonbankzelle@customercenter.net (shared Fiserv/CashEdge domain: match exact address, not all of customercenter.net).
 const DEFAULT_CASHAPP_SENDERS=Object.freeze(['cash@square.com','noreply@notifications.cash.app']);
 const DEFAULT_ZELLE_SENDERS=Object.freeze(['fultonbankzelle@customercenter.net']);
+const DEFAULT_GOFUNDME_SENDERS=Object.freeze(['support@gofundme.com','no-reply@gofundme.com','noreply@gofundme.com']);
 const DOMAIN_PATTERN=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const EMAIL_PATTERN=/^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
@@ -34,13 +35,18 @@ function gmailConfig(env=process.env){
  const zelleDomains=parseList(env.GOOGLE_GMAIL_ZELLE_DOMAINS,DOMAIN_PATTERN);
  const rawLast4=String(env.GOOGLE_GMAIL_ZELLE_ACCOUNT_LAST4||'').trim();
  const zelleAccountLast4=/^\d{3,6}$/.test(rawLast4)?rawLast4:null;
+ const extraGoFundMeSenders=parseList(env.GOOGLE_GMAIL_GOFUNDME_SENDERS,EMAIL_PATTERN)
+  .filter(addr=>!addr.endsWith('@marketing.gofundme.com')&&!/(?:^|\.)marketing\./i.test(addr.slice(addr.lastIndexOf('@')+1)));
+ const gofundmeEnabled=env.GOOGLE_GMAIL_GOFUNDME_ENABLED==='true'||extraGoFundMeSenders.length>0;
  return {
   credentialJson,
   credentials,
   cashappSenders:DEFAULT_CASHAPP_SENDERS,
   zelleSenders:[...new Set([...DEFAULT_ZELLE_SENDERS,...extraZelleSenders])],
   zelleDomains,
-  zelleAccountLast4
+  zelleAccountLast4,
+  gofundmeEnabled,
+  gofundmeSenders:gofundmeEnabled?[...new Set([...DEFAULT_GOFUNDME_SENDERS,...extraGoFundMeSenders])]:[]
  };
 }
 
@@ -237,7 +243,26 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
  return receipt(amount,txPattern,section,destination);
 }
 
-function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[]}={}){
+function parseGoFundMeReceipt(subject,parts){
+ // Opt-in fail-closed parser: real GoFundMe donation receipts have not yet been inspected in themoralcoalition@gmail.com.
+ // Ignore marketing digests, account/security alerts, and non-donation notices; never extract donor names.
+ const cleanSubject=subject.trim();
+ if(/\b(?:year in review|looked like|newsletter|digest|tips|ideas|verify|verification|password|sign[- ]?in|security|bank|payout|withdrawal|transfer initiated|goal reached|comment|update|invite|team)\b/i.test(cleanSubject)){
+  return {skip:true,reason:'Not a GoFundMe donation receipt'};
+ }
+ if(!/\b(?:donat(?:ed|ion)|raised|contribution|gave)\b/i.test(cleanSubject)){
+  return {skip:true,reason:'Not a GoFundMe donation notification'};
+ }
+ const rawBody=parts.html||parts.plain;
+ if(!rawBody)return {skip:true,reason:'Empty GoFundMe notification body'};
+ const amount=centsFromTokens(cleanSubject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  ??centsFromTokens(rawBody,/\b(?:donation|amount|total|gave|donated)\b[^$\n]{0,30}\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
+  ??centsFromTokens(rawBody,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g);
+ const txPattern=/\b(?:donation|confirmation|receipt|transaction|reference)\s*(?:id|number|no\.?|code|#)\s*[:|#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i;
+ return receipt(amount,txPattern,rawBody,null,cleanSubject+'\n'+rawBody);
+}
+
+function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[],gofundmeEnabled=false,gofundmeSenders=[]}={}){
  const labels=message?.labelIds||[];
  if(labels.includes('SPAM')||labels.includes('TRASH'))return {skip:true,reason:'Spam or trash'};
  const headers=message?.payload?.headers||[];
@@ -254,12 +279,14 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
  const isCashApp=cashappSenders.includes(from.address);
  const isExactZelle=zelleSenders.includes(from.address);
  const isDomainZelle=!isExactZelle&&zelleDomains.length&&domainMatches(from.domain,zelleDomains);
- if(!isCashApp&&!isExactZelle&&!isDomainZelle)return {skip:true,reason:'Untrusted sender'};
+ const isGoFundMe=gofundmeEnabled&&!/(?:^|\.)marketing\./i.test(from.domain)&&gofundmeSenders.includes(from.address);
+ if(!isCashApp&&!isExactZelle&&!isDomainZelle&&!isGoFundMe)return {skip:true,reason:'Untrusted sender'};
 
- const method=isCashApp?'cashapp':'zelle';
+ const method=isCashApp?'cashapp':isGoFundMe?'gofundme':'zelle';
  const parts=extractBodyParts(message.payload);
  const parsed=isCashApp
   ?parseCashAppReceipt(subject,parts)
+  :isGoFundMe?parseGoFundMeReceipt(subject,parts)
   :parseZelleReceipt(subject,parts,{fulton:from.address==='fultonbankzelle@customercenter.net'});
  if(parsed.skip)return parsed;
 
@@ -333,6 +360,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   const conflict=matchReason=>({matchState:'conflict',matchReason});
   const unmatched=matchReason=>({matchState:'unmatched',matchReason});
   if(!event.authOk)return conflict(event.authReason||'Email failed authentication');
+  if(event.method==='gofundme')return unmatched('GoFundMe email detected; format pending live sample verification (confirm manually)');
   if(event.parseIssue||!event.amount)return unmatched(event.parseIssue||'Could not confirm a single payment amount');
   const emails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
   if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');
@@ -416,8 +444,8 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   if(now()-lastScanAt<cooldown)return {skipped:true,scanned:0,matched:0,unmatched:0};
   lastScanAt=now();
   runningPromise=(async()=>{
-   const clauses=[...config.cashappSenders,...config.zelleSenders,...config.zelleDomains].map(s=>'from:'+s);
-   const query=`(${clauses.join(' OR ')}) -in:spam -in:trash newer_than:7d`;
+   const clauses=[...config.cashappSenders,...config.zelleSenders,...config.zelleDomains,...(config.gofundmeEnabled?config.gofundmeSenders:[])].map(s=>'from:'+s);
+   const query=`(${clauses.join(' OR ')})${config.gofundmeEnabled?' -from:marketing.gofundme.com':''} -in:spam -in:trash newer_than:7d`;
    let scanned=0,matched=0,unmatched=0,pageToken=null;
    for(let page=0;page<4;page++){
     const params={q:query,maxResults:50,...(pageToken?{pageToken}:{})};
@@ -462,7 +490,8 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   checkAccess,
   scan,
   ingestEvent,
-  zelleDomainsConfigured:config.zelleSenders.length>0||config.zelleDomains.length>0
+  zelleDomainsConfigured:config.zelleSenders.length>0||config.zelleDomains.length>0,
+  gofundmeEnabled:Boolean(config.gofundmeEnabled)
  };
 }
 
@@ -506,6 +535,7 @@ module.exports={
  OWNER_EMAIL,
  DEFAULT_CASHAPP_SENDERS,
  DEFAULT_ZELLE_SENDERS,
+ DEFAULT_GOFUNDME_SENDERS,
  gmailConfig,
  verifyGmailAuth,
  parsePaymentEmail,

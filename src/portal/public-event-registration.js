@@ -8,7 +8,7 @@ const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {UUID:uuid,publicCalendarFeed,problem,requiredId,field,requireManager,transaction,zonedInstant}=require('./member-hub-common');
 const {verifyTurnstile}=require('./turnstile');
-const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
+const {emailAddress,emailBackoffSeconds,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {escapeHtml:e,renderEmail,renderPortalPage}=require('../notifications/email-template');
 const {csvField}=require('./subscriber-management');
 
@@ -298,7 +298,7 @@ async function eventRegistrationDelivery(db,key,env,send){
  }catch(error){
   await db.query(`UPDATE hub_event_guest SET claim=NULL,claim_until=NULL,retry_at=NOW()+$3::integer*INTERVAL '1 second',
    attempts=CASE WHEN $4 THEN 6 ELSE attempts END WHERE id=$1 AND claim=$2`,
-  [item.id,claim,Math.max(60*2**item.attempts,error.retryAfter??0),[400,401,403,422].includes(error.providerStatus)]);
+  [item.id,claim,emailBackoffSeconds(item.attempts,error.retryAfter,{base:60}),[400,401,403,422].includes(error.providerStatus)]);
  }
 }
 const {startVerificationWorker}=require('../process-utils');

@@ -14,7 +14,7 @@ function isolateIntegrations(env){
   console.warn('TMC_DEPLOYMENT_PREVIEW is unset; disabling live integrations. Set TMC_DEPLOYMENT_PREVIEW=false explicitly for production.');
  }
  for(const name of Object.keys(env)){
-  if(/^(RESEND_|VAPID_|GOOGLE_|SQUARE_|WHATSAPP_|DISCORD_|TMC_GA4_|TMC_RESEND_)/.test(name))delete env[name];
+  if(/^(RESEND_|VAPID_|GOOGLE_|SQUARE_|PLAID_|WHATSAPP_|DISCORD_|TMC_GA4_|TMC_RESEND_)/.test(name))delete env[name];
  }
  if(!isPreview(env))delete env.TMC_WEBSITE_EDITOR_KEY;
 }

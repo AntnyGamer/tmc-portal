@@ -3,7 +3,7 @@
 const {createHash,createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
-const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
+const {emailAddress,emailBackoffSeconds,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail,renderPortalPage}=require('../notifications/email-template');
 const {analyticsReceipt,allowAnalyticsReceipt}=require('./membership-intake');
 
@@ -113,7 +113,7 @@ async function sendVerification(db,key,env,send){
   }
   await db.query('UPDATE newsletter_verification SET sent_at=NOW(),claimed_until=NULL WHERE id=$1',[item.id]);
  }catch(error){
-  const seconds=Math.max(error.retryAfter??0,60*2**item.attempts);
+  const seconds=emailBackoffSeconds(item.attempts,error.retryAfter,{base:60});
   await db.query(`UPDATE newsletter_verification SET claimed_until=NULL,retry_at=NOW()+$2::integer*INTERVAL '1 second',
     attempts=CASE WHEN $3 THEN 5 ELSE attempts END WHERE id=$1`,
    [item.id,seconds,[400,401,403,422].includes(error.providerStatus)]);

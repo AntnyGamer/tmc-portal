@@ -2,7 +2,8 @@
 (()=>{
  const panel=$('posPanel'),e=escapeHtml;
  const generalId='00000000-0000-4000-8000-000000000001';
- const names={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const paymentMethods={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const names={...paymentMethods,gofundme:'GoFundMe'};
  const verificationLabels={
   provider_verified:'Square-verified',
   email_detected:'Email-detected',
@@ -42,7 +43,10 @@
  const isLegacyCard=row=>row.method==='card'&&row.provider!=='square';
  const verifyLabel=row=>{
   if(isLegacyCard(row))return 'Archived card record';
-  if(row.verification&&verificationLabels[row.verification])return verificationLabels[row.verification]+(row.reconciled_at?' · Statement reconciled':'');
+  if(row.verification&&verificationLabels[row.verification]){
+   const label=row.verification==='provider_verified'&&row.method!=='card'?'Bank-verified (Plaid)':verificationLabels[row.verification];
+   return label+(row.reconciled_at?' · Statement reconciled':'');
+  }
   if(row.status==='paid'&&row.method==='cash')return 'Manual confirmation';
   return '';
  };
@@ -93,20 +97,18 @@
  async function run(job){
   if(busy)return;
   const current=epoch;
-  busy=true;panel.setAttribute('aria-busy','true');
-  const error=$('posError');
-  if(error)error.textContent='';
-  try{await job();}
-  catch(err){
-   if(current===epoch&&$('posError')){
-    $('posError').textContent=err.message;
-    $('posError').focus();
+  await runAction(
+   active=>{busy=active;if(active)panel.setAttribute('aria-busy','true');else panel.removeAttribute('aria-busy');if(active&&$('posError'))$('posError').textContent='';},
+   message=>{
+    const error=$('posError');
+    if(!error)return;
+    error.textContent=message;error.focus();
     const body=panel.querySelector('.pos-body');
     if(body?.querySelector('[data-pos-loading]'))body.innerHTML=button('reload','Retry');
-   }
-  }finally{
-   if(current===epoch){busy=false;panel.removeAttribute('aria-busy');}
-  }
+   },
+   job,
+   ()=>current===epoch
+  );
  }
  function layout(title,html,tools=''){
   const register=page==='pos';
@@ -437,7 +439,8 @@
   const syncFailed=info.donationSync?.failed||0,syncPending=info.donationSync?.pending||0;
   const statusNotes=[
    `Square POS: ${info.cardMode==='disabled'?'Not configured':info.cardMode}`,
-   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':'Active (Cash App & Fulton Bank Zelle)'}`
+   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':info.gofundmeEnabled?'Active (Cash App, Fulton Bank Zelle & GoFundMe)':'Active (Cash App & Fulton Bank Zelle)'}`,
+   ...(info.plaidMode==='configured'?['Fulton Bank (Plaid): Active']:[])
   ].join(' · ');
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
@@ -452,6 +455,7 @@
     <div class="pos-stack">
      <div class="pos-line">
       ${info.gmailMode==='configured'?button('scan-emails','Check emails now'):''}
+      ${info.plaidMode==='configured'?button('sync-plaid','Sync Fulton (Plaid)'):''}
       ${info.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
       ${button('load-events','Refresh list')}
      </div>
@@ -487,7 +491,7 @@
  }
  function eventActions(ev,openSales){
   if(!['unmatched','conflict'].includes(ev.match_state))return '';
-  const choices=ev.amount?openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
+  const choices=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
   return `${choices.length?`<form class="pos-stack" data-match-event="${e(ev.id)}">
       <label>Match open checkout<select name="saleId" required>${choices.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
       <label>Note<input name="reason" maxlength="300" value="Matched from transfer notification" required></label>
@@ -538,7 +542,7 @@
     <div id="posProducts">${data.products.map(productRow).join('')}</div>${button('add-product','Add product')}</details>
    <fieldset class="pos-stack"><legend>Payment methods</legend>
     ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
-    ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
+    ${Object.entries(paymentMethods).map(([k,name])=>`<div><label class="pos-check">
      <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
      ${k==='card'?'<small>Square POS (Tap to Pay): '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
      ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
@@ -737,8 +741,8 @@
     }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
     case 'load-events':return loadEvents();
-    case 'scan-emails':
-     await post('transfer-events/scan',{});
+    case 'scan-emails':case 'sync-plaid':
+     await post(action==='sync-plaid'?'plaid/sync':'transfer-events/scan',{});
      if(current===epoch)return loadEvents();return;
     case 'reconcile-square':case 'retry-sync':
      await post(action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});

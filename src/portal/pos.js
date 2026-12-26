@@ -9,6 +9,7 @@ const {csvField}=require('./subscriber-management');
 const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
+const {createPlaidMonitor}=require('./pos-plaid');
 
 function reportFilter(query){
  const conditions=['sandbox=$1'],values=[practice()||query.sandbox==='true'];
@@ -105,9 +106,10 @@ async function adjust(db,user,body,square){
  return sale;
 }
 
-function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
+function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidConfig}){
  const square=config&&createSquare(pool,config);
  const gmail=gmailConfig&&!practice()?createGmailMonitor(pool,gmailConfig):null;
+ const plaid=plaidConfig&&!practice()?createPlaidMonitor(pool,plaidConfig):null;
  const operate=access('register','fundraisers'),manage=access('fundraisers');
  // Recheck the active account and its current permissions inside the write.
  async function write(req,work){
@@ -122,6 +124,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
  }
  const cardMode=!config?'disabled':config.live?'live':'sandbox';
  const gmailMode=!gmail?'disabled':'configured';
+ const plaidMode=!plaid?'disabled':'configured';
  async function decorate(row,user){
   const base={...receipt(row),declined:row.declined,ready:row.ready,processing:row.processing,
    awaitingSquare:row.awaitingSquare,errorCode:row.errorCode,revision:row.revision,attached:!!row.reference};
@@ -159,7 +162,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   );
   res.json({
    funds:funds.rows.filter(f=>canSell(req.user,f)).map(f=>catalog(f,config)),
-   cardMode,gmailMode,preview:practice(),acknowledgments:acknowledgmentsEnabled(process.env),
+   cardMode,gmailMode,plaidMode,preview:practice(),acknowledgments:acknowledgmentsEnabled(process.env),
    pending:pending?await decorate(pending,req.user):null
   });
  });
@@ -176,11 +179,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
    "SELECT count(*) FILTER(WHERE match_state IN ('unmatched','conflict'))::int AS open FROM pos_payment_events"
   );
   res.json({
-   funds,operators,cardMode,gmailMode,
+   funds,operators,cardMode,gmailMode,plaidMode,
    reviews:practice()?[]:(await pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
      OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
     [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])).rows,
    zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,
+   gofundmeEnabled:gmail?.gofundmeEnabled??false,
    preview:practice(),
    donationSync:syncStats||{pending:0,failed:0},
    unmatchedEvents:eventStats?.open??0
@@ -286,7 +290,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
    `SELECT id,title,method,amount,payment_ref,created_at FROM pos_sales
     WHERE sandbox=false AND status='awaiting_transfer' ORDER BY created_at DESC LIMIT 50`
   );
-  res.json({events,openSales,gmailMode,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false});
+  res.json({events,openSales,gmailMode,plaidMode,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,gofundmeEnabled:gmail?.gofundmeEnabled??false});
+ });
+ app.post('/api/pos/plaid/sync',...manage,async(req,res)=>{
+  check(plaid,'Plaid bank sync is not configured.',503);
+  try{res.json(await plaid.sync({force:true}));}
+  catch{check(false,'Could not sync Fulton Bank transactions via Plaid. Check the Plaid configuration.',503);}
  });
  app.post('/api/pos/transfer-events/scan',...manage,async(req,res)=>{
   check(gmail,'Gmail transfer email monitor is not configured.',503);
@@ -326,6 +335,6 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
  });
  app.get('/api/pos/report',...manage,(req,res)=>report(pool,req,res));
  app.get('/api/pos/ledger.csv',...manage,(req,res)=>exportLedger(pool,req,res));
- return {square,gmail};
+ return {square,gmail,plaid};
 }
 module.exports={registerPos};

@@ -63,7 +63,7 @@ const schema=`
  CREATE TABLE IF NOT EXISTS pos_payment_events (
   id BIGSERIAL PRIMARY KEY,
   gmail_message_id TEXT NOT NULL UNIQUE,
-  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','unknown')),
+  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','gofundme','unknown')),
   amount INTEGER CHECK(amount BETWEEN 1 AND 99999999),
   provider_tx_id TEXT,
   payment_ref TEXT,
@@ -84,6 +84,14 @@ const schema=`
  CREATE UNIQUE INDEX IF NOT EXISTS pos_event_sale
   ON pos_payment_events(matched_sale) WHERE matched_sale IS NOT NULL;
  CREATE INDEX IF NOT EXISTS pos_event_state ON pos_payment_events(match_state,received_at DESC);
+ ALTER TABLE pos_payment_events DROP CONSTRAINT IF EXISTS pos_payment_events_method_check;
+ ALTER TABLE pos_payment_events ADD CONSTRAINT pos_payment_events_method_check
+  CHECK(method IN ('zelle','cashapp','gofundme','unknown'));
+ CREATE TABLE IF NOT EXISTS pos_plaid_state (
+  item_key TEXT PRIMARY KEY,
+  cursor TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
  CREATE TABLE IF NOT EXISTS pos_donation_sync (
   sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
   retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),

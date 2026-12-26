@@ -8,6 +8,7 @@ const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
 const {registerPos}=require('./src/portal/pos');
 const {squareConfig}=require('./src/portal/pos-square');
 const {gmailConfig}=require('./src/portal/pos-gmail');
+const {plaidConfig}=require('./src/portal/pos-plaid');
 const {startPollingWorker}=require('./src/process-utils');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
@@ -648,6 +649,7 @@ const integrationHealth=createIntegrationHealth(()=>{
    ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
   ['Square POS',Boolean(posServices.square),()=>checked(posServices.square.checkAccess,'Access verified')],
   ['Transfer email monitor',Boolean(posServices.gmail),()=>checked(posServices.gmail.checkAccess,'Access verified')],
+  ['Fulton Bank (Plaid)',Boolean(posServices.plaid),()=>checked(posServices.plaid.checkAccess,'Access verified')],
   ['Administrative automation',liveDeployment(),async()=>{
    if(Date.now()-lastResponsibilityScan>15*60_000)return 'Unavailable';
    const {rowCount}=await pool.query(`SELECT 1 FROM website_automation_job WHERE state='pending' AND run_at<NOW()-INTERVAL '15 minutes'
@@ -2109,7 +2111,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,requireAdmin:requirePermission('members'),safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 const access=(...keys)=>[session,requireMember,requirePermission(...keys)];
 registerWebsiteManagement(app,{session,requireMember,requireAdmin:requirePermission('website'),previewAccess:requirePermission('campaigns','automations','automationEmail'),campaignAccess:requirePermission('campaigns')});
-const posServices=registerPos(app,{pool,access,permissionWrite,config:squareConfig(process.env,SESSION_KEY),gmailConfig:gmailConfig()});
+const posServices=registerPos(app,{pool,access,permissionWrite,config:squareConfig(process.env,SESSION_KEY),gmailConfig:gmailConfig(),plaidConfig:plaidConfig()});
 registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
 registerSubscribers(app,{pool,access:access('campaigns')});
@@ -2194,6 +2196,7 @@ if(require.main===module)initDb().then(()=>{
  poll(5000,syncRegisterDonations,'Register donation worker failed:',
   liveDeployment()&&Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),0);
  poll(20_000,()=>posServices.gmail.scan(),'Transfer email monitor failed:',Boolean(posServices.gmail));
+ poll(5*60_000,()=>posServices.plaid.sync(),'Plaid sync failed:',Boolean(posServices.plaid));
  poll(5*60_000,()=>posServices.square.reconcileOpen(10),'Square reconciliation failed:',Boolean(posServices.square));
  if(liveDeployment()){
   stoppers.push(startDiscord(pool));
