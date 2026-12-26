@@ -1110,7 +1110,7 @@ const ownerRequired={status:403,body:{error:'You do not have permission to chang
 async function guardAccount(db,user,id){
  if(isHostOwner(user))return;
  const {rows:[person]}=await db.query('SELECT id::text,is_admin,extra_permissions,roles FROM people WHERE id=$1 FOR UPDATE',[id]);
- if(person&&protectedAccount(person))throw problem(ownerRequired.body.error,403);
+ if(person&&protectedAccount(person,user))throw problem(ownerRequired.body.error,403);
 }
 app.post('/api/people',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
  let permissions=req.body?.extra_permissions??null;
@@ -1163,7 +1163,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   if(!isHostOwner(current)&&protectedAccount({...previous,id},current))return ownerRequired;
   if(id===hostOwnerId&&(!isAdmin||requested!==undefined))return {status:400,body:{error:'The owner must remain an active administrator with a password and full access.'}};
   let permissions=requested===undefined?previous.extra_permissions??null:requested;
-  if(!isHostOwner(current)&&permissions===null&&JSON.stringify(previous.roles)!==JSON.stringify(ranks))permissions=[];
+  if(!isHostOwner(current)&&permissions===null&&(JSON.stringify(previous.roles)!==JSON.stringify(ranks)||(portalType!==undefined&&portalType!==previous.portal_type)))permissions=[];
   if(previous.name.toLowerCase()!==name.toLowerCase()){
    const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
    if(conflict.rowCount)return {status:409,body:{error:'Another person already uses that name. Verify the account before renaming it.'}};
@@ -1197,8 +1197,8 @@ app.patch('/api/people/:id/active',session,requireMember,requirePermission('memb
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
- const result=await permissionWrite('members')(req.user,async client=>{
-  await guardAccount(client,req.user,id);
+ const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  await guardAccount(client,current,id);
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
   if(previous.rows[0].is_active===active)return {status:200,body:{ok:true,active}};
@@ -1221,8 +1221,8 @@ app.post('/api/people/:id/activation',session,requireMember,requirePermission('m
  const code=String(crypto.randomInt(1_000_000)).padStart(6,'0');
  const digest=activationDigest(code);
  const expires=new Date(Date.now()+24*60*60_000);
- const result=await permissionWrite('members')(req.user,async client=>{
-  await guardAccount(client,req.user,id);
+ const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  await guardAccount(client,current,id);
   const {rows}=await client.query(`UPDATE people SET activation_hash=$2,activation_expires_at=$3
    WHERE id=$1 AND is_active=TRUE AND password_hash IS NULL
    RETURNING name,portal_type`,[id,digest,expires]);
@@ -1271,8 +1271,8 @@ app.post('/api/activate',throttle('activation'),ensureDatabase,async(req,res)=>{
 app.delete('/api/people/:id',session,requireMember,requirePermission('members'),async(req,res)=>{
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
- const result=await permissionWrite('members')(req.user,async client=>{
-  await guardAccount(client,req.user,id);
+ const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  await guardAccount(client,current,id);
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};

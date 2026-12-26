@@ -2100,7 +2100,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 }
 
 .roster-options{display:flex;align-items:center;gap:8px;flex:none}
-.roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+.roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 10px;border:1px solid var(--portal-line);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
 .roster-option svg{width:16px;height:16px;flex:none}
 #app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0}
 .roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:2px}
