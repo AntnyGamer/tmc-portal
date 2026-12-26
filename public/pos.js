@@ -68,12 +68,13 @@
   $('posTitle').focus({preventScroll:true});
   window.scrollTo?.({top:0,behavior:'instant'});
  }
+ const registerTools=()=>canManage()?button('manage',icon('manage'),'small-btn','aria-label="Manage fundraisers" title="Manage fundraisers"'):'';
  function open(target){
   if(!authenticated()||(!canManage()&&(target!=='pos'||!canDo('register'))))return;
   if(page===target&&busy)return;
   close();page=target;
   showPortalPage(panel,target);
-  layout(target==='pos'?'Register':'Fundraisers','<p role="status">Loading…</p>',button('reload','Retry'));
+  layout(target==='pos'?'TMC Register':'Fundraisers','<p role="status">Loading…</p>',target==='pos'?registerTools():'');
   run(async()=>{
    const current=epoch;
    const data=await get(target==='pos'?'register':'fundraisers');
@@ -114,7 +115,7 @@
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode · No real payment</p>';
  function register(){
-  const manage=canManage()?button('manage',icon('manage'),'small-btn','aria-label="Manage fundraisers" title="Manage fundraisers"'):'';
+  const manage=registerTools();
   if(!fund){
    layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh'),manage);
    return;
