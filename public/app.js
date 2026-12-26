@@ -1058,7 +1058,7 @@ function render(){
  $('peopleSearch').closest('.people-search-wrap').hidden=state.mineOnly&&!$('peopleSearch').value;
  const windowButton=$('clearTaskWindow');
  windowButton.hidden=!state.upcomingOnly&&(!state.overdueOnly||canDo('assignments'));
- if(!windowButton.hidden)windowButton.textContent=(state.upcomingOnly?'Due within 7 days':'Overdue')+' · Show all';
+ if(!windowButton.hidden)windowButton.textContent=(state.upcomingOnly?'Due within 7 days':'Overdue')+' — Show all';
  const overdueFilter=$('overdueFilter');
  overdueFilter.classList.toggle('hidden',!canDo('assignments'));
  const reports=canDo('reports'),backupLink=$('downloadBackup');

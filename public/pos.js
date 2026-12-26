@@ -179,8 +179,7 @@
       <output id="posChange" aria-live="polite"></output>`:
     instructions?`${qr?`<img class="pos-qr" alt="${names[method]} ${sample?'practice':'payment'} QR code" src="${e(qr)}">`:''}
      ${sample||instructions.text?`<p class="pos-instructions">${sample?'Scan for a practice ID or use <strong>'+e(sample.reference)+'</strong>.':e(instructions.text)}</p>`:''}
-     <label>${sample?'Practice':'Payment'} confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>
-     `:
+     <label>${sample?'Practice':'Payment'} confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
     '<p>Send the amount, then wait for the reader prompt.</p>'}
     <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':sample?'Record practice payment':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
     ${button('back',icon('back')+'Edit amount')}
@@ -298,7 +297,7 @@
    ${info.preview?sandboxLabel:''}
    <section class="pos-fund-list">
     <div class="pos-line"><h3>Register and fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
-    <div>${funds||'<p>Create a fundraiser to start accepting payments.</p>'}</div>
+    <div>${funds||'<p>No register settings or fundraisers available.</p>'}</div>
    </section>
    <section class="pos-report-block">
    <div class="pos-line"><h3>Transactions</h3>

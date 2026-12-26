@@ -1316,7 +1316,7 @@
      select('campaign_id','Campaign',{'':'Select campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Assign',item.referred_id)):'')+
     (!item.rewarded_at&&item.reward_ready?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     (data.canDisqualify?button('referral-review','Disqualify',item.referred_id,'rejected'):''):'';
-   const label=item.referred_name?item.referred_name+' · Referred by: '+item.referrer_name:item.campaign||'Membership referral';
+   const label=item.referred_name?item.referred_name+' — Referred by: '+item.referrer_name:item.campaign||'Membership referral';
    return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='rejected'?'Disqualified':'Approved')} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
     ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than: ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     ${actions?'<div class="hub-tools">'+actions+'</div>':''}</article>`;
