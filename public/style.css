@@ -1391,9 +1391,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .tour-sources a,#iosInstallHelp a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .tour-body>button:not([hidden]){min-height:var(--control-height)}
 #tourInstall:not([hidden]){display:block;width:min(100%,320px);min-height:52px;margin:14px auto 4px;font-size:15px}
-.tour-target{outline:2px solid #86509d!important;outline-offset:-2px}
+.tour-target{outline:2px solid #86509d;outline-offset:2px}
 .tour-spotlight{position:fixed;pointer-events:none;z-index:70;
- box-shadow:0 0 0 150vmax #130b1eb8}
+ border-radius:10px;box-shadow:0 0 0 150vmax #130b1e80}
 .tour-resume{position:fixed;z-index:45;inset-inline-end:max(12px,env(safe-area-inset-right));bottom:14px;display:flex;gap:6px;align-items:center;
  padding:6px;border:1px solid var(--surface-edge);border-radius:12px;background:var(--control-fill);box-shadow:0 4px 24px #20142944}
 .tour-resume[hidden]{display:none}
@@ -1427,7 +1427,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme=dark] :is(.tour-progress,.admin-member-details dt){color:#cbb7d1}
 :root[data-theme=dark] :is(.ios-install-guide li,.admin-member-details>div,.admin-assignment-list li,.admin-contribution-list li){border-color:#4b3e54}
 :root[data-theme=dark] .install-promo{background:var(--portal-soft,#312639);border-color:var(--portal-line,#52445c)}
-:root[data-theme=dark] .tour-target{outline-color:#efafff!important}
+:root[data-theme=dark] .tour-target{outline-color:#efafff}
 @media(max-width:700px){
  .admin-member-dashboard #adminMemberBody{grid-template-columns:minmax(0,1fr)}
  .admin-member-dashboard #adminMemberBody>.admin-member-details{grid-template-columns:repeat(2,minmax(0,1fr))}

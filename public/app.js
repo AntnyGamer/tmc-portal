@@ -3266,7 +3266,10 @@ function updateStartActions(root=document){
   if(installed)$('tourDescription').textContent='TMC Portal is ready in your Home Screen or app launcher. Open it there for quick access.';
  }
  const label=portalTourStep==='complete'?'Replay tour':portalTourStep?'Resume tour':'Start tour';
- for(const button of root.querySelectorAll('[data-portal-tour]'))if(button.textContent!==label)button.textContent=label;
+ for(const button of root.querySelectorAll('[data-portal-tour]')){
+  const text=button.id==='settingsTourButton'?(portalTourStep&&portalTourStep!=='welcome'?'Restart tour':'Start tour'):label;
+  if(button.textContent!==text)button.textContent=text;
+ }
 }
 window.addEventListener('beforeinstallprompt',event=>{
  event.preventDefault();
@@ -4128,6 +4131,7 @@ function commitTourStep(step){
 }
 function saveTourStep(step){
  if(!step||(portalTourStep==='complete'&&step!=='complete'))return;
+ if(step==='welcome'&&portalTourStep&&portalTourStep!=='welcome')step=portalTourStep;
  if(portalTourStep!==step){
   portalTourStep=step;tourStepUnsynced=true;tourPreferenceRevision++;
   try{sessionStorage.setItem(tourDraftKey(),step);}catch{}
@@ -4194,10 +4198,10 @@ function syncTourTarget(){
  const viewport=window.visualViewport;
  const top=viewport?.offsetTop??0,left=viewport?.offsetLeft??0;
  const right=left+(viewport?.width??window.innerWidth),bottom=top+(viewport?.height??window.innerHeight);
- const x=Math.max(left,bounds.left),y=Math.max(top,bounds.top);
- const endX=Math.min(right,bounds.right),endY=Math.min(bottom,bounds.bottom);
+ const x=Math.max(left,bounds.left-5),y=Math.max(top,bounds.top-5);
+ const endX=Math.min(right,bounds.right+5),endY=Math.min(bottom,bounds.bottom+5);
  if(endX<=x||endY<=y){hideTourSpotlight();return;}
- Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px',borderRadius:getComputedStyle(target).borderRadius});
+ Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px'});
  const above=y-top,below=bottom-endY,roomLeft=x-left,roomRight=right-endX;
  const sideRoom=Math.max(roomLeft,roomRight);
  const side=sideRoom>=320;
@@ -4251,7 +4255,7 @@ async function openPortalTour(first=false,trigger=document.activeElement){
  tourForActivation=first;tourReturnFocus=trigger;
  tourReplaceHistory=false;
  activeTourSteps=tourSteps.filter(step=>step.id==='card'?canAccessMembershipCard():step.id==='applications'?canDo('members'):true);
- tourIndex=first?0:Math.max(0,activeTourSteps.findIndex(step=>step.id===portalTourStep));
+ tourIndex=first||trigger?.id==='settingsTourButton'?0:Math.max(0,activeTourSteps.findIndex(step=>step.id===portalTourStep));
  $('tourSaveStatus').textContent='';
  tourDialog.showModal();
  renderPortalTour();
