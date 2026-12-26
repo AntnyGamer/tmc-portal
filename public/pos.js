@@ -130,7 +130,7 @@
   layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
-     <label>Fundraiser (optional)<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?"None (general payment)":f.name)}</option>`).join('')}</select></label>
+     ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?"None (general payment)":f.name)}</option>`).join('')+'</select></label>':''}
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
@@ -362,7 +362,7 @@
   const operators=data.has('restrict')?data.getAll('operator'):[];
   if(data.has('restrict')&&!operators.length)throw Error('Choose at least one operator or turn off the access limit.');
   const payload={id:editKey,version:info.funds.find(f=>f.id===editKey)?.version||0,name:data.get('name'),active:data.has('active'),operators,
-   presets:presets?presets.split(',').map(parseMoney):[],methods:editKey===generalId?['cash',...data.getAll('method').filter(k=>k!=='cash')]:data.getAll('method'),
+   presets:presets?presets.split(',').map(parseMoney):[],methods:editKey===generalId?['cash',...data.getAll('method')]:data.getAll('method'),
    products:data.getAll('product').map((name,index)=>({name,price:parseMoney(prices[index]),soldOut:$('posProducts').children[index].querySelector('[name="soldOut"]').checked})),instructions:{}};
   for(const k of ['zelle','cashapp'])payload.instructions[k]={text:data.get(k+'Text'),url:data.get(k+'Url')};
   const result=await post('fundraisers',payload);
