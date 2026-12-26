@@ -129,7 +129,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
   if(!matches.length&&!eligible)return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
-  const date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
+  const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
   const serial=Math.round(Date.parse(date)/86400000)+25569;
   if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
   const amount=eligible?(sale.amount-sale.refunded)/100:0;
@@ -145,7 +145,8 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    // The metadata ID is unique within the spreadsheet. Creating it atomically
    // with the row prevents a delayed or lost append response from duplicating it.
    const metadataId=(crypto.createHash('sha256').update(sale.id).digest().readUInt32BE(0)&0x7fffffff)||1;
-   const values=['Anonymous','','','',amount,serial,false,sale.id,method,status,sale.title].map(cell);
+   const donor=sale.donor||{};
+   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title].map(cell);
    values[5].userEnteredFormat={numberFormat:{type:'DATE',pattern:'M/d/yyyy'}};
    requests.push({createDeveloperMetadata:{developerMetadata:{metadataId,metadataKey:'tmc_register_donation',metadataValue:sale.id,visibility:'DOCUMENT',location:{spreadsheet:true}}}},
     {appendCells:{sheetId:sheet.sheetId,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});

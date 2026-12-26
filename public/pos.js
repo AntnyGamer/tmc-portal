@@ -111,7 +111,7 @@
  }
  function fresh(recoverId){
   clearTimeout(timer);remember(recoverId);attempt=sale=null;
-  cart={id:recoverId||crypto.randomUUID(),kind:'donation',custom:0,counts:{},method:null,tendered:0};
+  cart={id:recoverId||crypto.randomUUID(),kind:'donation',custom:0,counts:{},method:null,tendered:0,donor:{}};
   register();
  }
  const items=()=>Object.entries(cart.counts).filter(([,qty])=>qty).map(([i,quantity])=>({index:Number(i),quantity}));
@@ -133,6 +133,7 @@
      ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?"None (general payment)":f.name)}</option>`).join('')+'</select></label>':''}
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
+     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label></div></details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
     </div>
@@ -165,6 +166,7 @@
  }
  async function payment(method){
   if(!navigator.onLine)throw Error('Reconnect before accepting a payment.');
+  for(const input of panel.querySelectorAll('[data-donor]'))if(!input.checkValidity()){input.closest('details').open=true;input.reportValidity();return;}
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
   const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
@@ -197,7 +199,7 @@
    if(!navigator.onLine)throw Error('Reconnect to record this sale. Keep this tab open.');
    attempt={id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:true,tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim()};
+    reference:$('posReference')?.value.trim(),donor:cart.kind==='donation'?cart.donor:undefined};
   }
   const current=epoch;
   remember(attempt.id);
@@ -465,7 +467,7 @@
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });
- panel.addEventListener('input',({target})=>{if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
+ panel.addEventListener('input',({target})=>{if(target.dataset.donor)cart.donor[target.dataset.donor]=target.type==='checkbox'?target.checked:target.value;if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
  panel.addEventListener('keydown',event=>{
   if(!busy&&$('posTotal')&&!event.target.matches('input,select,textarea')&&/^(\d|Backspace|Delete)$/.test(event.key)){
    event.preventDefault();enter(event.key==='Backspace'?'⌫':event.key==='Delete'?'Clear':event.key);
@@ -490,7 +492,7 @@
     case 'purchase':case 'donation':
      if(cart.kind===action)return;
      if(action==='donation'&&items().length&&!window.confirm('Remove the products to record a donation?'))return;
-     cart.kind=action;cart.counts={};return register();
+     cart.kind=action;cart.counts={};if(action==='purchase')cart.donor={};return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
     case 'cash':$('posTendered').value=amt(Number(amount));return change();

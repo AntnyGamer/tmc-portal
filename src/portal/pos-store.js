@@ -30,6 +30,7 @@ const schema=`
   CHECK(method='card' OR fee IS NOT NULL),
   CHECK(status NOT IN ('paid','partial','refunded','refund_pending') OR paid_at IS NOT NULL)
  );
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS donor JSONB;
  CREATE UNIQUE INDEX IF NOT EXISTS pos_reference ON pos_sales(method,sandbox,lower(reference)) WHERE reference IS NOT NULL AND (method='card' OR status<>'void');
  CREATE UNIQUE INDEX IF NOT EXISTS pos_transfer_refund ON pos_sales(method,sandbox,lower(refund_id))
   WHERE method IN ('cashapp','zelle') AND refund_id IS NOT NULL;
@@ -57,7 +58,7 @@ const schema=`
  DROP TRIGGER IF EXISTS pos_donation_queue ON pos_sales;
  CREATE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
  CREATE OR REPLACE VIEW pos_ledger AS
- SELECT *, CASE WHEN status IN ('void','pending') THEN 0 ELSE amount END AS gross,
+ SELECT id,request_hash,fundraiser,title,operator_id,operator_name,created_at,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,refunded,paid_at,refund_key,refund_id,revision, CASE WHEN status IN ('void','pending') THEN 0 ELSE amount END AS gross,
    CASE WHEN status IN ('void','pending') THEN 0 ELSE amount-refunded-fee END AS net
  FROM pos_sales;
 `;
@@ -152,7 +153,16 @@ async function checkout(db,user,body,terminal){
  check(new Set(lines.map(([index])=>index)).size===lines.length&&Number.isInteger(version));
  const card=method==='card';
  if(card)check(terminal&&body.cardMode===(terminal.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
- const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference])).digest('hex');
+ const raw=kind==='donation'?body.donor:null;
+ let donor=null;
+ if(raw!=null){
+  check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Check donor details.');
+  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
+  check(!donor.email||/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(donor.email),'Enter a valid donor email.');
+  check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
+  if(!Object.values(donor).some(Boolean))donor=null;
+ }
+ const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,...(donor?[donor]:[])])).digest('hex');
  const {rows:[existing]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
  if(existing){
   check(existing.request_hash===digest,'This checkout ID is already in use.',409);
@@ -170,10 +180,10 @@ async function checkout(db,user,body,terminal){
  if(card)check(amount>=50,'Card payments need a configured reader and at least $0.50.');
  const {rows:[sale]}=await db.query(`INSERT INTO pos_sales
   (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17)
   ON CONFLICT DO NOTHING RETURNING *`,
   [key,digest,fundraiser,fund.name,user.personId,user.personName,kind,JSON.stringify(items),method,amount,tendered,reference,
-   card?terminal.reader:null,card?!terminal.live:isPreview(),card?'pending':'paid',card?null:0]);
+   card?terminal.reader:null,card?!terminal.live:isPreview(),card?'pending':'paid',card?null:0,donor?JSON.stringify(donor):null]);
  if(!sale){
   const {rows:[retry]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
   if(retry?.request_hash===digest)return retry;
