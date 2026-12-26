@@ -106,6 +106,41 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const saved=(await cells(sheet,address))[0]?.values?.[0]||{};
   return {ok:true,cell:cell(saved,address)};
  }
- return {read,update,checkAccess:metadata};
+ async function syncDonation(sale){
+  const {sheet}=await tab(0);
+  const headers=['First Name','Last Name','Email','Phone #','Donation','Donation Date','Should Contact?','Register transaction ID','Payment method','Register status','Fundraiser'];
+  const rows=await cells(sheet,'A1:K'+sheet.gridProperties.rowCount);
+  const value=(r,c)=>r?.values?.[c]?.userEnteredValue?.stringValue||'';
+  if(headers.slice(0,7).some((h,i)=>value(rows[0],i)!==h))throw failure('Donation log headers changed.');
+  const extra=headers.slice(7),initialized=extra.every((h,i)=>value(rows[0],i+7)===h);
+  if(!initialized&&rows.some(r=>r?.values?.slice(7,11).some(c=>c.userEnteredValue)))throw failure('Donation log register columns are occupied.');
+  const matches=rows.map((r,i)=>value(r,7)===sale.id?i:-1).filter(i=>i>0);
+  if(matches.length>1)throw failure('Duplicate register donation IDs.');
+  const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
+  if(!sale.paid_at)throw failure('Register donation has no payment date.');
+  const date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
+  const serial=Math.round(Date.parse(date)/86400000)+25569;
+  if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
+  const amount=eligible?(sale.amount-sale.refunded)/100:0;
+  const status=sale.kind!=='donation'?'Corrected to purchase':sale.status;
+  const method={cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method];
+  const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
+  const update=(row,col,values)=>({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values:values.map(cell)}],fields:'userEnteredValue'}});
+  const requests=[];
+  if(!initialized)requests.push(update(0,7,extra));
+  if(matches.length){
+   requests.push(update(matches[0],4,[amount]),update(matches[0],8,[method,status,sale.title]));
+  }else{
+   // The metadata ID is unique within the spreadsheet. Creating it atomically
+   // with the row prevents a delayed or lost append response from duplicating it.
+   const metadataId=(crypto.createHash('sha256').update(sale.id).digest().readUInt32BE(0)&0x7fffffff)||1;
+   const values=['Anonymous','','','',amount,serial,false,sale.id,method,status,sale.title].map(cell);
+   values[5].userEnteredFormat={numberFormat:{type:'DATE',pattern:'M/d/yyyy'}};
+   requests.push({createDeveloperMetadata:{developerMetadata:{metadataId,metadataKey:'tmc_register_donation',metadataValue:sale.id,visibility:'DOCUMENT',location:{spreadsheet:true}}}},
+    {appendCells:{sheetId:sheet.sheetId,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+  }
+  await request({url:BASE+':batchUpdate',method:'POST',data:{requests}});
+ }
+ return {read,update,syncDonation,checkAccess:metadata};
 }
 module.exports={createDonationSheet,SPREADSHEET_ID};

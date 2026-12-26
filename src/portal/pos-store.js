@@ -6,7 +6,7 @@ const {isPreview}=require('./deployment-env');
 const qrCode=require('qrcode-generator');
 
 // Keep immutable sale snapshots even if an account or a product later disappears.
-// The ledger projects one row per sale, never a second copy in the shared sheet.
+// The ledger is authoritative; the donation sheet is a separate projection.
 const generalId='00000000-0000-4000-8000-000000000001';
 const schema=`
  CREATE TABLE IF NOT EXISTS pos_fundraisers (
@@ -41,6 +41,21 @@ const schema=`
   actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
  CREATE INDEX IF NOT EXISTS pos_audit_sale ON pos_audit(sale,id);
+ CREATE TABLE IF NOT EXISTS pos_donation_sync (
+  sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
+  retry_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE OR REPLACE FUNCTION queue_pos_donation() RETURNS trigger LANGUAGE plpgsql AS $
+ BEGIN
+  IF NOT NEW.sandbox AND NEW.kind='donation' AND NEW.paid_at IS NOT NULL AND NEW.status<>'void'
+   AND (TG_OP='INSERT' OR OLD.paid_at IS NULL OR OLD.kind<>'donation') THEN
+   INSERT INTO pos_donation_sync(sale) VALUES(NEW.id) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+ END;
+ $;
+ DROP TRIGGER IF EXISTS pos_donation_queue ON pos_sales;
+ CREATE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
  CREATE OR REPLACE VIEW pos_ledger AS
  SELECT *, CASE WHEN status IN ('void','pending') THEN 0 ELSE amount END AS gross,
    CASE WHEN status IN ('void','pending') THEN 0 ELSE amount-refunded-fee END AS net

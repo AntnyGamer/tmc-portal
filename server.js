@@ -2117,6 +2117,32 @@ if(require.main===module)initDb().then(()=>{
  const stopNewsletterVerification=startNewsletterVerification(pool,SESSION_KEY);
  const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
  const stopAutomations=startAutomations(pool);
+ let donationSyncRunning=false;
+ async function syncRegisterDonations(){
+  if(donationSyncRunning)return;
+  donationSyncRunning=true;
+  try{
+   await withTransaction(pool,async db=>{
+    const {rows:[lock]}=await db.query('SELECT pg_try_advisory_xact_lock(214,2) AS locked');
+    if(!lock.locked)return;
+    const {rows:[sale]}=await db.query(`SELECT s.* FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
+     WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
+     ORDER BY d.retry_at,s.id LIMIT 1`);
+    if(!sale)return;
+    try{
+     await donationSheet.syncDonation(sale);
+     await db.query('UPDATE pos_donation_sync SET revision=$2,retry_at=now() WHERE sale=$1',[sale.id,sale.revision]);
+    }catch(error){
+     await db.query("UPDATE pos_donation_sync SET retry_at=now()+interval '1 minute' WHERE sale=$1",[sale.id]);
+     console.error('Register donation synchronization failed:',error.code||error.name);
+    }finally{donationChange=crypto.randomUUID();}
+   });
+  }catch(error){console.error('Register donation worker failed:',error.code||error.name);}
+  finally{donationSyncRunning=false;}
+ }
+ const donationSyncTimer=process.env.NODE_ENV==='production'&&productionMain()&&process.env.GOOGLE_SHEETS_CREDENTIALS_JSON?setInterval(()=>{void syncRegisterDonations();},5000):null;
+ donationSyncTimer?.unref();
+ if(donationSyncTimer)void syncRegisterDonations();
  const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
  if(!isPreview())void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
@@ -2221,7 +2247,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
  const stop=()=>{if(stopping)return;stopping=true;const baileysStopped=Promise.resolve().then(()=>baileysManager.stop()).catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
+ const shutdown=()=>{clearInterval(donationSyncTimer);stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};
