@@ -1601,7 +1601,7 @@ for(const [button,target] of [
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
  ['profilePush','pushSettingsButton']
 ])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
-let donationSeen=null,donationPolling=false;
+let donationPolling=false;
 async function donationStatus(){
  if(document.hidden||donationPolling||!authenticated()||!$('donationDialog').open||!donations.page||donations.loading||donations.saving)return;
  donationPolling=true;
@@ -1609,13 +1609,11 @@ async function donationStatus(){
  try{
   const status=await api('/api/donation-sheet/status');
   if(version!==sessionVersion||page!==donations.page||donations.loading||donations.saving)return;
-  if(donationSeen!==status.change){
-   donationSeen=status.change;
+  if(page.change!==status.change){
    const fresh=await api('/api/donation-sheet?'+new URLSearchParams({start:page.start,sheetId:page.sheetId}));
-   if(version===sessionVersion&&page===donations.page&&!donations.loading&&!donations.saving)renderDonationPage(fresh);
-   else donationSeen=page.change??null;
+   if(version===sessionVersion&&page===donations.page&&$('donationDialog').open&&!donations.loading&&!donations.saving){renderDonationPage(fresh);updateDonationControls();}
   }
- }catch{donationSeen=null;}finally{donationPolling=false;}
+ }catch{}finally{donationPolling=false;}
 }
 setInterval(donationStatus,2000);
 function openDonations(){
@@ -1640,7 +1638,7 @@ function updateDonationControls(){
 function renderDonationPage(page){
   if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
   donations.requested={start:page.start,sheetId:page.sheetId};
-  donationSeen=page.change??donationSeen;donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
+  donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
   $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
   $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
 }
