@@ -72,7 +72,7 @@ function configuration(body){
  check(Array.isArray(body.presets)&&body.presets.length<=8&&new Set(body.presets).size===body.presets.length,'Choose up to eight different presets.');
  const presets=body.presets.map(n=>cents(n));
  check(Array.isArray(body.products)&&body.products.length<=30,'Use up to 30 products.');
- const products=body.products.map(item=>({name:field(item?.name,60),price:cents(item.price)}));
+ const products=body.products.map(item=>({name:field(item?.name,60),price:cents(item.price),soldOut:item.soldOut===true}));
  check(new Set(products.map(p=>p.name.toLowerCase())).size===products.length,'Product names must be unique.');
  check(Array.isArray(body.methods)&&body.methods.length&&body.methods.every(v=>methods.includes(v)),'Choose at least one payment method.');
  const enabled=methods.filter(v=>body.methods.includes(v));
@@ -146,8 +146,8 @@ async function checkout(db,user,body,terminal){
  check(fund.version===version&&fund.config.methods.includes(method),'The fundraiser changed. Reopen the register before taking payment.',409);
  const items=lines.map(([index,quantity])=>{
   const product=fund.config.products[index];
-  check(product,'Product no longer available.');
-  return {...product,quantity};
+  check(product&&!product.soldOut,'Product no longer available.',409);
+  return {name:product.name,price:product.price,quantity};
  });
  check(amount===items.reduce((total,p)=>total+p.price*p.quantity,custom),'Total changed. Check the amounts.');
  if(card)check(amount>=50,'Card payments need a configured reader and at least $0.50.');

@@ -162,6 +162,10 @@ function registerPos(app,{pool,access,permissionWrite,config}){
   await authorizeReader(req,row);
   res.json(summary(await stripeRequest(()=>card().start(row))));
  });
+ app.get('/api/pos/recent',...operate,async(req,res)=>{
+  const {rows}=await pool.query("SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY created_at DESC,id LIMIT 10",[req.user.personId,isPreview(),cardMode==='sandbox']);
+  res.json({rows:rows.map(receipt)});
+ });
  app.get('/api/pos/sales/:id',...operate,async(req,res)=>{
   const row=await findSale(pool,req.params.id,req.user);
   if(!allowed(req.user,'fundraisers'))return res.json(summary(row));

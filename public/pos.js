@@ -55,7 +55,7 @@
     $('posError').textContent=err.message;
     $('posError').focus();
     const body=panel.querySelector('.pos-body');
-    if(!info&&body)body.innerHTML=button('reload','Retry');
+    if(body?.querySelector('[data-pos-loading]'))body.innerHTML=button('reload','Retry');
    }
   }finally{
    if(current===epoch){busy=false;panel.removeAttribute('aria-busy');}
@@ -76,7 +76,7 @@
   if(page===target&&busy)return;
   close();page=target;
   showPortalPage(panel,target);
-  layout(target==='pos'?'TMC Register':'Fundraisers','<p role="status">Loading…</p>',target==='pos'?registerTools():'');
+  layout(target==='pos'?'TMC Register':'Fundraisers','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
   run(async()=>{
    const current=epoch;
    const data=await get(target==='pos'?'register':'fundraisers');
@@ -122,7 +122,7 @@
    layout('TMC Register','<h3>No open fundraisers</h3><p>Ask a fundraiser manager to open a register for your account.</p>'+button('reload','Refresh'),manage);
    return;
   }
-  const products=fund.products.map((p,i)=>`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
+  const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
    ${button('add','+','small-btn',`data-index="${i}" aria-label="Add ${e(p.name)}"`)}</div>`).join('');
@@ -139,6 +139,7 @@
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
      <div class="pos-pay">${fund.methods.map(k=>button('method',icon(k)+names[k]+(k==='card'&&info.cardMode==='sandbox'?' · Test':''),'primary','data-method="'+k+'"')).join('')}</div>
      ${fund.methods.length?'':'<p>No available payment methods. Ask a manager to check configuration.</p>'}
+     ${button('recent','Recent transactions')}
     </div>
    </div>`,manage);
   updateTotal();
@@ -319,6 +320,7 @@
   return `<div class="pos-product">
    <label>Product<input name="product" value="${e(product?.name)}" required maxlength="60"></label>
    <label>Price ($)<input name="price" inputmode="decimal" value="${product?amt(product.price):''}" required></label>
+   <label class="pos-check"><input type="checkbox" name="soldOut"${checked(product?.soldOut)}> Sold out</label>
    ${button('delete-product','×','small-btn','aria-label="Remove product"')}</div>`;
  }
  function edit(key){
@@ -360,7 +362,7 @@
   if(data.has('restrict')&&!operators.length)throw Error('Choose at least one operator or turn off the access limit.');
   const payload={id:editKey,version:info.funds.find(f=>f.id===editKey)?.version||0,name:data.get('name'),active:data.has('active'),operators,
    presets:presets?presets.split(',').map(parseMoney):[],methods:data.getAll('method'),
-   products:data.getAll('product').map((name,index)=>({name,price:parseMoney(prices[index])})),instructions:{}};
+   products:data.getAll('product').map((name,index)=>({name,price:parseMoney(prices[index]),soldOut:$('posProducts').children[index].querySelector('[name="soldOut"]').checked})),instructions:{}};
   for(const k of ['zelle','cashapp'])payload.instructions[k]={text:data.get(k+'Text'),url:data.get(k+'Url')};
   const result=await post('fundraisers',payload);
   if(current!==epoch)return;
@@ -382,6 +384,7 @@
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
    ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
+   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>For the selected checkout dates. Refunds restate the original sale date. Include other cash movements in your count separately.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.totals.find(t=>t.method==='cash')?.gross||0)-Number(data.totals.find(t=>t.method==='cash')?.refunds||0)}"></output></div></details>`:'<small>Select a fundraiser and both dates to reconcile cash.</small>'}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
    <details><summary>Breakdown by payment method · ${sum.count} collected</summary>
@@ -438,6 +441,12 @@
    fee:data.has('fee')?parseMoney(data.get('fee')):undefined,confirmed:data.has('confirmed'),reference:data.get('reference')});
   if(current===epoch)return detail(sale.id);
  }
+ async function recent(){
+  const current=epoch;
+  const {rows}=await get('recent');
+  if(current!==epoch)return;
+  layout('Recent transactions',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p>No recent transactions.</p>'}</div>${button('back','Back to register')}</div>`);
+ }
  panel.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target,data=new FormData(form);
@@ -456,7 +465,7 @@
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });
- panel.addEventListener('input',({target})=>{if(target.id==='posTendered')change();});
+ panel.addEventListener('input',({target})=>{if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected '+money(expected)+' · Difference '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
  panel.addEventListener('keydown',event=>{
   if(!busy&&$('posTotal')&&!event.target.matches('input,select,textarea')&&/^(\d|Backspace|Delete)$/.test(event.key)){
    event.preventDefault();enter(event.key==='Backspace'?'⌫':event.key==='Delete'?'Clear':event.key);
@@ -472,6 +481,8 @@
   run(async()=>{
    const current=epoch;
    switch(action){
+    case 'recent':return recent();
+    case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent transactions')}</div>`);return;}
     case 'new':return fresh();
     case 'back':return register();
     case 'key':return enter(control.textContent);

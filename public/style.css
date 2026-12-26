@@ -1897,7 +1897,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .pos-keys,.pos-presets,.pos-pay,.pos-segments,.pos-product,.pos-stats,.pos-filters{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .pos-presets{grid-template-columns:repeat(auto-fit,minmax(min(100%,64px),1fr))}
 .pos-keys{grid-template-columns:repeat(3,minmax(0,1fr))}
-.pos-product{grid-template-columns:minmax(0,1fr) minmax(78px,110px) auto;align-items:end;margin:10px 0}
+ .pos-product{grid-template-columns:minmax(0,1fr) minmax(78px,110px) auto;align-items:end;margin:10px 0}
+.pos-product>.pos-check{grid-column:1/3;grid-row:2}
+.pos-product>[data-pos="delete-product"]{grid-column:3;grid-row:1/3;align-self:center}
 .pos-filters{grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));align-items:end}
 .pos-total{text-align:center;font-variant-numeric:tabular-nums;display:grid;gap:4px;line-height:1.15;padding:12px 0}
 .pos-total :is(output,strong){font-weight:800;font-size:clamp(32px,10vw,54px);letter-spacing:-.04em}
