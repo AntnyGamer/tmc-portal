@@ -225,6 +225,7 @@ function handleDocumentClick(event){
  }
  const start=event.target.closest('[data-portal-tour]'),install=event.target.closest('[data-portal-install]');
  if(start){
+  if(start.id==='settingsTourButton'&&!$('tourResume').hidden)closePortalTour(false,false);
   if($('tourResume').hidden)void openPortalTour(false,start);
   else $('tourResumeButton').click();
  }else if(install){
@@ -4145,7 +4146,7 @@ function saveTourStep(step){
    try{
     const result=await api('/api/settings/tour',{method:'PATCH',body:JSON.stringify({step}),keepalive:true});
     if(version!==sessionVersion)return;
-    if(result.step!==step&&result.step!=='complete')throw Error('Unexpected tour save response.');
+    if(result.step!==step&&result.step!=='complete'&&!(step==='welcome'&&tourSteps.some(item=>item.id===result.step)))throw Error('Unexpected tour save response.');
     if(result.step==='complete'||(revision===tourPreferenceRevision&&tourStepUnsynced))commitTourStep(result.step);
    }catch{
     if(version!==sessionVersion||!tourStepUnsynced)return;

@@ -798,7 +798,7 @@ app.patch('/api/settings/tour',session,requireMember,async(req,res)=>{
  const step=req.body?.step;
  if(!portalTourSteps.has(step))return res.status(400).json({error:'Invalid tour step.'});
  const {rows:[account]}=await pool.query(`UPDATE people SET ui_preferences=
-  CASE WHEN ui_preferences->>'portalTour'='complete' THEN ui_preferences
+  CASE WHEN ui_preferences->>'portalTour'='complete' OR ($2::text='welcome' AND ui_preferences->>'portalTour'<>'welcome') THEN ui_preferences
    ELSE (CASE WHEN jsonb_typeof(ui_preferences)='object' THEN ui_preferences ELSE '{}'::jsonb END)
     || jsonb_build_object('portalTour',$2::text) END
   WHERE id=$1 AND is_active AND credential_version=$3 RETURNING ui_preferences->>'portalTour' AS step`,
