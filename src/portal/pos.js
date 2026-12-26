@@ -90,7 +90,7 @@ async function adjust(db,user,body,square){
   const fee=row.method==='card'?row.fee:cents(body.fee,0,row.amount);
   check(fee!==row.fee||body.kind!==row.kind,'No changes to record.');
   detail+=' · '+row.kind+' → '+body.kind+' · fee '+(row.fee??'pending')+' → '+(fee??'pending');
-  sql='kind=$2,fee=$3';params=[body.kind,fee];
+  sql=body.kind==='purchase'?"kind=$2,fee=$3,donor=donor-'acknowledge'-'restriction'":'kind=$2,fee=$3';params=[body.kind,fee];
  }else if(action==='void'){
   check(row.method==='card'?row.status==='pending':row.status==='awaiting_transfer'||row.status==='paid',
    'Only an unpaid checkout or an erroneous manual entry can be voided.',409);
@@ -140,7 +140,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const base={...receipt(row),declined:row.declined,ready:row.ready,processing:row.processing,
    awaitingSquare:row.awaitingSquare,errorCode:row.errorCode,revision:row.revision,attached:!!row.reference};
   if(row.method==='card'&&row.provider==='square'&&row.status==='pending'&&square&&row.sandbox===!config.live){
-   base.handoff=square.buildHandoff(row);
+   base.cardFlow=row.card_flow||'tap';
+   if(row.card_flow==='qr'){
+    base.cancelRequested=row.square_cancel_requested;
+    if(!row.square_cancel_requested&&row.square_link_url)base.transfer={url:row.square_link_url,qr:paymentQR(row.square_link_url)};
+   }else base.handoff=square.buildHandoff(row);
   }
   if(['zelle','cashapp'].includes(row.method)&&row.status==='awaiting_transfer'&&!row.sandbox){
    const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[row.fundraiser]);
@@ -218,8 +222,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   res.json({fund});
  });
  app.post('/api/pos/checkout',...operate,async(req,res)=>{
-  const row=await write(req,db=>checkout(db,req.user,req.body??{},config));
-  if(row.method==='card'&&row.provider==='square'&&row.status==='pending')card().checkMode(row);
+  let row=await write(req,db=>checkout(db,req.user,req.body??{},config));
+  if(row.method==='card'&&row.provider==='square'&&row.status==='pending'){
+   card().checkMode(row);
+   if(row.card_flow==='qr')row=await squareRequest(()=>card().ensureLink(row));
+  }
   res.json(await decorate(row,req.user));
  });
  app.get('/api/pos/recent',...operate,async(req,res)=>{
@@ -234,7 +241,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const view=await decorate(row,req.user);
   if(!allowed(req.user,'fundraisers'))return res.json(view);
   const {rows:history}=await pool.query('SELECT actor,action,detail,recorded_at FROM pos_audit WHERE sale=$1 ORDER BY id DESC',[row.id]);
-  res.json({...view,history,restriction:row.kind==='donation'?row.donor?.restriction:undefined});
+  res.json({...view,history,contactDetails:row.donor?{first:row.donor.first,last:row.donor.last,email:row.donor.email,phone:row.donor.phone,contact:row.donor.contact===true}:undefined,restriction:row.kind==='donation'?row.donor?.restriction:undefined});
  });
  app.post('/api/pos/sales/:id/square-callback',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);
@@ -269,7 +276,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   if(sale.method==='card'&&sale.provider==='square'){
    const simulate=req.body?.simulate===true;
    const hintId=typeof req.body?.hintId==='string'&&req.body.hintId.trim()?req.body.hintId.trim():null;
-   const row=await squareRequest(()=>simulate?card().simulate(sale):card().sync(sale,hintId));
+   const row=await squareRequest(async()=>{
+    if(sale.card_flow==='qr'&&sale.status==='pending'&&!sale.square_link_id&&!sale.square_cancel_requested){
+     return card().sync(await card().ensureLink(sale));
+    }
+    return simulate?card().simulate(sale):card().sync(sale,hintId,{searchQr:req.body?.poll!==true});
+   });
    return res.json(await decorate(row,req.user));
   }
   res.json(await decorate(sale,req.user));
@@ -403,10 +415,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
      COALESCE(sum(refunded),0)::text AS refunds
     FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
-   pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount),0)::text AS expenses
+   pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
+     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed'),0)::text AS income,
+     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed')::int AS count
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.fundraiser IS NOT NULL AND t.kind='expense' AND NOT t.pending AND t.review_state<>'ignored'
-    GROUP BY t.fundraiser`),
+    WHERE t.fundraiser IS NOT NULL AND t.kind IN ('income','expense') AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+    GROUP BY t.fundraiser`,[isPractice]),
    pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
      count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
     FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
@@ -447,12 +461,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const bIncome=Number(bSum.income),bExpenses=Number(bSum.expenses);
   const rSum=regSumRes.rows[0]||{gross:'0',fees:'0',refunds:'0',net:'0',count:0,unsettled:0,pending:0};
   const regByFund=new Map(fundRegRes.rows.map(r=>[r.fundraiser,r]));
-  const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,Number(r.expenses)]));
+  const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,r]));
   const fundraiserStats=fundsRes.rows.map(f=>{
    const r=regByFund.get(f.id)||{count:0,gross:'0',fees:'0',refunds:'0'};
-   const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),expenses=expByFund.get(f.id)||0;
-   const raised=gross-refunds;
-   return {id:f.id,count:r.count,gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
+   const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),bank=expByFund.get(f.id),expenses=Number(bank?.expenses||0);
+   const raised=gross-refunds+Number(bank?.income||0);
+   return {id:f.id,count:r.count+(bank?.count||0),gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
   });
   const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+(syncRes.rows[0]?.failed||0);
   res.json({
@@ -507,7 +521,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  });
  app.post('/api/pos/transfer-events/:eventId/dismiss',...manage,async(req,res)=>{
   const eventId=transferEventId(req);
-  const reason=field(req.body?.reason,300);
+  const reason=field(req.body?.reason??'',300,false);
   const event=await write(req,db=>dismissEvent(db,req.user,eventId,reason));
   res.json({event});
  });

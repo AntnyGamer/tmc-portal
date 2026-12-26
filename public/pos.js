@@ -84,6 +84,23 @@
   return {saleId,callback:payload};
  }
  let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt,summarySelections=new Map();
+ let bankSyncing=false;
+ function updateBankSyncButtons(){
+  for(const button of panel.querySelectorAll('[data-pos="sync-plaid"]')){button.disabled=bankSyncing;button.textContent=bankSyncing?'Syncing bank…':'Sync bank';}
+ }
+ async function syncBank(){
+  if(bankSyncing)return;
+  const current=epoch,body=panel.querySelector('.pos-body');
+  bankSyncing=true;updateBankSyncButtons();
+  try{
+   await post('plaid/sync',{});
+   if(current===epoch&&body===panel.querySelector('.pos-body')&&!busy){
+    const data=await get('financials');
+    if(current===epoch&&body===panel.querySelector('.pos-body')&&!busy){applyFinancials(data);await renderWorkspace();}
+   }
+  }catch(error){if(current===epoch&&$('posError'))$('posError').textContent=error.message||'Bank sync failed.';}
+  finally{bankSyncing=false;updateBankSyncButtons();}
+ }
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
   try{if(key)sessionStorage.setItem(storageKey(),key);else sessionStorage.removeItem(storageKey());}catch{}
@@ -116,6 +133,7 @@
    ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"'):''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
+  updateBankSyncButtons();
   $('posTitle').focus({preventScroll:true});
   window.scrollTo?.({top:0,behavior:'instant'});
  }
@@ -192,6 +210,7 @@
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
   }
+  const donation=cart.kind==='donation',contactLabel=donation?'Donor':'Customer';
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
@@ -204,7 +223,7 @@
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
-     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label class="pos-check"><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label>'+(info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':'')+'</div></details>':''}
+     <details class="pos-products"><summary>${contactLabel} details (optional)</summary><div class="pos-stack">${[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],...(donation?[['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]]:[])].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')}<div class="pos-contact-options"><label class="pos-check"><input type="checkbox" data-donor="contact"${cart.donor.contact?' checked':''}> May contact ${contactLabel.toLowerCase()}</label>${donation&&info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge!==false?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':''}</div></div></details>
     </div>
     <div class="pos-stack">
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
@@ -238,13 +257,21 @@
   for(const input of panel.querySelectorAll('[data-donor]'))if(!input.checkValidity()){input.closest('details').open=true;input.reportValidity();return;}
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
+  if(method==='card'){
+   layout('Card',`<div class="pos-stack pos-narrow">${info.cardMode==='sandbox'?sandboxLabel:''}
+    <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
+    ${button('card-flow','Tap to Pay','primary','data-flow="tap"')}
+    ${button('card-flow','QR code','primary','data-flow="qr"')}
+    ${button('back',icon('back')+'Back')}</div>`);
+   return;
+  }
   if(!info.preview&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
   const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
   if(current!==epoch)return;
   const qr=sample?.qr||instructions?.qr;
   const suggestions=[...new Set([amount,...[500,1000,2000,5000,10000].map(n=>Math.ceil(amount/n)*n)])].filter(n=>n<=99999999).slice(0,4);
   layout(names[method],`<form id="posPay" class="pos-stack pos-narrow">
-    ${info.preview||method==='card'&&info.cardMode==='sandbox'?sandboxLabel:''}
+    ${info.preview?sandboxLabel:''}
     <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
     ${method==='cash'?`<label>Cash received ($)<input id="posTendered" inputmode="decimal" value="${amt(amount)}" required></label>
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
@@ -252,8 +279,8 @@
     instructions?`${qr?`<img class="pos-qr" alt="${names[method]} practice QR code" src="${e(qr)}">`:''}
      ${sample?`<p class="pos-instructions">Practice ID: <strong>${e(sample.reference)}</strong></p>`:''}
      <label>Practice confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
-    info.cardMode==='sandbox'?'<p>Runs a Square Sandbox test payment.</p>':'<p>Opens Square Tap to Pay with this exact amount.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?(info.cardMode==='sandbox'?'Start test payment':'Open Square Tap to Pay'):sample?'Record practice payment':'Confirm cash received'}</button>
+    ''}
+    <button class="primary" id="posConfirm" type="submit">${sample?'Record practice payment':'Confirm cash received'}</button>
     ${button('back',icon('back')+'Back')}
    </form>`);
   if(method==='cash')change();
@@ -268,10 +295,10 @@
   if(!attempt){
    if(!navigator.onLine)throw Error('Reconnect to record this payment. Keep this tab open.');
    attempt={
-    id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
+    id:cart.id,cardMode:info.cardMode,cardFlow:cart.method==='card'?cart.cardFlow:undefined,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
     tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim(),donor:cart.kind==='donation'?cart.donor:undefined
+    reference:$('posReference')?.value.trim(),donor:{...cart.donor,acknowledge:cart.kind==='donation'&&info.acknowledgments&&!info.preview&&(cart.method!=='card'||info.cardMode==='live')&&cart.donor.acknowledge!==false&&Boolean(cart.donor.email?.trim())&&cart.donor.contact===true}
    };
   }
   const current=epoch;
@@ -329,7 +356,9 @@
   clearTimeout(timer);
   const autoTransfer=row.status==='awaiting_transfer'&&(row.gmailMode==='configured'||(row.method==='zelle'&&row.plaidMode==='configured'));
   if(autoTransfer)timer=setTimeout(()=>run(pollSale),4500);
-  else if(row.status==='pending'&&isSquareCard(row)&&!row.sandbox&&row.processing)
+  else if(row.status==='pending'&&isSquareCard(row)&&row.cardFlow==='qr'&&(row.transfer||row.processing)&&!row.cancelRequested)
+   timer=setTimeout(()=>run(pollQr),4500);
+  else if(row.status==='pending'&&isSquareCard(row)&&row.cardFlow!=='qr'&&!row.sandbox&&row.processing)
    timer=setTimeout(()=>run(()=>checkSale('check')),3500);
  }
  function showSale(row){
@@ -340,7 +369,14 @@
   if(pending&&isSquareCard(row)){
    const platform=detectMobile();
    const appHref=platform==='ios'?safeAppUrl(row.handoff?.iosUrl,'ios'):platform==='android'?safeAppUrl(row.handoff?.androidUrl,'android'):null;
-   if(row.sandbox){
+   if(row.cardFlow==='qr'){
+    const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
+    actions=`${t.qr&&!row.processing?`<img class="pos-qr" alt="Square card payment QR code" src="${e(t.qr)}">`:''}
+     ${payUrl&&!row.processing?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open card checkout (${money(row.amount)})</a>`:''}
+     <p role="status">${row.cancelRequested?'Cancellation requested. Check status before collecting again.':row.processing?'Processing in Square. Do not collect again.':t.qr?'Waiting to detect payment.':'Preparing QR code.'}</p>
+     ${button('check','Check now','primary')}
+     ${button('cancel',row.cancelRequested?'Retry cancellation':'Cancel checkout')}`;
+   }else if(row.sandbox){
     actions=`<p role="status">Square Sandbox test payment.</p>
      ${button('simulate','Complete test payment','primary')}
      ${button('check','Check status')}
@@ -376,6 +412,15 @@
    ${row.sandbox?sandboxLabel:''}<div class="pos-total"><strong>${money(row.amount)}</strong><span>${e(row.title)} · ${names[row.method]}</span></div>
    ${actions}${pending||awaiting||row.status==='void'?'':`<details><summary>View receipt</summary><pre>${e(receiptText(row))}</pre></details>`}</div>`);
  }
+ async function pollQr(){
+  const current=epoch,id=sale.id;
+  try{
+   const latest=await post('sales/'+id+'/check',{poll:true});
+   if(current!==epoch||sale.id!==id)return;
+   if(latest.status!==sale.status||latest.revision!==sale.revision||latest.processing!==sale.processing)return showSale(latest);
+   sale=latest;schedulePoll(latest);
+  }catch(error){if(current===epoch&&sale.id===id)schedulePoll(sale);throw error;}
+ }
  async function pollSale(){
   const current=epoch;
   if(!sale||sale.status!=='awaiting_transfer')return;
@@ -393,7 +438,13 @@
    result=action==='cancel'?await post('adjust',{id:sale.id,revision:sale.revision,action:'void',reason:'Canceled at register'}):
     await post('sales/'+sale.id+'/check',{simulate:action==='simulate',...(hintId?{hintId}:{})});
   }catch(error){
-   if(current===epoch&&sale.status==='pending')showSale({...sale,processing:false});
+   if(current===epoch&&sale.status==='pending'){
+    const latest=await get('sales/'+sale.id).catch(()=>null);
+    if(current===epoch){
+     const fallback=latest||{...sale,processing:false};
+     showSale(action==='cancel'&&fallback.status==='pending'&&fallback.cardFlow==='qr'?{...fallback,cancelRequested:true,transfer:null}:fallback);
+    }
+   }
    throw error;
   }
   if(current!==epoch)return;
@@ -614,7 +665,7 @@
      <button type="submit" class="primary small-btn">Match payment</button>
     </form>`:''}
     <form class="fin-review-row" data-dismiss-event="${e(ev.id)}">
-     <input name="reason" maxlength="300" placeholder="Note (e.g. Logged outside register)" required aria-label="Review note">
+     <input name="reason" maxlength="300" placeholder="Optional note" aria-label="Optional review note">
      <button type="submit" class="small-btn">Mark reviewed</button>
     </form>
    </div>`;
@@ -664,9 +715,16 @@
   </div>`;
  }
  function renderWorkspace(){
+  const reviewForms=()=>panel.querySelectorAll('form[data-bank-review],form[data-bank-link],form[data-match-event],form[data-dismiss-event]');
+  const draftKey=form=>JSON.stringify(Object.entries(form.dataset));
+  const drafts=new Map([...reviewForms()].map(form=>[draftKey(form),[...new FormData(form)]]));
   const title=tab==='fundraisers'?'Fundraisers':'Financials';
   const body=tab==='transactions'?renderTransactions():tab==='review'?renderReview():tab==='fundraisers'?renderFundraisers():renderOverview();
   layout(title,`${workspaceTabs()}${body}`,button('register',icon('register')+'Open register','primary'));
+  for(const form of reviewForms())for(const [name,value] of drafts.get(draftKey(form))||[]){
+   const field=form.elements.namedItem(name);
+   if(field&&(field.tagName!=='SELECT'||[...field.options].some(option=>option.value===value)))field.value=value;
+  }
   if(tab==='transactions')return loadTransactions();
  }
  async function loadTransactions(){
@@ -819,6 +877,7 @@
   if(row.status==='paid'&&(row.method!=='card'||!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
+   ${row.contactDetails?`<details><summary>${row.kind==='donation'?'Donor':'Customer'} details</summary>${[['Name',[row.contactDetails.first,row.contactDetails.last].filter(Boolean).join(' ')],['Email',row.contactDetails.email],['Phone',row.contactDetails.phone],['Contact permission',row.contactDetails.contact?'Yes':'No']].filter(([,value])=>value).map(([label,value])=>`<div>${label}: ${e(value)}</div>`).join('')}</details>`:''}
    ${row.restriction?'<p>Donor restriction · '+e(row.restriction)+'</p>':''}
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
     ${row.payment_ref?'Reference: '+e(row.payment_ref)+'<br>':''}
@@ -943,6 +1002,7 @@
   const control=event.target.closest('[data-pos]');
   if(!control||control.disabled)return;
   const {pos:action,index,amount,id,method}=control.dataset;
+  if(action==='sync-plaid'){void syncBank();return;}
   if(action==='exit'){navigatePortal('home');return;}
   if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'financials':'pos');return;}
   if(action==='reload'){open(page==='pos'?'pos':tab==='fundraisers'?'fundraisers':'financials');return;}
@@ -953,7 +1013,7 @@
     case 'goto-review':tab='review';return renderWorkspace();
     case 'goto-tx':tab='transactions';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'goto-reg-tx':tab='transactions';filters.source='register';filters.fundraiser='';filters.page=0;return renderWorkspace();
-    case 'fund-tx':tab='transactions';filters.source='register';filters.fundraiser=id;filters.page=0;return renderWorkspace();
+    case 'fund-tx':tab='transactions';filters.source=fin.bank.includedCount&&!fin.status.preview?'bank':'register';filters.fundraiser=id;filters.from=filters.to=filters.kind='';filters.page=0;return renderWorkspace();
     case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace();
     case 'recent':return recent();
     case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent payments')}</div>`);return;}
@@ -964,9 +1024,10 @@
     case 'purchase':case 'donation':
      if(cart.kind===action)return;
      if(action==='donation'&&items().length&&!window.confirm('Remove the products to record a donation?'))return;
-     cart.kind=action;cart.counts={};if(action==='purchase')cart.donor={};return register();
+     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
+    case 'card-flow':cart.cardFlow=control.dataset.flow;return submitPayment();
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
     case 'retry':return submitPayment();
@@ -1000,8 +1061,22 @@
      return;
     }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
-    case 'scan-emails':case 'sync-plaid':case 'reconcile-square':case 'retry-sync':
-     await post(action==='sync-plaid'?'plaid/sync':action==='scan-emails'?'transfer-events/scan':action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
+    case 'reconcile-square':{
+     const control=panel.querySelector('[data-pos="reconcile-square"]');
+     if(control){control.disabled=true;control.textContent='Reconciling…';}
+     try{
+      const result=await post('reconcile-square',{});
+      if(current!==epoch)return;
+      await reloadFinancials(current);
+      if(current!==epoch)return;
+      const status=document.createElement('p');status.setAttribute('role','status');
+      status.textContent=`Square: ${result.checked} checked, ${result.updated} updated, ${result.errors} failed.`;
+      panel.querySelector('[data-pos="reconcile-square"]')?.parentElement.after(status);
+     }finally{if(control?.isConnected){control.disabled=false;control.textContent='Reconcile Square';}}
+     return;
+    }
+    case 'scan-emails':case 'retry-sync':
+     await post(action==='scan-emails'?'transfer-events/scan':'donation-sync/retry',{});
      return reloadFinancials(current);
    }
   });

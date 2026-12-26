@@ -12,7 +12,7 @@ p{font-size:15px;line-height:1.65;color:#66596b;margin:0 0 18px}
 .button:where(:not(:disabled)):hover{background:#45234e;border-color:#45234e}
 .button:disabled{opacity:.5;cursor:default}
 .button:focus-visible{outline:3px solid #f2ccff;outline-offset:-3px}
-.return-link:focus-visible{outline:3px solid #be8ecd;outline-offset:3px}
+.return-link:focus-visible{outline:3px solid #be8ecd;outline-offset:-3px}
 .return-link{display:block;width:fit-content;margin:20px auto 0;font-size:13px;color:#65436f;text-decoration:none}
 .return-link:hover{text-decoration:underline}
 @media(max-width:450px){main{padding:28px 22px;border-radius:14px}}

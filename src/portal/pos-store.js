@@ -44,6 +44,10 @@ const schema=`
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS payment_ref TEXT;
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS verification TEXT;
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS square_order_id TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS card_flow TEXT CHECK(card_flow='qr');
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS square_link_id TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS square_link_url TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS square_cancel_requested BOOLEAN NOT NULL DEFAULT false;
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ;
  ALTER TABLE pos_sales DROP CONSTRAINT IF EXISTS pos_sales_status_check;
  ALTER TABLE pos_sales ADD CONSTRAINT pos_sales_status_check
@@ -52,6 +56,8 @@ const schema=`
  CREATE UNIQUE INDEX IF NOT EXISTS pos_reference ON pos_sales(method,sandbox,lower(reference)) WHERE reference IS NOT NULL AND (method='card' OR status<>'void');
  CREATE UNIQUE INDEX IF NOT EXISTS pos_transfer_refund ON pos_sales(method,sandbox,lower(refund_id))
   WHERE method IN ('cashapp','zelle') AND refund_id IS NOT NULL;
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_square_link ON pos_sales(sandbox,square_link_id) WHERE square_link_id IS NOT NULL;
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_square_qr_order ON pos_sales(sandbox,square_order_id) WHERE card_flow='qr' AND square_order_id IS NOT NULL;
  CREATE UNIQUE INDEX IF NOT EXISTS pos_payment_ref ON pos_sales(payment_ref) WHERE payment_ref IS NOT NULL;
  CREATE INDEX IF NOT EXISTS pos_history ON pos_sales(sandbox,created_at DESC,id);
  CREATE INDEX IF NOT EXISTS pos_fund_history ON pos_sales(fundraiser,created_at DESC);
@@ -308,6 +314,8 @@ async function checkout(db,user,body,square){
  const tendered=method==='cash'?cents(body.tendered,amount):null;
  const card=method==='card';
  const transfer=!card&&method!=='cash';
+ check(body.cardFlow==null||card&&['tap','qr'].includes(body.cardFlow),'Select a card payment option.');
+ const cardFlow=card&&body.cardFlow==='qr'?'qr':null;
  const deferTransfer=transfer&&!practice()&&body.awaitTransfer===true;
  check(card||deferTransfer||body.confirmed===true,'Confirm receipt of payment first.');
  const reference=transfer&&!deferTransfer?transferId(body.reference):null;
@@ -315,16 +323,16 @@ async function checkout(db,user,body,square){
  const lines=body.items.map(item=>[cents(item?.index,0,29),cents(item.quantity,1,99)]);
  check(new Set(lines.map(([index])=>index)).size===lines.length&&Number.isInteger(version));
  if(card)check(square&&body.cardMode===(square.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
- const raw=kind==='donation'?body.donor:null;
+ const raw=body.donor;
  let donor=null;
  if(raw!=null){
-  check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Check donor details.');
-  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
-  check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
+  check(raw&&typeof raw==='object'&&!Array.isArray(raw),kind==='donation'?'Check donor details.':'Check customer details.');
+  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:kind==='donation'?field(raw.date??'',10,false):'',contact:raw.contact===true};
+  check(!donor.email||emailAddress(donor.email),'Enter a valid email address.');
   check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
-  const restriction=field(raw.restriction??'',120,false);
+  const restriction=kind==='donation'?field(raw.restriction??'',120,false):'';
   if(restriction)donor.restriction=restriction;
-  if(raw.acknowledge===true){
+  if(kind==='donation'&&raw.acknowledge===true){
    check(acknowledgmentsEnabled(process.env)&&(!card||square.live),'Donation email is unavailable for this checkout.');
    check(donor.email&&donor.contact,'Confirm the donor’s email address and permission to contact them.');
    check(!donor.date||donor.date<=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()),'Check the donation date before requesting an acknowledgment.');
@@ -332,7 +340,7 @@ async function checkout(db,user,body,square){
   }
   if(!Object.values(donor).some(Boolean))donor=null;
  }
- const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,deferTransfer,...(donor?[donor]:[])])).digest('hex');
+ const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,deferTransfer,...(donor?[donor]:[]),...(cardFlow?[cardFlow]:[])])).digest('hex');
  const {rows:[existing]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
  if(existing){
   check(existing.request_hash===digest,'This checkout ID is already in use.',409);
@@ -353,12 +361,12 @@ async function checkout(db,user,body,square){
  const verification=status==='paid'?'manual':null;
  const paymentRef=(card||transfer)?generatePaymentRef():null;
  const {rows:[sale]}=await db.query(`INSERT INTO pos_sales
-  (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at,donor,provider,payment_ref,verification)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17,$18,$19,$20)
+  (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at,donor,provider,payment_ref,verification,card_flow)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17,$18,$19,$20,$21)
   ON CONFLICT DO NOTHING RETURNING *`,
   [key,digest,fundraiser,fund.name,user.personId,user.personName,kind,JSON.stringify(items),method,amount,tendered,reference,
    card?square.locationId:null,card?!square.live:practice(),status,card?null:0,donor?JSON.stringify(donor):null,
-   provider,paymentRef,verification]);
+   provider,paymentRef,verification,cardFlow]);
  if(!sale){
   const {rows:[retry]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
   if(retry?.request_hash===digest)return retry;

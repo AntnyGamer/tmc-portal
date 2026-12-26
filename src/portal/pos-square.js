@@ -69,6 +69,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
 
  function checkMode(sale){
   check(sale.method==='card'&&sale.provider==='square'&&sale.sandbox===!live,'Card environment does not match this payment.',409);
+  if(sale.card_flow==='qr')check(sale.reader===locationId,'Square location changed. Ask a manager to reconcile.',409);
  }
 
  function stateToken(sale){
@@ -84,7 +85,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
 
  function buildHandoff(sale){
   checkMode(sale);
-  if(sale.status!=='pending')return null;
+  if(sale.status!=='pending'||sale.card_flow==='qr')return null;
   if(!live)return {mode:'sandbox',iosUrl:null,androidUrl:null,callbackUrl};
   if(!callbackUrl)return null;
   const note=safeNote(sale),state=stateToken(sale);
@@ -160,7 +161,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    response=await fetchImpl(apiOrigin+pathname,{
     method,
     headers:{
-     'Square-Version':apiVersion,
+     'Square-Version':pathname.startsWith('/v2/online-checkout/payment-links')&&apiVersion<DEFAULT_API_VERSION?DEFAULT_API_VERSION:apiVersion,
      'Authorization':'Bearer '+token,
      'Accept':'application/json',
      ...(body===undefined?{}:{'Content-Type':'application/json'})
@@ -185,6 +186,118 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    throw err;
   }
   return data;
+ }
+
+ // The sale is committed before contacting Square. The same immutable ID is
+ // reused if the response is lost, and the row lock serializes creation/cancellation.
+ async function ensureLink(sale,requestCancel=false){
+  checkMode(sale);
+  check(sale.card_flow==='qr','This checkout uses Tap to Pay.',409);
+  if(requestCancel)await pool.query("UPDATE pos_sales SET square_cancel_requested=true,revision=revision+1 WHERE id=$1 AND status='pending' AND NOT square_cancel_requested",[sale.id]);
+  return withTransaction(pool,async db=>{
+   const row=await findSale(db,sale.id,null,true);
+   checkMode(row);
+   if(row.status!=='pending')return row;
+   if(row.square_link_id||row.square_cancel_requested&&!requestCancel)return row;
+   // A failed initial request can be retried, but do not rely on indefinite retention of Square idempotency keys.
+   check(now()-new Date(row.created_at).getTime()<WINDOW_AFTER_MS,'This QR checkout needs manager reconciliation before another payment.',409);
+   const result=await api('POST','/v2/online-checkout/payment-links',{
+    idempotency_key:row.id,
+    order:{location_id:locationId,reference_id:row.payment_ref,line_items:[{
+     name:safeNote(row),quantity:'1',base_price_money:{amount:row.amount,currency:'USD'}
+    }]},
+    checkout_options:{allow_tipping:false,enable_coupon:false,enable_loyalty:false,phone_collection:'OPTIONAL',
+     accepted_payment_methods:{apple_pay:true,google_pay:true,cash_app_pay:false,afterpay_clearpay:false,bank_account:false}},
+    payment_note:safeNote(row)
+   });
+   const link=result?.payment_link,url=URL.parse(link?.url||'');
+   check(typeof link?.id==='string'&&SQUARE_ID.test(link.id)&&typeof link.order_id==='string'&&SQUARE_ID.test(link.order_id)&&url?.protocol==='https:'&&
+    url.hostname===(live?'square.link':'sandbox.square.link')&&!url.port&&!url.username&&!url.password&&!url.hash,
+    'Square checkout link could not be verified.',503);
+   const order=result?.related_resources?.orders?.find(o=>o.id===link.order_id)||
+    (await api('GET','/v2/orders/'+encodeURIComponent(link.order_id)))?.order;
+   verifyQrOrder(row,order,link.order_id);
+   const {rows:[saved]}=await db.query(
+    'UPDATE pos_sales SET square_link_id=$2,square_order_id=$3,square_link_url=$4,revision=revision+1 WHERE id=$1 RETURNING *',
+    [row.id,link.id,link.order_id,url.href]);
+   await audit(db,saved,null,'Square QR created',link.order_id);
+   return saved;
+  });
+ }
+
+ function verifyQrOrder(sale,order,orderId=sale.square_order_id){
+  check(order&&order.id===orderId&&order.location_id===locationId&&order.reference_id===sale.payment_ref&&
+   order.total_money?.currency==='USD'&&order.total_money.amount===sale.amount,
+   'Square QR order does not match this checkout.',409);
+ }
+
+ async function findQrPayment(sale,hintId,searchPayments=false){
+  if(!sale.square_order_id)return {order:null,payment:null};
+  const order=(await api('GET','/v2/orders/'+encodeURIComponent(sale.square_order_id)))?.order;
+  verifyQrOrder(sale,order);
+  const tenders=order.tenders||[];
+  check(Array.isArray(tenders),'Square returned invalid order tenders.',503);
+  const ids=new Set(tenders.filter(t=>SQUARE_ID.test(t.payment_id||'')).map(t=>t.payment_id));
+  if(sale.reference)ids.add(sale.reference);
+  if(hintId&&SQUARE_ID.test(hintId))ids.add(hintId);
+  const payments=new Map();
+  for(const pid of ids){
+   const payment=(await api('GET','/v2/payments/'+encodeURIComponent(pid)))?.payment;
+   check(payment?.id===pid&&payment.order_id===order.id,'Square QR payment belongs to a different order.',409);
+   if(!['FAILED','CANCELED'].includes(payment.status))payments.set(pid,payment);
+  }
+  // Tender IDs can lag or be missing. Manual and background reconciliation
+  // also search payments for the exact order, even if its state is still OPEN.
+  if(!payments.size&&(searchPayments||order.state==='COMPLETED'||tenders.some(t=>!SQUARE_ID.test(t.payment_id||'')))){
+   let cursor;
+   for(let page=0;page<5;page++){
+    const params=new URLSearchParams({location_id:locationId,begin_time:new Date(new Date(sale.created_at).getTime()-WINDOW_BEFORE_MS).toISOString(),sort_order:'DESC',limit:'100'});
+    if(cursor)params.set('cursor',cursor);
+    const data=await api('GET','/v2/payments?'+params.toString());
+    check(data&&typeof data==='object'&&(Array.isArray(data.payments)||data.payments===undefined&&!data.cursor),'Square returned an incomplete payment list.',503);
+    for(const payment of data?.payments||[]){
+     if(payment.order_id===order.id&&!['FAILED','CANCELED'].includes(payment.status))payments.set(payment.id,payment);
+    }
+    cursor=data?.cursor;
+    if(!cursor)break;
+   }
+   check(!cursor,'Square payment search is incomplete. Check again before collecting payment.',503);
+  }
+  check(payments.size<=1,'Multiple Square payments match this order. Ask a manager to reconcile.',409);
+  return {order,payment:payments.values().next().value||null};
+ }
+
+ async function cancelQr(sale){
+  // Persist the cancellation request before attempting deletion; never display the link again.
+  const row=await ensureLink(sale,true);
+  if(row.status!=='pending')return row;
+  let latest=await sync(row);
+  if(latest.status!=='pending')return latest;
+  let deleted;
+  try{deleted=await api('DELETE','/v2/online-checkout/payment-links/'+encodeURIComponent(row.square_link_id),undefined,{allowNotFound:true});}
+  catch(error){
+   latest=await sync(await findSale(pool,row.id));
+   if(latest.status!=='pending')return latest;
+   throw error;
+  }
+  if(deleted){
+   check(deleted.id===row.square_link_id&&(!deleted.cancelled_order_id||deleted.cancelled_order_id===row.square_order_id),
+    'Square did not confirm this checkout cancellation.',503);
+  }
+  latest=await findSale(pool,row.id);
+  if(latest.status!=='pending')return latest;
+  const {order,payment}=await findQrPayment(latest,null,true);
+  if(payment)return sync(latest,payment.id);
+  check((!deleted||deleted.cancelled_order_id===row.square_order_id)&&order?.state==='CANCELED','Square has not confirmed cancellation. Check again before collecting another payment.',503);
+  const voided=await withTransaction(pool,async db=>{
+   const {rows:[updated]}=await db.query(
+    "UPDATE pos_sales SET status='void',fee=0,square_link_url=NULL,revision=revision+1 WHERE id=$1 AND status='pending' AND revision=$2 RETURNING *",
+    [latest.id,latest.revision]);
+   if(updated)await audit(db,updated,null,'Square QR canceled',row.square_order_id);
+   return updated;
+  });
+  if(voided)return voided;
+  return sync(await findSale(pool,row.id));
  }
 
  async function checkAccess(){
@@ -358,7 +471,8 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
      const linked=await api('GET','/v2/orders/'+encodeURIComponent(candidate.payment.order_id),undefined,{allowNotFound:true});
      order=linked?.order||null;
     }
-    if(!collectRefs(candidate.payment,order).length)return {order,payment:candidate.payment,unreferenced:true};
+    // A hosted QR order must never be matched to a Tap to Pay checkout by amount.
+   if(!collectRefs(candidate.payment,order).length&&(!candidate.payment.order_id||order))return {order,payment:candidate.payment,unreferenced:true};
    }
   }
   return {order:null,payment:null};
@@ -417,12 +531,15 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    [sale.id,payment.id,orderId||null]
   ).catch(referenceConflict);
  }
- async function sync(sale,hintId=null,retries=2){
+ async function sync(sale,hintId=null,{retries=2,searchQr=false}={}){
   checkMode(sale);
-  if(sale.status==='void')return sale;
+  const qr=sale.card_flow==='qr';
+  if(sale.status==='void'&&!qr)return sale;
   const lookupId=sale.reference||sale.square_order_id||hintId;
   let found;
-  if(lookupId){
+  if(qr){
+   found=await findQrPayment(sale,hintId,searchQr);
+  }else if(lookupId){
    check(SQUARE_ID.test(lookupId),'Enter a valid Square payment or order ID.',400);
    found=await fetchOrderAndPayment(lookupId);
   }else{
@@ -430,7 +547,9 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   }
   const {order,payment,unreferenced=false}=found;
   if(!payment)return {...sale,ready:live,awaitingSquare:true};
-  verifyPayment(sale,payment,order,{requireRef:!lookupId&&!unreferenced,allowMissingRef:unreferenced});
+  verifyPayment(sale,payment,order,{requireRef:qr||!lookupId&&!unreferenced,allowMissingRef:unreferenced});
+  if(qr)check(payment.order_id===sale.square_order_id&&(!payment.tip_money||payment.tip_money.currency==='USD'&&payment.tip_money.amount===0)&&(!payment.total_money||payment.total_money.currency==='USD'&&payment.total_money.amount===sale.amount),
+   'Square QR payment amount or order does not match.',409);
   if(!sale.reference&&!sale.square_order_id&&hintId&&payment.created_at){
    const payMs=Date.parse(payment.created_at);
    const createdMs=new Date(sale.created_at).getTime();
@@ -443,7 +562,13 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    [sale.sandbox,payment.id,sale.id]
   );
   check(!claimed,'That Square payment is already linked to another checkout.',409);
-  let status=sale.status,fee=sale.fee,refunded=sale.refunded,refundId=sale.refund_id,refundKey=sale.refund_key,verification=sale.verification;
+  if(!qr&&payment.order_id){
+   const {rows:[linked]}=await pool.query("SELECT id FROM pos_sales WHERE sandbox=$1 AND card_flow='qr' AND square_order_id=$2 AND id<>$3 LIMIT 1",[sale.sandbox,payment.order_id,sale.id]);
+   check(!linked,'That Square order belongs to a QR checkout.',409);
+   check(order||sale.reference===payment.id||collectRefs(payment,null).includes(sale.payment_ref),
+    'Square order could not be verified. Check again.',503);
+  }
+  let status=sale.status,fee=sale.status==='void'&&qr?null:sale.fee,refunded=sale.refunded,refundId=sale.refund_id,refundKey=sale.refund_key,verification=sale.verification;
   let paidAt=sale.paid_at;
   const orderId=order?.id||(typeof payment.order_id==='string'&&SQUARE_ID.test(payment.order_id)?payment.order_id:sale.square_order_id);
   if(payment.status==='CANCELED'||payment.status==='FAILED'){
@@ -456,6 +581,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    ({status,refunded,refundId,refundKey}=await inspectRefunds(payment,sale));
   }else{
    // APPROVED or PENDING is not settled yet; never mark paid prematurely.
+   if(qr)return {...sale,processing:true};
    if(!sale.reference)await bindReference(sale,payment,orderId);
    return {...sale,reference:payment.id,square_order_id:orderId||null,processing:true};
   }
@@ -476,11 +602,12 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   }).catch(referenceConflict);
   if(updated)return updated;
   check(retries>0,'Payment changed during reconciliation. Check again.',503);
-  return sync(await findSale(pool,sale.id),hintId,retries-1);
+  return sync(await findSale(pool,sale.id),hintId,{retries:retries-1,searchQr});
  }
 
  async function handleCallback(sale,payload,user){
   checkMode(sale);
+  check(sale.card_flow!=='qr','This checkout uses a QR code.',409);
   const parsed=parseCallback(payload);
   check(parsed,'Square callback data is missing or invalid.',400);
   if(!verifyStateToken(sale,parsed.state)){
@@ -539,6 +666,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
  async function cancel(sale){
   checkMode(sale);
   check(sale.status==='pending','Payment is no longer pending.',409);
+  if(sale.card_flow==='qr')return cancelQr(sale);
   // Always verify Square before voiding so a completed tap is never erased.
   const latest=await sync(sale);
   if(latest.status!=='pending')return latest;
@@ -559,6 +687,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
 
  async function simulate(sale){
   checkMode(sale);
+  check(sale.card_flow!=='qr','Complete the test payment on the Square checkout page.',409);
   check(!live&&sale.sandbox&&sale.status==='pending','Sandbox payments only.',403);
   if(sale.reference)return sync(sale);
   const created=await api('POST','/v2/payments',{
@@ -580,17 +709,17 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const {rows}=await pool.query(
    `SELECT * FROM pos_sales
     WHERE method='card' AND provider='square' AND sandbox=$1
-      AND status<>'void'
-      AND (status IN ('pending','refund_pending') OR (status IN ('paid','partial') AND fee IS NULL))
-      AND created_at>=now()-interval '14 days'
-    ORDER BY created_at DESC LIMIT $2`,
+      AND ((created_at>=now()-interval '14 days' AND (status IN ('pending','refund_pending') OR (status IN ('paid','partial') AND fee IS NULL)))
+        OR (card_flow='qr' AND (status='pending' AND square_link_id IS NOT NULL OR status='void' AND EXISTS (
+          SELECT 1 FROM pos_audit a WHERE a.sale=pos_sales.id AND a.action='Square QR canceled' AND a.recorded_at>=now()-interval '1 day'))))
+    ORDER BY (status='void'),created_at DESC LIMIT $2`,
    [!live,limit]
   );
   let checked=0,updated=0,errors=0;
   for(const sale of rows){
    checked++;
    try{
-    const next=await sync(sale);
+    const next=await (sale.status==='pending'&&sale.card_flow==='qr'&&sale.square_cancel_requested?cancelQr(sale):sync(sale,null,{searchQr:sale.card_flow==='qr'&&['pending','void'].includes(sale.status)}));
     if(next.revision!==sale.revision)updated++;
    }catch{errors++;}
   }
@@ -610,7 +739,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const refundObj=obj.refund||null;
   const orderObj=obj.order||null;
   const paymentId=paymentObj?.id||refundObj?.payment_id||null;
-  const orderId=paymentObj?.order_id||refundObj?.order_id||orderObj?.id||null;
+  const orderId=paymentObj?.order_id||refundObj?.order_id||orderObj?.id||obj.order_updated?.order_id||null;
   const refs=collectRefs(paymentObj,orderObj);
   if(paymentId||orderId||refs.length){
    await initDb();
@@ -624,14 +753,14 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
     [!live,hint,validId(orderId),refs.length===1?refs[0]:null]
    );
    if(sale){
-    try{await sync(sale,hint);}
+    try{await sync(sale,hint,{searchQr:!hint&&sale.card_flow==='qr'});}
     catch(err){if(err?.status===503)return res.sendStatus(503);}
    }
   }
   return res.sendStatus(200);
  }
 
- return {checkMode,checkAccess,buildHandoff,parseCallback,handleCallback,sync,cancel,refund,simulate,reconcileOpen,webhook};
+ return {checkMode,checkAccess,ensureLink,buildHandoff,parseCallback,handleCallback,sync,cancel,refund,simulate,reconcileOpen,webhook};
 }
 
 async function squareRequest(work){
