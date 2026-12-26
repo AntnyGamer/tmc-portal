@@ -543,11 +543,6 @@
   const b=fin.bank,r=fin.register,st=fin.status;
   const reviewCount=fin.review.totalCount;
   const syncFailed=r.donationSync?.failed||0,syncPending=r.donationSync?.pending||0;
-  const statusLine=[
-   `Square: ${st.cardMode==='disabled'?'Not connected':st.cardMode}`,
-   `Gmail: ${st.gmailMode==='disabled'?'Not connected':st.gofundmeEnabled?'Cash App, Zelle & GoFundMe':'Cash App & Zelle'}`,
-   `Fulton Bank: ${st.plaidMode==='disabled'?'Not connected':'Connected'}`
-  ].join(' · ');
   const acctPrompt=b.needsAccountSelection
    ?`<section class="fin-callout"><h3>Choose TMC’s bank account</h3><p>Fulton Bank returned ${b.accounts.length} checking accounts. Select which account(s) belong to The Moral Coalition before showing balances or transactions.</p>${accountChooser(b.accounts,b.pinnedAccount)}</section>`:'';
   const bankCard=b.includedCount
@@ -584,7 +579,6 @@
    </section>
    <details class="fin-more"><summary>More tools & reports</summary>
     <div class="pos-stack">
-     <small>${e(statusLine)}</small>
      <div class="fin-actions">
       ${st.plaidMode==='configured'?button('sync-plaid','Sync bank'):''}
       ${st.gmailMode==='configured'?button('scan-emails','Check emails'):''}
