@@ -2,7 +2,7 @@ name: Preview latest open PR
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review, closed]
+    types: [opened, reopened, synchronize, ready_for_review, closed]
 permissions: {}
 concurrency:
   group: preview-latest

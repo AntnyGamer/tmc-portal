@@ -88,25 +88,21 @@ function reportJobs(dateRanges){
   ...extra
  });
  return [
-  // Batch 1: Core summary, trend, visitor mix, outcomes, and channels
   ['summary',make(summaryMetrics,[],dateRanges)],
   ['daily',make(['activeUsers','sessions','screenPageViews','newUsers'],['date'],current,'400',{orderBys:[{dimension:{dimensionName:'date'}}]})],
   ['newVsReturning',make(['activeUsers','sessions','screenPageViews','engagementRate','userEngagementDuration'],['newVsReturning'],current,'5',{dimensionFilter:notIn('newVsReturning',EMPTY_VALUES)})],
   ['conversions',make(['eventCount'],['eventName'],dateRanges,'10',{dimensionFilter:inList('eventName',conversionEvents)})],
   ['channels',make(['sessions','activeUsers','engagementRate'],['sessionDefaultChannelGroup'],current,'15',{dimensionFilter:notIn('sessionDefaultChannelGroup',EMPTY_VALUES)})],
-  // Batch 2: Content and acquisition
   ['pages',make(['screenPageViews','activeUsers','userEngagementDuration'],['pagePath'],current,'20',{dimensionFilter:notIn('pagePath',EMPTY_VALUES)})],
   ['landingPages',make(['sessions','activeUsers','engagementRate','userEngagementDuration'],['landingPage'],current,'20',{dimensionFilter:notIn('landingPage',EMPTY_VALUES)})],
   ['sources',make(['sessions','activeUsers','engagementRate'],['sessionSourceMedium'],current,'20',{dimensionFilter:notIn('sessionSourceMedium',EMPTY_VALUES)})],
   ['referrals',make(['sessions','activeUsers'],['pageReferrer'],current,'20',{dimensionFilter:notIn('pageReferrer',EMPTY_VALUES)})],
   ['campaigns',make(['sessions','activeUsers','engagementRate'],['sessionCampaignName'],current,'15',{dimensionFilter:notIn('sessionCampaignName',NON_CAMPAIGN_VALUES)})],
-  // Batch 3: Geography and devices/browsers
   ['countries',make(['sessions','activeUsers'],['country'],current,'20',{dimensionFilter:notIn('country',EMPTY_VALUES)})],
   ['regions',make(['sessions','activeUsers'],['region','country'],current,'20',{dimensionFilter:notIn('region',EMPTY_VALUES)})],
   ['cities',make(['sessions','activeUsers'],['city','region','country'],current,'20',{dimensionFilter:notIn('city',EMPTY_VALUES)})],
   ['devices',make(['sessions','activeUsers','engagementRate'],['deviceCategory'],current,'10',{dimensionFilter:notIn('deviceCategory',EMPTY_VALUES)})],
   ['browsers',make(['sessions','activeUsers'],['browser'],current,'15',{dimensionFilter:notIn('browser',EMPTY_VALUES)})],
-  // Batch 4: Systems, outcome attribution, and weekday rhythm
   ['systems',make(['sessions','activeUsers'],['operatingSystem'],current,'15',{dimensionFilter:notIn('operatingSystem',EMPTY_VALUES)})],
   ['channelConversions',make(['eventCount'],['sessionDefaultChannelGroup','eventName'],current,'40',{dimensionFilter:inList('eventName',conversionEvents)})],
   ['campaignConversions',make(['eventCount'],['sessionCampaignName','eventName'],current,'40',{dimensionFilter:{andGroup:{expressions:[inList('eventName',conversionEvents),notIn('sessionCampaignName',NON_CAMPAIGN_VALUES)]}}})],

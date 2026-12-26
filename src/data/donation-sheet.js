@@ -70,7 +70,9 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return {address,value,display:raw.formattedValue??value,revision:revision(entered)};
  }
  async function read({sheetId,start=1}={}){
-  const {meta,sheet}=await tab(sheetId);
+  return readPage(await tab(sheetId),start);
+ }
+ async function readPage({meta,sheet},start){
   if(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount)throw failure('Invalid donation log page.',400);
   const end=Math.min(start+PAGE_SIZE-1,sheet.gridProperties.rowCount),columns=sheet.gridProperties.columnCount;
   const headers=Array.from({length:columns},(_,i)=>columnName(i+1));
@@ -82,7 +84,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return {title:meta.title,sheets:meta.sheets.map(s=>({id:s.sheetId,title:s.title})),sheetId:sheet.sheetId,start,end,totalRows:sheet.gridProperties.rowCount,
    columns:headers,rows:pageRows};
  }
- async function update({sheetId,address,value,revision:expected}={}){
+ async function update({sheetId,address,value,revision:expected,start}={}){
   const addressMatch=typeof address==='string'
    ? /^([A-Z]{1,2})([1-9][0-9]{0,6})$/.exec(address)
    : null;
@@ -91,14 +93,16 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    throw failure('Select a cell and enter up to 5,000 characters.',400);
   // USER_ENTERED preserves number/date parsing but must not execute member-supplied formulas.
   if(/^\s*=/u.test(value))throw failure('Enter a donation value rather than a spreadsheet formula.',400);
-  const {sheet}=await tab(sheetId);
+  const context=await tab(sheetId),{sheet}=context;
   const [,letters,row]=addressMatch;
   const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   if(column>sheet.gridProperties.columnCount||Number(row)>sheet.gridProperties.rowCount)throw failure('Cell is outside the donation log.',400);
+  if(start!==undefined&&(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount||Number(row)<start||Number(row)>=start+PAGE_SIZE))throw failure('Invalid donation log page.',400);
   const current=(await cells(sheet,address))[0]?.values?.[0]||{};
   if(revision(current.userEnteredValue)!==expected)throw failure('This cell changed. Refresh the log before saving again.',409);
   const range=sheetRange(sheet,address);
   await request({url:BASE+'/values/'+encodeURIComponent(range),method:'PUT',params:{valueInputOption:'USER_ENTERED'},data:{range,majorDimension:'ROWS',values:[[value]]}});
+  if(start!==undefined){const page=await readPage(context,start);return {ok:true,page};}
   const saved=(await cells(sheet,address))[0]?.values?.[0]||{};
   return {ok:true,cell:cell(saved,address)};
  }

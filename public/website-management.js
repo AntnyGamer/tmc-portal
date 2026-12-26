@@ -1565,6 +1565,8 @@ $('subscribers').addEventListener('toggle',()=>{
 });
 let preparedArticle=null;
 const tabs=[...panel.querySelectorAll('[data-website-tab]')];
+const sectionPicker=$('websiteSection');
+sectionPicker.addEventListener('change',()=>open('#'+sectionPicker.value,true));
 function open(hash='',focus=false){
  if(!authenticated()||!canOpenWebsite())return;
  const visible=tab=>tab==='automations'?canDo('automations')||canDo('automationEmail'):canDo(tab==='campaigns'?'campaigns':'website');
@@ -1577,6 +1579,8 @@ function open(hash='',focus=false){
   if(tab.dataset.websiteTab===section)tab.setAttribute('aria-current','page');
   else tab.removeAttribute('aria-current');
  }
+ sectionPicker.replaceChildren(...tabs.filter(tab=>!tab.hidden).map(tab=>new Option(tab.textContent,tab.dataset.websiteTab)));
+ sectionPicker.value=section;
  for(const child of panel.querySelectorAll('[data-website-section]'))child.hidden=child.id!==section;
  if(subscriptionLink){
   $('subscribers').hidden=false;

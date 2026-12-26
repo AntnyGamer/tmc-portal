@@ -33,8 +33,8 @@ function nextDay(date) {
  return new Date(Date.parse(date + 'T00:00Z') + 86400000).toISOString().slice(0,10);
 }
 
-// Keep existing calendar UIDs stable when the public portal hostname changes.
-const CALENDAR_UID_HOST = 'tmc-leadership-portal.onrender.com';
+// Use the canonical portal hostname for stable calendar UIDs.
+const CALENDAR_UID_HOST = 'portal.themoralcoalition.org';
 
 function calendarEntry(kind, item, origin) {
  const isEvent = kind === 'event';

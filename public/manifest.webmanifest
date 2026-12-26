@@ -6,7 +6,7 @@
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#59346c",
+  "theme_color": "#5e4d8b",
   "icons": [
     {
       "src": "/assets/tmc-app-192.png",

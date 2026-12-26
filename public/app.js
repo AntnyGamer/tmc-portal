@@ -24,11 +24,24 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get Involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',fundraisers:'Fundraisers',more:'More'};
 const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
-const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel'].map($);
+const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+const compactNav=$('compactNav');
+function setCompactNav(compact){
+ $('portalSidebar').classList.toggle('compact',compact);
+ compactNav.setAttribute('aria-pressed',String(compact));
+ compactNav.title=compact?'Expand sidebar':'Collapse sidebar';
+}
+for(const item of $('portalSidebar').querySelectorAll('.portal-nav-item,summary'))item.title=item.textContent.trim();
+try{setCompactNav(localStorage.getItem('tmc-compact-nav')==='1');}catch{}
+compactNav.onclick=()=>{
+ const compact=compactNav.getAttribute('aria-pressed')!=='true';
+ setCompactNav(compact);
+ try{localStorage.setItem('tmc-compact-nav',compact?'1':'0');}catch{}
+};
 const mobileNavigation=document.querySelector('.portal-mobile-nav');
 const mobileLinks=new Map([...mobileNavigation.querySelectorAll('a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const resourceViewLinks=$('resourceViewLinks');
@@ -44,6 +57,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const app=$('app'),changed=app.dataset.page!==page;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
+ if(changed&&['pos','fundraisers'].includes(app.dataset.page)&&!['pos','fundraisers'].includes(page))window.TMCPos?.close();
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
@@ -120,7 +134,12 @@ function updatePortalIdentity(){
  const name=state.personName||'Member';
  $('portalPersonName').textContent=name;
  $('portalAvatar').textContent=nameInitials(name);
+ $('accountMenuButton').setAttribute('aria-label','Account menu for '+nameInitials(name));
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
+ for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
+ for(const item of $('app').querySelectorAll('[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
+ const currentPage=$('app').dataset.page;
+ if(['pos','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
  const personal=state.gateType==='other'&&!state.admin&&!canDo('assignments');
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
@@ -188,6 +207,7 @@ function handleDocumentClick(event){
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
+  else if((action==='pos'||action==='fundraisers')&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
@@ -205,6 +225,7 @@ function handleDocumentClick(event){
  }
  const start=event.target.closest('[data-portal-tour]'),install=event.target.closest('[data-portal-install]');
  if(start){
+  if(start.id==='settingsTourButton'&&!$('tourResume').hidden)closePortalTour(false,false);
   if($('tourResume').hidden)void openPortalTour(false,start);
   else $('tourResumeButton').click();
  }else if(install){
@@ -510,6 +531,10 @@ function resetPersonEmailControls(){
  emailSelect.replaceChildren();$('personEmailStatus').textContent='';
 }
 function clearPrivateData(){
+ window.TMCPos?.close();
+ if($('pageFinder').open)$('pageFinder').close();
+ $('findResults').replaceChildren();$('findQuery').value='';
+ for(const group of document.querySelectorAll('.portal-nav-group'))group.open=false;
  videoPreviewRequest++;
  sessionVersion++;
  for(const panel of portalPanels)delete panel.dataset.activePage;
@@ -571,6 +596,7 @@ function clearPrivateData(){
  for(const id of ['memberForm','activationForm','personForm','taskForm','progressForm','emailForm','settingsForm','deactivateForm','changePasswordForm'])$(id).reset();
  for(const id of ['resourcesPath','donationGrid','donationTab','notificationsList','leaders','archivedTasks','activityEntries','trashEntries','taskPerson','personRoles'])$(id).replaceChildren();
  for(const id of ['resourcesScope','donationEdit','overviewError','clearPeopleSearch','notificationsFooter','loadNotificationsMore','notificationBadge','personalProfile','loadArchiveMore','loadActivityMore','activityToggle','overdueFilter','trashToggle','loadTrashMore','adminTools','downloadBackup','notice','emailPendingNotice'])$(id).classList.add('hidden');
+ $('accountMenuButton').setAttribute('aria-label','Account menu');
  for(const id of ['pushMessage','installHomeInstructions','resourcePreviewMessage','resourcesMessage','donationMessage','notificationsHistoryError','notificationBadge','portalPersonName','portalPersonRole','portalAvatar','signedInName','loginError','memberError','personError','personVisitStats','taskError','progressError','progressTaskTitle','progressGoal','progressReset','notice','emailMessage','changePasswordMessage','settingsMessage','deactivateMessage','emailPendingMessage'])$(id).textContent='';
 }
 function setChangePasswordDisabled(disabled){
@@ -703,7 +729,7 @@ async function refreshSession(){
  const redraw=!sameSession||r.personName!==state.personName||(r.otherLabel||null)!==state.otherLabel;
  if(authenticated()&&!sameSession)clearPrivateData();
  setAccess(r);
- Object.assign(state,{gateType,otherLabel:r.otherLabel||null,admin:Boolean(r.admin),
+ Object.assign(state,{gateType,preview:r.preview===true,otherLabel:r.otherLabel||null,admin:Boolean(r.admin),
   personId:r.personId||null,personName:r.personName||null,needsEmailPrompt:Boolean(r.emailPrompt)});
  if(redraw)screen(r.stage);
  return r;
@@ -1022,6 +1048,10 @@ function render(){
  $('donationOriginal').classList.toggle('hidden',!state.admin);
  $('mineFilter').setAttribute('aria-pressed',String(state.mineOnly));
  $('teamFilter').setAttribute('aria-pressed',String(!state.mineOnly));
+ $('peopleSearch').closest('.people-search-wrap').hidden=state.mineOnly&&!$('peopleSearch').value;
+ const windowButton=$('clearTaskWindow');
+ windowButton.hidden=!state.upcomingOnly&&(!state.overdueOnly||canDo('assignments'));
+ if(!windowButton.hidden)windowButton.textContent=(state.upcomingOnly?'Due within 7 days':'Overdue')+' · Show all';
  const overdueFilter=$('overdueFilter');
  overdueFilter.classList.toggle('hidden',!canDo('assignments'));
  const reports=canDo('reports'),backupLink=$('downloadBackup');
@@ -1258,10 +1288,12 @@ function clearActivationCode(){
 }
 function showPermissions(person){
  const admin=$('personAdmin'),list=$('permissionChoices');
- personPermissionsEditable=Boolean(state.owner&&!person?.owner&&!$('personAccessFields').disabled);
+ personPermissionsEditable=Boolean(state.permissionLabels&&!person?.owner&&!$('personAccessFields').disabled);
  $('extraPermissions').open=false;
- admin.checked=admin.defaultChecked=Boolean(person?.is_admin);
+ admin.checked=admin.defaultChecked=Boolean(person?.is_admin);admin.disabled=!state.owner;
  list.replaceChildren();
+ const register=$('registerAccess');
+ register.checked=register.defaultChecked=person?.extra_permissions?.includes('register')??admin.checked;
  if(!personPermissionsEditable)return;
  const saved=[person?.is_admin?'Administrator':'',person?.has_extra_permissions?'Has Extra Perms':''].filter(Boolean);
  $('permissionSummary').textContent='Saved: '+(saved.join(', ')||'None');
@@ -1382,8 +1414,9 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
 }
 function personAreaFields(){
  const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
- $('leadershipRoleFields').classList.toggle('hidden',other||state.owner===false);
+ $('leadershipRoleFields').classList.toggle('hidden',other||!state.permissionLabels);
  $('otherLabelFields').classList.toggle('hidden',!other);
+ $('registerAccessField').hidden=!(other&&personPermissionsEditable&&state.permissionLabels?.register&&!$('personAdmin').defaultChecked);
  const show=area==='leadership'&&personPermissionsEditable;
  permissions.classList.toggle('hidden',!show);
  if(!show)permissions.open=false;
@@ -1568,6 +1601,21 @@ for(const [button,target] of [
  ['profileResources','shortcutResources'],['profileEmail','emailSettingsButton'],
  ['profilePush','pushSettingsButton']
 ])$(button).addEventListener('click',()=>{if(authenticated())$(target).click();});
+let donationPolling=false;
+async function donationStatus(){
+ if(document.hidden||donationPolling||!authenticated()||!$('donationDialog').open||!donations.page||donations.loading||donations.saving)return;
+ donationPolling=true;
+ const page=donations.page,version=sessionVersion;
+ try{
+  const status=await api('/api/donation-sheet/status');
+  if(version!==sessionVersion||page!==donations.page||donations.loading||donations.saving)return;
+  if(page.change!==status.change){
+   const fresh=await api('/api/donation-sheet?'+new URLSearchParams({start:page.start,sheetId:page.sheetId}));
+   if(version===sessionVersion&&page===donations.page&&$('donationDialog').open&&!donations.loading&&!donations.saving){renderDonationPage(fresh);updateDonationControls();}
+  }
+ }catch{}finally{donationPolling=false;}
+}
+setInterval(donationStatus,2000);
 function openDonations(){
  if(!authenticated())return;
  toggleAccountMenu(false);showPortalPage($('donationDialog'),'donations');void loadDonations();
@@ -1580,25 +1628,31 @@ function donationCellMarkup(cell){
 function updateDonationControls(){
  const {loading,saving,page}=donations;
  const pagingUnavailable=loading||saving||!page;
+ $('donationPrevious').closest('.donation-toolbar').hidden=!page||page.totalRows<=25;
+ $('donationGrid').hidden=!page;
+ $('donationTab').hidden=$('donationDialog').querySelector('label[for=donationTab]').hidden=$('donationTab').options.length<2;
  $('donationPrevious').disabled=pagingUnavailable||page.start<=1;
  $('donationNext').disabled=pagingUnavailable||page.end>=page.totalRows;
  for(const id of ['donationTab','donationRefresh','donationSave','donationValue'])$(id).disabled=saving;
 }
-async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
- if(!authenticated()||donations.saving)return;
- const version=sessionVersion,revision=++donations.revision;
- donations.requested={start,sheetId};
- donations.loading=true;donations.cell=null;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
- updateDonationControls();
- try{
-  const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
-  const page=await api('/api/donation-sheet?'+params);
-  if(version!==sessionVersion||revision!==donations.revision)return;
+function renderDonationPage(page){
   if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
   donations.requested={start:page.start,sheetId:page.sheetId};
   donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
   $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
   $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
+}
+async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
+ if(!authenticated()||donations.saving)return;
+ const version=sessionVersion,revision=++donations.revision;
+ donations.requested={start,sheetId};
+ donations.cell=null;donations.loading=true;$('donationEdit').classList.add('hidden');$('donationMessage').textContent='Loading…';$('donationGrid').replaceChildren();
+ updateDonationControls();
+ try{
+  const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
+  const page=await api('/api/donation-sheet?'+params);
+  if(version!==sessionVersion||revision!==donations.revision)return;
+  renderDonationPage(page);
  }catch(error){if(version===sessionVersion&&revision===donations.revision){donations.page=null;$('donationMessage').textContent=error.message;}}
  finally{if(version===sessionVersion&&revision===donations.revision){donations.loading=false;updateDonationControls();}}
 }
@@ -1623,14 +1677,15 @@ $('donationEdit').addEventListener('submit',async event=>{
  const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
  donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
  try{
-  await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision})});
+  const result=await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start})});
+  if(version===sessionVersion&&revision===donations.revision){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
  }catch(error){
   if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
   return;
  }finally{
   if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
  }
- if(version===sessionVersion&&revision===donations.revision)void loadDonations(page.start,page.sheetId);
+
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
@@ -2346,13 +2401,15 @@ function syncSettingsMobileNav(){
  const select=$('settingsMobileSection'),visible=[...settingsTabs].filter(button=>!button.closest('[hidden]'));
  const signature=visible.map(button=>button.getAttribute('aria-controls')).join(',');
  if(select.dataset.sections!==signature){
-  const personal=document.createElement('optgroup'),admin=document.createElement('optgroup');
-  personal.label='Personal';admin.label='Administration';
+  const groups=new Map();
   for(const button of visible){
-   const option=new Option(button.textContent.trim(),button.getAttribute('aria-controls'));
-   (button.closest('#settingsAdmin')?admin:personal).append(option);
+   const label=button.closest('.settings-nav-group').querySelector('h3').textContent;
+   if(!groups.has(label)){
+    const group=document.createElement('optgroup');group.label=label;groups.set(label,group);
+   }
+   groups.get(label).append(new Option(button.textContent.trim(),button.getAttribute('aria-controls')));
   }
-  select.replaceChildren(...[personal,admin].filter(group=>group.children.length));
+  select.replaceChildren(...groups.values());
   select.dataset.sections=signature;
  }
  const active=visible.find(button=>button.hasAttribute('aria-current'));
@@ -2559,6 +2616,7 @@ $('openSettings').addEventListener('click',async()=>{
  populateLandingPages();
  const version=sessionVersion;
  if(discordIntent||whatsappIntent){discordIntent=whatsappIntent=false;activateSettingsTab($('discordSettingsButton'));}
+ else if(!$('securitySettings').hidden)void loadAccountSessions();
  const result=await loadAccountSettings();
  if(version!==sessionVersion||!$('settingsDialog').open)return;
  $('settingsAppearance').value=displaySettings.appearance;
@@ -2669,7 +2727,7 @@ async function discordSettings(action='GET'){
    result=await api('/api/account/discord/finish',{method:'POST',body:JSON.stringify(authorization)});
   }else result=await api('/api/account/discord',{method:action});
   if(version!==sessionVersion)return;
-  message.textContent=!result.available?'Discord integration is not configured.':result.enabled===false?(result.linked?'Linked; bot is paused.':'Bot is paused.'):result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
+  message.textContent=!result.available?accountUnavailable():result.enabled===false?(result.linked?'Linked; bot is paused.':'Bot is paused.'):result.linked?'Connected.':discordDenied?'Discord authorization was cancelled.':'Sync your membership roles.';
   $('discordConnect').hidden=!result.available||result.enabled===false||result.linked;
   $('discordDisconnect').hidden=!result.available||!result.linked;
   discordDenied=false;
@@ -2762,6 +2820,9 @@ $('discordAdmin').addEventListener('submit',async event=>{
  finally{if(version===sessionVersion){discordAdminSavePending=null;button.disabled=false;}}
 });
 function closeDiscordSettings(){$('discordSettings').hidden=true;clearWhatsappMemberLinks();}
+function accountUnavailable(){
+ return state.preview?'Account linking is disabled in this preview.':'Account linking is not configured.';
+}
 const whatsappLinkViews={whatsapp:{},baileys:{}};
 const whatsappControlNames=['Connect','Check','Confirm','Disconnect'];
 function clearWhatsappLink(provider){
@@ -2776,7 +2837,7 @@ function clearWhatsappMemberLinks(){
 function clearWhatsappSettings(){
  whatsappAdminRequest=null;
  for(const [provider,view] of Object.entries(whatsappLinkViews)){
-  view.available=false;view.request=null;
+  view.available=false;view.request=null;view.failed=false;
   $(provider+'Provider').hidden=true;$(provider+'Message').textContent='';
   for(const name of whatsappControlNames){const control=$(provider+name);control.hidden=true;control.disabled=false;}
   clearWhatsappLink(provider);
@@ -2785,8 +2846,22 @@ function clearWhatsappSettings(){
 }
 function setWhatsappAvailability(provider,available){
  whatsappLinkViews[provider].available=available;
- $(provider+'Provider').hidden=!available;
- if(!available)clearWhatsappLink(provider);
+ if(!available){
+  clearWhatsappLink(provider);
+  for(const name of whatsappControlNames)$(provider+name).hidden=true;
+ }
+}
+function renderWhatsappProviders(){
+ const {whatsapp,baileys}=whatsappLinkViews;
+ const both=whatsapp.available&&baileys.available;
+ $('whatsappTitle').textContent=both?'WhatsApp Cloud API':'WhatsApp';
+ $('baileysTitle').textContent=both?'WhatsApp linked device':'WhatsApp';
+ $('whatsappProvider').hidden=!whatsapp.available&&!!baileys.available;
+ $('baileysProvider').hidden=!baileys.available;
+ if(!whatsapp.available&&!baileys.available){
+  $('whatsappMessage').textContent=whatsapp.request||baileys.request?'Checking availability…':
+   whatsapp.failed||baileys.failed?'Unable to check WhatsApp. Reopen this section to retry.':accountUnavailable();
+ }
 }
 function whatsappStatus(provider,result){
  const view=whatsappLinkViews[provider],el=name=>$(provider+name);
@@ -2806,7 +2881,8 @@ function whatsappStatus(provider,result){
 async function whatsappSettings(action='GET',provider='whatsapp'){
  const view=whatsappLinkViews[provider],el=name=>$(provider+name);
  if(!authenticated()||view.request)return;
- const version=sessionVersion,request={};view.request=request;
+ const version=sessionVersion,request={};view.request=request;view.failed=false;
+ renderWhatsappProviders();
  const current=()=>version===sessionVersion&&view.request===request&&authenticated();
  for(const name of whatsappControlNames)el(name).disabled=true;
  if(view.available)el('Message').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
@@ -2836,9 +2912,10 @@ async function whatsappSettings(action='GET',provider='whatsapp'){
   if(current()){
    if(error.status===404)setWhatsappAvailability(provider,false);
    else if(view.available)el('Message').textContent=error.message;
+   else view.failed=true;
   }
  }finally{
-  if(current()){view.request=null;for(const name of whatsappControlNames)el(name).disabled=false;}
+  if(current()){view.request=null;renderWhatsappProviders();for(const name of whatsappControlNames)el(name).disabled=false;}
  }
 }
 
@@ -3168,6 +3245,7 @@ let setupLoading=false,setupWriting=false;
 let deferredInstallPrompt=null,installHandled=false,installPromptPending=false;
 const homeDisplayMode=window.matchMedia?.('(display-mode: standalone)');
 const installPreference='tmc-hide-install-suggestion';
+const installReminderDelay=7*24*60*60*1000;
 const installConfirmedPreference='tmc-install-confirmed';
 function isAppleMobile(){
  return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -3179,13 +3257,13 @@ function isInstalledHome(){
  return navigator.standalone===true||Boolean(homeDisplayMode?.matches)||installHandled;
 }
 function hideInstallRecommendation(){
- try{localStorage.setItem(installPreference,'1');}catch{}
- installRecommendationDismissed=true;
+ installReminderUntil=Date.now()+installReminderDelay;
+ try{localStorage.setItem(installPreference,String(installReminderUntil));}catch{}
  updateStartActions();
 }
-let installRecommendationDismissed=false,installConfirmed=false;
+let installReminderUntil=0,installConfirmed=false;
 try{
- installRecommendationDismissed=localStorage.getItem(installPreference)==='1';
+ installReminderUntil=Number(localStorage.getItem(installPreference))||0;
  installConfirmed=localStorage.getItem(installConfirmedPreference)==='1';
 }catch{}
 function rememberInstallConfirmation(confirmed){
@@ -3197,7 +3275,7 @@ function rememberInstallConfirmation(confirmed){
 }
 function updateStartActions(root=document){
  const installed=isInstalledHome();
- const suggest=Boolean(authenticated()&&!installed&&!installRecommendationDismissed&&!installConfirmed&&(
+ const suggest=Boolean(authenticated()&&!installed&&Date.now()>=installReminderUntil&&!installConfirmed&&(
   deferredInstallPrompt||isAppleMobile()||isMacSafari()||/Android|(?:Chrome|Chromium|Edg)\//i.test(navigator.userAgent)));
  for(const promo of root.querySelectorAll('[data-install-recommendation]'))promo.hidden=!suggest;
  for(const button of root.querySelectorAll('[data-portal-install],#installHomeButton,#setupInstallHome,#profileInstall')){
@@ -3208,7 +3286,10 @@ function updateStartActions(root=document){
   if(installed)$('tourDescription').textContent='TMC Portal is ready in your Home Screen or app launcher. Open it there for quick access.';
  }
  const label=portalTourStep==='complete'?'Replay tour':portalTourStep?'Resume tour':'Start tour';
- for(const button of root.querySelectorAll('[data-portal-tour]'))if(button.textContent!==label)button.textContent=label;
+ for(const button of root.querySelectorAll('[data-portal-tour]')){
+  const text=button.id==='settingsTourButton'?(portalTourStep&&portalTourStep!=='welcome'?'Restart tour':'Start tour'):label;
+  if(button.textContent!==text)button.textContent=text;
+ }
 }
 window.addEventListener('beforeinstallprompt',event=>{
  event.preventDefault();
@@ -3222,13 +3303,14 @@ window.addEventListener('appinstalled',()=>{
  deferredInstallPrompt=null;installHandled=true;rememberInstallConfirmation(true);updateStartActions();
 });
 homeDisplayMode?.addEventListener?.('change',()=>updateStartActions());
+window.addEventListener('focus',()=>updateStartActions());
 window.addEventListener('storage',event=>{
- if(event.key===installPreference||event.key===null)installRecommendationDismissed=event.newValue==='1';
+ if(event.key===installPreference||event.key===null)installReminderUntil=Number(event.newValue)||0;
  if(event.key===installConfirmedPreference||event.key===null)installConfirmed=event.newValue==='1';
  if(event.key===installPreference||event.key===installConfirmedPreference||event.key===null)updateStartActions();
 });
 function canOpenInstallHome(){
- return authenticated()&&!document.querySelector(portalModalSelector+':not(#notificationSetupDialog):not(#portalTourDialog)');
+ return authenticated()&&!document.querySelector(portalModalSelector+':not(#notificationSetupDialog):not(#portalTourDialog):not(#settingsDialog)');
 }
 function openInstallHome(source){
  if(!canOpenInstallHome()||installPromptPending)return;
@@ -3610,7 +3692,14 @@ $('personForm').addEventListener('submit',async e=>{
    if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:Boolean(state.people.find(p=>same(p.id,id))?.is_admin),portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
-   if(state.owner&&personPermissionsEditable&&body.portal_type==='leadership'){
+   if(personPermissionsEditable&&body.portal_type==='other'&&!$('registerAccessField').hidden){
+    const register=$('registerAccess');
+    if(register.checked!==register.defaultChecked){
+     const previous=state.people.find(p=>same(p.id,id))?.extra_permissions||[];
+     body.extra_permissions=register.checked?[...previous,'register']:previous.filter(key=>key!=='register');
+    }
+   }
+   if(personPermissionsEditable&&body.portal_type==='leadership'){
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
      body.is_admin=adminBox.checked;
@@ -3921,6 +4010,8 @@ function openMyTasks(upcoming=false){
  if(entering)$('taskPageTitle').focus({preventScroll:true});
 }
 $('shortcutTasks').addEventListener('click',()=>openMyTasks());
+$('clearTaskWindow').onclick=()=>openMyTasks();
+$('showDeadlines').onclick=()=>openMyTasks(true);
 $('dashboardUpcomingCard').addEventListener('click',()=>openMyTasks(true));
 for(const [card,shortcut] of [
  ['dashboardCurrentCard','shortcutTasks'],
@@ -4021,7 +4112,7 @@ const tourDialog=$('portalTourDialog');
 const tourSteps=[
  {id:'welcome',title:'Welcome to The Moral Coalition',copy:'The Moral Coalition is a youth-led organization grounded in Christian faith, fidelity, and personal responsibility. We put these values into practice through peaceful advocacy, education and community action.'},
  {id:'organization',title:'Meet your organization',copy:'The Board governs The Moral Coalition. Officers lead their teams, and members and volunteers help with local gatherings, fundraisers and online outreach. For membership or portal help, email themoralcoalition@gmail.com.'},
- {id:'home',target:'#dashboardCurrentCard',fallback:'#hubWelcome',title:'Your dashboard',copy:'Home shows what’s coming up and what needs attention. Select Current assignments to jump straight to your work.'},
+ {id:'home',target:'#hubAssignments',fallback:'#hubWelcome',title:'Your dashboard',copy:'See your schedule, deadlines and updates. Select View all under My assignments to see all your work.'},
  {id:'tasks',target:'[data-view="future"]',fallback:'#taskPageTitle',title:'Assignments',copy:'Switch between Current and Future to see what is due now and what is coming up.'},
  {id:'events',target:'#hubDialogContent [data-hub="activity-calendar"]',fallback:'#hubDialogTitle',title:'Events',copy:'Switch to Calendar for a monthly view. Open an event for details and to respond (RSVP).'},
  {id:'opportunities',target:'#hubDialogContent [aria-label="Views"]',fallback:'#hubDialogTitle',title:'Get involved',copy:'The Open view lists ways to volunteer. Choose an opportunity to see how to take part. You can also submit your own.'},
@@ -4060,6 +4151,7 @@ function commitTourStep(step){
 }
 function saveTourStep(step){
  if(!step||(portalTourStep==='complete'&&step!=='complete'))return;
+ if(step==='welcome'&&portalTourStep&&portalTourStep!=='welcome')step=portalTourStep;
  if(portalTourStep!==step){
   portalTourStep=step;tourStepUnsynced=true;tourPreferenceRevision++;
   try{sessionStorage.setItem(tourDraftKey(),step);}catch{}
@@ -4073,7 +4165,7 @@ function saveTourStep(step){
    try{
     const result=await api('/api/settings/tour',{method:'PATCH',body:JSON.stringify({step}),keepalive:true});
     if(version!==sessionVersion)return;
-    if(result.step!==step&&result.step!=='complete')throw Error('Unexpected tour save response.');
+    if(result.step!==step&&result.step!=='complete'&&!(step==='welcome'&&tourSteps.some(item=>item.id===result.step)))throw Error('Unexpected tour save response.');
     if(result.step==='complete'||(revision===tourPreferenceRevision&&tourStepUnsynced))commitTourStep(result.step);
    }catch{
     if(version!==sessionVersion||!tourStepUnsynced)return;
@@ -4126,10 +4218,10 @@ function syncTourTarget(){
  const viewport=window.visualViewport;
  const top=viewport?.offsetTop??0,left=viewport?.offsetLeft??0;
  const right=left+(viewport?.width??window.innerWidth),bottom=top+(viewport?.height??window.innerHeight);
- const x=Math.max(left,bounds.left),y=Math.max(top,bounds.top);
- const endX=Math.min(right,bounds.right),endY=Math.min(bottom,bounds.bottom);
+ const x=Math.max(left,bounds.left-5),y=Math.max(top,bounds.top-5);
+ const endX=Math.min(right,bounds.right+5),endY=Math.min(bottom,bounds.bottom+5);
  if(endX<=x||endY<=y){hideTourSpotlight();return;}
- Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px',borderRadius:getComputedStyle(target).borderRadius});
+ Object.assign(spotlight.style,{left:x+'px',top:y+'px',width:(endX-x)+'px',height:(endY-y)+'px'});
  const above=y-top,below=bottom-endY,roomLeft=x-left,roomRight=right-endX;
  const sideRoom=Math.max(roomLeft,roomRight);
  const side=sideRoom>=320;
@@ -4183,7 +4275,7 @@ async function openPortalTour(first=false,trigger=document.activeElement){
  tourForActivation=first;tourReturnFocus=trigger;
  tourReplaceHistory=false;
  activeTourSteps=tourSteps.filter(step=>step.id==='card'?canAccessMembershipCard():step.id==='applications'?canDo('members'):true);
- tourIndex=first?0:Math.max(0,activeTourSteps.findIndex(step=>step.id===portalTourStep));
+ tourIndex=first||trigger?.id==='settingsTourButton'?0:Math.max(0,activeTourSteps.findIndex(step=>step.id===portalTourStep));
  $('tourSaveStatus').textContent='';
  tourDialog.showModal();
  renderPortalTour();
@@ -4345,4 +4437,49 @@ for(const [id,action] of [
  });
 }
 
+function showFinderResults(){
+ const search=$('findQuery').value.toLowerCase().trim().split(/\s+/);
+ const results=$('findResults');
+ results.replaceChildren();
+ function add(label,go){
+  if(!search.every(word=>label.toLowerCase().includes(word)))return;
+  const button=document.createElement('button');
+  button.type='button';button.textContent=label;
+  button.onclick=()=>{$('pageFinder').close();go();};
+  results.append(button);
+ }
+ for(const [key,link] of portalLinks){
+  if(!link.hidden&&key!=='more')add(key==='resources'?'Saved files':portalPages[key],()=>{if(!link.hidden)link.click();});
+ }
+ for(const tab of settingsTabs){
+  if(tab.closest('[hidden]'))continue;
+  add('Settings / '+tab.textContent.trim(),()=>{
+   $('openSettings').click();activateSettingsTab(tab);
+   $(tab.getAttribute('aria-controls')).querySelector('h3')?.scrollIntoView?.({block:'center'});
+  });
+ }
+ if(!results.children.length)results.textContent='No matching pages.';
+}
+$('findPage').onclick=()=>{
+ if(!authenticated()||$('app').dataset.page==='pos')return;
+ toggleAccountMenu(false);toggleNotifications(false);
+ $('findQuery').value='';showFinderResults();$('pageFinder').showModal();$('findQuery').focus();
+};
+$('findQuery').oninput=showFinderResults;
+$('closeFinder').onclick=()=>$('pageFinder').close();
+$('pageFinder').addEventListener('keydown',event=>{
+ const first=$('findResults').firstElementChild;
+ if(event.key==='Enter'&&event.target===$('findQuery')){event.preventDefault();first?.click();}
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+  event.preventDefault();
+  const item=event.target.closest('#findResults button');
+  if(event.key==='ArrowDown')(item?.nextElementSibling||first)?.focus();
+  else (item?.previousElementSibling||$('findQuery')).focus();
+ }
+});
+document.addEventListener('keydown',event=>{
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&authenticated()&&!document.querySelector(portalModalSelector)&&$('app').dataset.page!=='pos'){
+  event.preventDefault();$('findPage').click();
+ }
+});
 restorePortal();

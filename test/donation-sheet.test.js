@@ -41,11 +41,11 @@ test('wide donation tabs retain the correct column headers and cell addresses',a
 });
 test('cell edits preserve the original file, reject stale data and touch only one cell',async()=>{
  const {sheet,values,calls}=fixture();const page=await sheet.read();const cell=page.rows[1].cells[0];
- const result=await sheet.update({sheetId:0,address:'A2',value:'Corrected donor',revision:cell.revision});assert.equal(result.ok,true);assert.equal(result.cell.value,'Corrected donor');
+ const result=await sheet.update({sheetId:0,address:'A2',value:'Corrected donor',revision:cell.revision,start:1});assert.equal(result.ok,true);assert.equal(result.page.rows[1].cells[0].value,'Corrected donor');
  const writes=calls.filter(c=>c.method==='PUT');
  assert.equal(writes.length,1);
  for(const formula of ['=1+1','  =SUM(B2:B3)','\t=1+1']){
-  await assert.rejects(sheet.update({sheetId:0,address:'A2',value:formula,revision:result.cell.revision}),e=>e.status===400);
+  await assert.rejects(sheet.update({sheetId:0,address:'A2',value:formula,revision:result.page.rows[1].cells[0].revision}),e=>e.status===400);
  }
  assert.equal(calls.filter(c=>c.method==='PUT').length,1);
  assert.deepEqual(writes[0].data.values,[['Corrected donor']]);
