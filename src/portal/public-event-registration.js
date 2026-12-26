@@ -123,17 +123,17 @@ const managerPath=path+'/:id/manage';
 const managementApi='/api/hub/events/:id/registration';
 const rosterPageSize=50;
 const rosterSource=`FROM (
-  SELECT member.name,NULL::text AS email,p.response AS status,p.attended_at,NULL::text AS guest,member.id::text AS member_id
+  SELECT member.name,NULL::text AS email,p.response AS status,p.attended_at,NULL::text AS guest,member.id::text AS member_id,p.staff
   FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1
-  UNION ALL SELECT name,CASE WHEN status='pending' THEN NULL ELSE email END,status,attended_at,id::text,NULL FROM hub_event_guest
+  UNION ALL SELECT name,CASE WHEN status='pending' THEN NULL ELSE email END,status,attended_at,id::text,NULL,false FROM hub_event_guest
   WHERE item_id=$1 AND (status IN ('going','cancelled') OR ($3 AND status='pending' AND expires_at>NOW()))
   ) attendees WHERE $2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(email),lower($2))>0`;
 async function roster(db,id,{search='',offset=0,limit=10001,includePending=false}={}){
- return (await db.query(`SELECT name,email,status,attended_at,guest,member_id ${rosterSource}
+ return (await db.query(`SELECT name,email,status,attended_at,guest,member_id,staff ${rosterSource}
   ORDER BY lower(name),email,member_id,guest LIMIT $4 OFFSET $5`,[id,search,includePending,limit,offset])).rows;
 }
 async function authorizedEvent(db,id,lock=false){
- const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,review_status,starts_at,time_zone,archived_at,registration_deadline,registration_required
+ const {rows:[event]}=await db.query(`SELECT id::text,title,published,audience,review_status,starts_at,time_zone,archived_at,registration_deadline,registration_required,staff_required
   FROM hub_activities WHERE id=$1 AND kind='event'${lock?' FOR UPDATE':''}`,[id]);
  if(!event)throw problem('Event unavailable.',404);
  return event;
@@ -160,7 +160,7 @@ function registerPublicEvents(app,{pool,key,session,requireMember,safeId,throttl
   const rows=await roster(pool,id,{search,offset,limit:rosterPageSize+1,includePending:true});
   const {rows:[{total}]}=await pool.query(`SELECT count(*)::int AS total ${rosterSource}`,[id,search,true]);
   const issues=registrationIssues(env);
-  res.json({settings:{enabled:publicRegistration(event),required:event.registration_required,deadline:event.registration_deadline,
+  res.json({settings:{staffRequired:!event.archived_at&&event.starts_at>new Date()?event.staff_required:null,enabled:publicRegistration(event),required:event.registration_required,deadline:event.registration_deadline,
    timeZone:event.time_zone,startsAt:event.starts_at,editable:editableRegistration(event),attendance:!event.archived_at&&event.starts_at<=new Date(),
    issues,publicUrl:publicRegistration(event)&&!issues.length?path+'/'+id:null},
    items:rows.slice(0,rosterPageSize),total,previous:offset>0?Math.max(0,offset-rosterPageSize):null,

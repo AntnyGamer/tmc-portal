@@ -1,11 +1,12 @@
 'use strict';
+const {overview}=require('./responsibilities');
 const {allowed}=require('./permissions');
 const {schema:activitiesSchema, registerActivities, listActivities, queueEventReminders,pendingEventRecap} = require('./member-activities');
 const {schema:profileSchema, registerMemberProfile,onboardingSteps} = require('./member-profile');
 const {schema:engagementSchema, registerEngagement} = require('./member-engagement');
 const {registerCalendar} = require('./member-calendar');
 const {schema:googleCalendarSchema,calendarSyncStatus} = require('./google-calendar-sync');
-const {problem, requiredId, transaction} = require('./member-hub-common');
+const {problem, requiredId, transaction, canManage} = require('./member-hub-common');
 const {settings:membershipIntakeSettings} = require('./membership-intake');
 
 const schema = activitiesSchema + googleCalendarSchema + profileSchema + engagementSchema + `
@@ -33,7 +34,7 @@ function registerMemberHub(app, dependencies) {
  app.get('/api/hub/dashboard', ...member, async (req,res) => {
   const user = req.user;
   const now = new Date();
-  const [upcoming,opportunities,{rows:[onboarding]},recap,pendingApplicationCount] = await Promise.all([
+  const [upcoming,opportunities,{rows:[onboarding]},recap,pendingApplicationCount,attention] = await Promise.all([
    listActivities(pool,user,'event',{start:now,limit:3,summary:true}),
    listActivities(pool,user,'opportunity',{start:now,limit:3,summary:true}),
    pool.query(`WITH visit AS (
@@ -46,21 +47,23 @@ function registerMemberHub(app, dependencies) {
    pendingEventRecap(pool,user),
    allowed(user,'members')&&membershipIntakeSettings().review
     ? pool.query("SELECT count(*)::int AS count FROM membership_applications WHERE status='pending'").then(({rows:[row]})=>row.count)
-    : null
+    : null,overview(pool,user)
   ]);
   // Keep the event list compact. Only the featured event needs a venue and introduction.
   const events=upcoming.map(({id,title,mode,starts_at,deadline,event_tag,response})=>({id,title,mode,starts_at,deadline,event_tag,response}));
   const first=upcoming[0];
   const nextEvent=first&&{id:first.id,ends_at:first.ends_at,location:first.location,summary:first.summary};
-  res.json({events,nextEvent,opportunities,...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
+  res.json({events,nextEvent,opportunities,...(attention.length?{attention}:{}),...(recap?{recap}:{}),onboarding:Boolean(onboarding?.show),onboardingCompleted:onboarding?.completed??0,
    ...(pendingApplicationCount!==null?{pendingApplicationCount}:{})});
  });
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
   const {rows} = await pool.query(`SELECT n.id::text,n.kind,n.reason,n.created_at,n.read_at,
-   CASE WHEN n.kind='integration' THEN n.target_id END AS integration_name,j.content AS automation_message
+   CASE WHEN n.kind='integration' THEN n.target_id END AS integration_name,COALESCE(j.content,CASE WHEN n.reason='weekly' THEN
+    concat_ws(' · ','Weekly review',CASE WHEN $4 THEN NULLIF(n.summary->>'tasks','') END,
+     CASE WHEN $5 THEN NULLIF(n.summary->>'events','') END) END) AS automation_message
    FROM hub_notices n LEFT JOIN website_automation_job j ON n.kind='automation' AND n.target_id=j.id::text AND j.recipient=n.person_id
-   WHERE n.person_id=$1 AND ($2::bigint IS NULL OR n.id<$2) AND ($3 OR n.kind<>'integration') ORDER BY n.id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin']);
+   WHERE n.person_id=$1 AND ($2::bigint IS NULL OR n.id<$2) AND ($3 OR n.kind<>'integration') ORDER BY n.id DESC LIMIT 16`,[req.user.personId,before,req.user.level==='admin',allowed(req.user,'assignments'),canManage(req.user,'events')]);
   res.json({items:rows.slice(0,15),nextCursor:rows.length>15?rows[14].id:null});
  });
  app.post('/api/hub/notices/:id/open', ...member, async (req,res) => {

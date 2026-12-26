@@ -142,6 +142,30 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   }
   await request({url:BASE+':batchUpdate',method:'POST',data:{requests}});
  }
- return {read,update,syncDonation,checkAccess:metadata};
+ // Read only accounting columns, never donor names or free-form descriptions.
+ async function columns(base,sheet,left,right,width){
+  const query=new URLSearchParams({valueRenderOption:'UNFORMATTED_VALUE'});
+  for(const range of [left,right])query.append('ranges',sheetRange(sheet,range));
+  const {data}=await request({url:base+'/values:batchGet?'+query,method:'GET'});
+  const [first,second]=data.valueRanges.map(range=>range.values??[]);
+  return Array.from({length:Math.max(first.length,second.length)},(_,i)=>
+   [...Array.from({length:width},(_,j)=>first[i]?.[j]),...second[i]??[]]);
+ }
+ async function donationRows(){
+  const {sheet}=await tab(0);
+  const [header,...rows]=await columns(BASE,sheet,'E1:F','H1:J',3);
+  if(header?.[0]!=='Donation'||header[1]!=='Donation Date'||header[3]&&header[3]!=='Register transaction ID')
+   throw failure('Donation headers changed.');
+  return rows;
+ }
+ async function ledgerRows(id){
+  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
+  const [header,...rows]=await columns('https://sheets.googleapis.com/v4/spreadsheets/'+id,
+   {title:'Transactions'},'A8:C','E8:G',3);
+  if(['Date','Account','Type','Money in','Money out','Receipt / reference'].some((label,i)=>header?.[i]!==label))
+   throw failure('Financial ledger headers changed.');
+  return rows;
+ }
+ return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows};
 }
 module.exports={createDonationSheet,SPREADSHEET_ID};

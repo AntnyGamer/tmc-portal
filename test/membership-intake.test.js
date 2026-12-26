@@ -155,6 +155,7 @@ test('verifies, reviews, approves and provisions exactly one portal member with 
  const {rows:[followUp]}=await db.query("SELECT run_at,sent_at FROM membership_delivery WHERE kind='onboarding'");
  assert.ok(followUp.run_at-Date.now()>2*24*3600_000);
  assert.equal(followUp.sent_at,null);
+ await db.exec('CREATE TABLE hub_profiles(person_id BIGINT,onboarding_steps TEXT[],onboarding_dismissed BOOLEAN)');
  await db.query("UPDATE membership_delivery SET run_at=NOW() WHERE kind='onboarding'");
  await processMembershipDelivery(pool,{key:KEY,deliver:async mail=>mails.push(mail)});
  const {publicPortalOrigin}=require('../src/notifications/email-delivery');

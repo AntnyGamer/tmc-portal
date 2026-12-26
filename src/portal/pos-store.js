@@ -1,9 +1,11 @@
 'use strict';
 const {createHash,randomBytes}=require('node:crypto');
 const {httpError}=require('../http-error');
+const {acknowledgmentsEnabled}=require('./finance');
 const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
-const {isPreview}=require('./deployment-env');
+const {liveDeployment}=require('./deployment-env');
+const practice=()=>!liveDeployment();
 const {makeQR}=require('./qr');
 const WINDOW_BEFORE_MS=2*60_000;
 const WINDOW_AFTER_MS=24*60*60_000;
@@ -219,7 +221,7 @@ function catalog(fund,square){
   if(!methods.includes(key))continue;
   const {text,url}=instructions[key]||{text:'',url:''};
   transfer[key]={text};
-  if(url&&!isPreview()){
+  if(url&&!practice()){
    transfer[key].qr=paymentQR(new URL(url).href);
    transfer[key].hasLink=true;
   }
@@ -228,7 +230,7 @@ function catalog(fund,square){
 }
 function transferDisplay(fund,sale){
  const cfg=fund?.config?.instructions?.[sale.method];
- if(!cfg||isPreview())return null;
+ if(!cfg||practice())return null;
  const url=transferPaymentUrl(sale.method,cfg.url,sale.amount);
  return {
   text:cfg.text||'',
@@ -260,7 +262,7 @@ async function checkout(db,user,body,square){
  const tendered=method==='cash'?cents(body.tendered,amount):null;
  const card=method==='card';
  const transfer=!card&&method!=='cash';
- const deferTransfer=transfer&&!isPreview()&&body.awaitTransfer===true;
+ const deferTransfer=transfer&&!practice()&&body.awaitTransfer===true;
  check(card||deferTransfer||body.confirmed===true,'Confirm receipt of payment first.');
  const reference=transfer&&!deferTransfer?transferId(body.reference):null;
  check(Array.isArray(body.items)&&body.items.length<=30&&(!body.items.length||kind==='purchase'),'Products must be recorded as a purchase.');
@@ -274,6 +276,13 @@ async function checkout(db,user,body,square){
   donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
   check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
   check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
+  if(raw.restriction)donor.restriction=field(raw.restriction,120);
+  if(raw.acknowledge===true){
+   check(acknowledgmentsEnabled(process.env)&&(!card||square.live),'Donation email is unavailable for this checkout.');
+   check(donor.email&&donor.contact,'Confirm the donor’s email address and permission to contact them.');
+   check(!donor.date||donor.date<=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()),'Check the donation date before requesting an acknowledgment.');
+   donor.acknowledge=true;
+  }
   if(!Object.values(donor).some(Boolean))donor=null;
  }
  const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,deferTransfer,...(donor?[donor]:[])])).digest('hex');
@@ -301,7 +310,7 @@ async function checkout(db,user,body,square){
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17,$18,$19,$20)
   ON CONFLICT DO NOTHING RETURNING *`,
   [key,digest,fundraiser,fund.name,user.personId,user.personName,kind,JSON.stringify(items),method,amount,tendered,reference,
-   card?square.locationId:null,card?!square.live:isPreview(),status,card?null:0,donor?JSON.stringify(donor):null,
+   card?square.locationId:null,card?!square.live:practice(),status,card?null:0,donor?JSON.stringify(donor):null,
    provider,paymentRef,verification]);
  if(!sale){
   const {rows:[retry]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);

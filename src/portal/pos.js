@@ -2,14 +2,16 @@
 const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
-const {isPreview}=require('./deployment-env');
+const {acknowledgmentsEnabled}=require('./finance');
+const {liveDeployment}=require('./deployment-env');
+const practice=()=>!liveDeployment();
 const {csvField}=require('./subscriber-management');
 const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
 
 function reportFilter(query){
- const conditions=['sandbox=$1'],values=[isPreview()||query.sandbox==='true'];
+ const conditions=['sandbox=$1'],values=[practice()||query.sandbox==='true'];
  if(query.fundraiser){
   values.push(id(query.fundraiser));conditions.push('fundraiser=$'+values.length);
  }
@@ -105,7 +107,7 @@ async function adjust(db,user,body,square){
 
 function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
  const square=config&&createSquare(pool,config);
- const gmail=gmailConfig&&!isPreview()?createGmailMonitor(pool,gmailConfig):null;
+ const gmail=gmailConfig&&!practice()?createGmailMonitor(pool,gmailConfig):null;
  const operate=access('register','fundraisers'),manage=access('fundraisers');
  // Recheck the active account and its current permissions inside the write.
  async function write(req,work){
@@ -138,7 +140,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   return base;
  }
  // Preview codes contain plain text only. Never lead a practice checkout to a payment app.
- if(isPreview())app.post('/api/pos/practice-qr',...operate,(req,res)=>{
+ if(practice())app.post('/api/pos/practice-qr',...operate,(req,res)=>{
   const {method,amount}=req.body||{};
   check(method==='zelle'||method==='cashapp','Select a transfer method.');
   const name=method==='zelle'?'Zelle':'Cash App';
@@ -153,11 +155,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
      AND ((status='pending' AND method='card' AND provider='square' AND sandbox=$2)
        OR (status='awaiting_transfer' AND sandbox=$3))
     ORDER BY created_at DESC LIMIT 1`,
-   [req.user.personId,!config?.live,isPreview()]
+   [req.user.personId,!config?.live,practice()]
   );
   res.json({
    funds:funds.rows.filter(f=>canSell(req.user,f)).map(f=>catalog(f,config)),
-   cardMode,gmailMode,preview:isPreview(),
+   cardMode,gmailMode,preview:practice(),acknowledgments:acknowledgmentsEnabled(process.env),
    pending:pending?await decorate(pending,req.user):null
   });
  });
@@ -175,8 +177,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   );
   res.json({
    funds,operators,cardMode,gmailMode,
+   reviews:practice()?[]:(await pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
+     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
+    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])).rows,
    zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,
-   preview:isPreview(),
+   preview:practice(),
    donationSync:syncStats||{pending:0,failed:0},
    unmatchedEvents:eventStats?.open??0
   });
@@ -204,7 +209,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
  app.get('/api/pos/recent',...operate,async(req,res)=>{
   const {rows}=await pool.query(
    "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY created_at DESC,id LIMIT 10",
-   [req.user.personId,isPreview(),cardMode==='sandbox']
+   [req.user.personId,practice(),cardMode==='sandbox']
   );
   res.json({rows:rows.map(receipt)});
  });
@@ -213,7 +218,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   const view=await decorate(row,req.user);
   if(!allowed(req.user,'fundraisers'))return res.json(view);
   const {rows:history}=await pool.query('SELECT actor,action,detail,recorded_at FROM pos_audit WHERE sale=$1 ORDER BY id DESC',[row.id]);
-  res.json({...view,history});
+  res.json({...view,history,restriction:row.kind==='donation'?row.donor?.restriction:undefined});
  });
  app.post('/api/pos/sales/:id/square-callback',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);

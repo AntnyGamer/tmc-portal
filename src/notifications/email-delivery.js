@@ -14,6 +14,7 @@ const emailAddress=value=>{
 };
 const tokenHash=token=>crypto.createHash('sha256').update(token).digest('hex');
 const EMAIL_VERBS=Object.freeze({
+ automatic:'New assignment',missed:'Previous assignment cycle incomplete',overdue:'Assignment overdue',escalated:'Assignment needs follow-up',
  assigned:'New task assigned',reassigned:'Task reassigned to you',unassigned:'Task reassigned away',
  deadline:'Task deadline changed',reminder:'Task deadline approaching',completed:'Task completed',
  blocked:'Task reported blocked',unblocked:'Task unblocked',need_help:'Member needs help',
@@ -65,7 +66,8 @@ const taskQueue={
     WHERE ${activeAccountSql('p')}
       AND p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
-      AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})`,
+      AND (n.kind NOT IN ('reminder','overdue','escalated','missed','automatic') OR EXISTS(
+       SELECT 1 FROM current_task_recipients valid WHERE valid.notification_id=r.notification_id AND valid.person_id=r.person_id))`,
  details:`c.notification_id::text AS notification_id,c.person_id::text AS person_id,c.claim,p.email_address,n.task_title,n.kind,
       CASE WHEN n.kind='reminder' THEN ${builtins.content('deadline')} END AS content,
       CASE WHEN actor.portal_type=p.portal_type OR p.is_admin THEN n.actor_name ELSE 'Administrator' END AS actor_name

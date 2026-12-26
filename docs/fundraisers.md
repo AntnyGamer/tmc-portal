@@ -22,7 +22,7 @@ For **Zelle** and **Cash App** in production, choosing the method creates an **A
 - **Zelle** QR codes stay untouched in their official `enroll.zellepay.com` format because banking apps do not reliably honor custom amount or memo fields inside static QR codes.
 - Have the payer include the displayed `TMC-XXXXXXXX` reference in the memo/note. If the Gmail monitor is configured and detects an authenticated matching payment email, the checkout updates automatically as **Email-detected**. Otherwise (or if a reference was omitted or delayed), open **Confirm manually** and enter the confirmation ID after verifying receipt in TMC's account.
 
-Share or save a receipt before choosing **Next sale**. Managers can reopen a transaction for another copy. Donation receipts identify the amount and organization without making a tax determination. Optional donor details are validated before payment and used only for donation log synchronization; they are never included in receipts, ledger exports or payment verification.
+Share or save a receipt before choosing **Next sale**. Managers can reopen a transaction for another copy. Donation receipts identify the amount and organization without making a tax determination. Optional donor details are validated before payment and used for donation log synchronization, restriction tracking and explicitly requested acknowledgments; they are never included in receipts, ledger exports or payment verification.
 
 ## Square Point of Sale configuration
 
@@ -31,7 +31,7 @@ The portal integrates with the **Square Point of Sale API** (iOS `square-commerc
 1. Create a Square application in the Square Developer Console and note the **Application ID**, **Access Token** and **Location ID**. Ensure the Access Token has read/write permissions for Payments, Orders and Refunds (`PAYMENTS_READ`, `PAYMENTS_WRITE`, `ORDERS_READ`, `MERCHANT_PROFILE_READ`).
 2. Under **Point of Sale API** settings in the Square Developer Console, register the exact HTTPS Web Callback URL matching `PUBLIC_BASE_URL` (default: `https://<portal-origin>/pos`).
 3. Create a Square webhook subscription pointing to `https://<portal-origin>/api/pos/square-webhook` subscribed to `payment.created`, `payment.updated`, `refund.created`, `refund.updated` and `order.updated`. Copy the **Signature Key** into `SQUARE_WEBHOOK_SIGNATURE_KEY`.
-4. **Sandbox testing**: Square's mobile Point of Sale app does **not** support Sandbox app-switching. With Sandbox credentials (`SQUARE_APPLICATION_ID=sandbox-sq0idb-...`, `SQUARE_POS_LIVE=false`), the Register runs **Complete test payment** through Square's Sandbox Payments API using `cnon:card-nonce-ok` so server verification, processing fees, refunds, cancellations and webhook signature checks can be tested end-to-end against Square's real Sandbox environment.
+4. **Sandbox testing**: Square's mobile Point of Sale app does **not** support Sandbox app-switching. On production main with Sandbox credentials (`SQUARE_APPLICATION_ID=sandbox-sq0idb-...`, `SQUARE_POS_LIVE=false`), the Register runs **Complete test payment** through Square's Sandbox Payments API using `cnon:card-nonce-ok` so server verification, processing fees, refunds, cancellations and webhook signature checks can be tested end-to-end against Square's real Sandbox environment.
 5. **Production activation**: Live payments require **all** of: `SQUARE_POS_LIVE=true`, `NODE_ENV=production`, `TMC_DEPLOYMENT_BRANCH=main`, `TMC_DEPLOYMENT_PREVIEW=false`, an HTTPS `PUBLIC_BASE_URL`, and non-sandbox Square credentials. Live card mode is hidden unless complete configuration is present. Keep all tokens server-side and never commit secrets.
 6. Optional overrides: `SQUARE_POS_CALLBACK_URL`, `SQUARE_WEBHOOK_NOTIFICATION_URL`, `SQUARE_API_VERSION` (defaults to `2026-11-18`) and `SQUARE_MERCHANT_ID`.
 
@@ -68,6 +68,37 @@ Square refunds request the remaining balance from `/v2/refunds` using a durable 
 New real register donations are queued automatically in `pos_donation_sync` once payment is confirmed (`paid_at IS NOT NULL`, including cash, Square-verified card payments, and email-detected or manually confirmed transfers). Unpaid checkouts (`pending`, `awaiting_transfer`), purchases and practice payments are excluded. The worker claims a short database lease before calling Google Sheets so network calls never hold an open transaction, retries failures with exponential backoff (1 to 60 minutes), and exposes pending/failed counts with a **Retry sync** button under **Management → Fundraisers**.
 
 The existing donation log receives optional first name, last name, email, phone, contact permission and donation date (anonymous and Eastern payment date by default), donation amount less confirmed refunds (before processing fees), and register transaction ID, method, status and fundraiser in columns H–K. Corrections to purchases and voids retain a zero-value audit row. Do not delete or edit register IDs, or sort or restructure the sheet while synchronization is writing.
+
+## Financial review and acknowledgments
+
+Fundraiser managers can open **Monthly and annual summaries**. Every 15 minutes
+the portal refreshes separate register, donation log and current ledger totals. Register
+refunds and known fees update the original Eastern payment period. Restricted
+donations are a subset of gifts. Ledger totals use posted dates and keep
+transfers separate. Review each source separately because deposits may already
+include register payments. Reports can change as transactions settle.
+
+The existing Sheets connection checks the donation log against register IDs.
+For read-only comparison with TMC Current Financial Ledger, set
+`TMC_FINANCIAL_LEDGER_ID` to that spreadsheet's ID and verify the existing
+`GOOGLE_SHEETS_CREDENTIALS_JSON` account can read it. The reader checks row 8
+of **Transactions** and reads columns A–C and E–G. A unique register UUID or
+checkout reference must also agree on type, payment state, amount and date.
+Missing, repeated or ambiguous references require review. Only counts, totals
+and up to 50 exception descriptions per source are cached. These checks
+never verify a payment, rewrite the ledger or match a person by name.
+
+To authorize [gift acknowledgments](https://www.irs.gov/charities-non-profits/charitable-organizations/charitable-contributions-written-acknowledgments),
+configure the existing verified Resend sender and set
+`TMC_DONATION_ACKNOWLEDGMENTS=true` in production. The donor must request an
+email, permit contact and receive no goods or services. Confirm those details
+at checkout. Purchases, practice payments, suppressed addresses and old gifts
+without a request are excluded. The worker waits ten minutes and requires
+received cash, Square verification or a statement-reconciled transfer.
+A Gmail detection alone is insufficient. Retries reuse the same provider key
+and payload for at most six attempts within 23 hours of the first try.
+Check uncertain deliveries, later corrections and any gifts of $250 or more
+without a recorded acknowledgment. Provider acceptance appears in payment history.
 
 ## Remaining account configuration and real-device testing
 

@@ -1,4 +1,8 @@
 'use strict';
+const {liveDeployment,isolateIntegrations,releaseCommit,isPreview}=require('./src/portal/deployment-env');
+if(require.main===module||process.env.NODE_ENV!=='test')isolateIntegrations(process.env);
+const finance=require('./src/portal/finance');
+const responsibilities=require('./src/portal/responsibilities');
 const express = require('express');
 const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
 const {registerPos}=require('./src/portal/pos');
@@ -47,7 +51,7 @@ const {createPreviewCache}=require('./src/data/resource-preview-cache');
 const {available:videoPosterAvailable,renderVideoPoster}=require('./src/video/video-poster');
 const {available:pdfRendererAvailable,renderPdfThumbnail}=require('./src/data/pdf-thumbnail');
 const {createServerMetrics}=require('./src/portal/server-metrics');
-const {releaseCommit,isPreview,productionMain}=require('./src/portal/deployment-env');
+
 const {createMemoryReservation}=require('./src/portal/memory-reservation');
 const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
@@ -155,7 +159,7 @@ if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
 if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
 const botAccess={getPool:()=>pool,session,requireMember,requireAdmin};
-const baileysManager=createBaileysManager({getPool:()=>pool,initDb,signingKey:SESSION_KEY,preview:isPreview()||TEST_MODE});
+const baileysManager=createBaileysManager({getPool:()=>pool,initDb,signingKey:SESSION_KEY,preview:!liveDeployment()||TEST_MODE});
 baileysManager.setMessageHandler(createBaileysCommandHandler({getPool:()=>pool,signingKey:SESSION_KEY,manager:baileysManager}));
 registerBaileysAdmin(app,{...botAccess,manager:baileysManager});
 registerBaileysAccount(app,{...botAccess,manager:baileysManager,signingKey:SESSION_KEY});
@@ -472,6 +476,7 @@ async function initializeDatabase(){await pool.query(`
  CREATE INDEX IF NOT EXISTS push_by_person ON web_push_subscriptions(person_id);
  CREATE INDEX IF NOT EXISTS tasks_archive_order ON tasks(COALESCE(completed_at,created_at) DESC,id DESC) WHERE status='completed';
  ${POS_SCHEMA}
+ ${finance.schema}
  ${DISCORD_SCHEMA}
  ${WHATSAPP_SCHEMA}
  ${BOT_COMMAND_SCHEMA}
@@ -483,6 +488,7 @@ async function initializeDatabase(){await pool.query(`
  ${CAMPAIGN_SCHEMA}
  ${NEWSLETTER_SIGNUP_SCHEMA}
  ${AUTOMATION_SCHEMA}
+ ${responsibilities.schema}
  CREATE TABLE IF NOT EXISTS portal_host_settings (
   owner_person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
   memory_reservation_enabled BOOLEAN NOT NULL DEFAULT FALSE
@@ -629,11 +635,12 @@ function syncMemoryReservation(){
  return reservationSync;
 }
 
+let lastResponsibilityScan=Date.now();
 const integrationHealth=createIntegrationHealth(()=>{
  const env=process.env;
  const calendarConfigured=Boolean(env.GOOGLE_CALENDAR_ID||env.GOOGLE_CALENDAR_CREDENTIALS);
  const intake=membershipIntakeSettings();
- const live=env.NODE_ENV==='production'&&productionMain(env);
+ const live=liveDeployment(env);
  const previewResources=isPreview()&&!driveCredentials;
  const checked=async(probe,result)=>{await probe();return result;};
  return [
@@ -641,6 +648,16 @@ const integrationHealth=createIntegrationHealth(()=>{
    ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
   ['Square POS',Boolean(posServices.square),()=>checked(posServices.square.checkAccess,'Access verified')],
   ['Transfer email monitor',Boolean(posServices.gmail),()=>checked(posServices.gmail.checkAccess,'Access verified')],
+  ['Administrative automation',liveDeployment(),async()=>{
+   if(Date.now()-lastResponsibilityScan>15*60_000)return 'Unavailable';
+   const {rowCount}=await pool.query(`SELECT 1 FROM website_automation_job WHERE state='pending' AND run_at<NOW()-INTERVAL '15 minutes'
+    OR state IN ('failed','attention')
+    AND finished_at>NOW()-INTERVAL '7 days' UNION ALL
+    SELECT 1 FROM pos_financial_review WHERE (unavailable OR checked_at<NOW()-INTERVAL '45 minutes')
+     AND (source='Register' OR source='Donation log' AND $1 OR source='Current ledger' AND $2)
+    UNION ALL SELECT 1 FROM pos_donation_sync WHERE ack_review LIMIT 1`,[Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(env.TMC_FINANCIAL_LEDGER_ID)]);
+   return rowCount?'Unavailable':'No queue issues';
+  }],
   ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
@@ -1058,7 +1075,8 @@ app.get('/api/overview',session,requireMember,async(req,res)=>{
  const [p,t]=await Promise.all([
   pool.query('SELECT '+personFields+' FROM people WHERE ($1::text IS NULL OR portal_type=$1) AND ($2::bigint IS NULL OR id=$2::bigint) ORDER BY name',[manageAccounts?null:group,manageAccounts?null:self]),
   pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,completed_at,due_at,
-   goal_count,progress_count,repeat_days,cycle_started_at,repeat_at,progress_version,blocked_at,blocked_reason,response_status,
+   goal_count,progress_count,repeat_days,repeat_months,document_url,cycle_started_at,repeat_at,progress_version,blocked_at,
+   EXISTS(SELECT 1 FROM portal_task_origins o WHERE o.task_id=tasks.id AND o.source LIKE 'compliance:%') AS obligation,blocked_reason,response_status,
    CASE WHEN response_status<>'accepted' THEN response_note END AS response_note,response_updated_at,
    EXISTS(SELECT 1 FROM ${history} WHERE h.task_id=tasks.id
     AND ($2::bigint IS NULL OR h.person_id=$2::bigint)) AS has_history
@@ -1077,7 +1095,9 @@ app.get('/api/archive',session,requireMember,async(req,res)=>{
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid archive cursor.'});}
  const result=await pool.query(`SELECT id::text,person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,
- COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,
+ COALESCE(completed_at,created_at) AS completed_at,due_at,goal_count,progress_count,repeat_days,repeat_months,document_url,
+ EXISTS(SELECT 1 FROM portal_task_origins o WHERE (o.task_id=tasks.id AND o.source LIKE 'compliance:%')
+  OR o.source='next:'||tasks.id) AS retained,
  to_char(COALESCE(completed_at,created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM tasks
  WHERE status='completed' AND deleted_at IS NULL AND ($3::text IS NULL OR person_id IN (SELECT id FROM people WHERE portal_type=$3)) AND ($4::bigint IS NULL OR person_id=$4::bigint) AND ($1::timestamptz IS NULL OR (COALESCE(completed_at,created_at),id)<($1::timestamptz,$2::bigint))
  ORDER BY COALESCE(completed_at,created_at) DESC,id DESC LIMIT 51`,[cursor.beforeDate,cursor.beforeId,visibleGroup(req.user),personalProfileId(req.user)]);
@@ -1256,6 +1276,9 @@ app.delete('/api/people/:id',session,requireMember,requirePermission('members'),
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
   await guardAccount(client,current,id);
+  const protectedTasks=await client.query(`SELECT 1 FROM tasks t JOIN portal_task_origins o ON o.task_id=t.id
+   WHERE t.person_id=$1 AND o.source LIKE 'compliance:%' AND t.deleted_at IS NULL LIMIT 1`,[id]);
+  if(protectedTasks.rowCount)return {status:409,body:{error:'Deactivate this account to preserve its filing and governance history.'}};
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
@@ -1291,15 +1314,22 @@ function parseTask(b,existing={}){
   if(normalizedDueAt.length!==24||normalizedDueAt.slice(0,10)<'0001-01-01')
    return {error:'Choose a valid deadline date and time.'};
  }
- return {title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null?normalizedDueAt:null,repeatDays,goalCount};
+ const months=b?.repeat_months===undefined?existing.repeat_months??null:b.repeat_months;
+ if(months!==null&&(![1,3,12].includes(months)||!dueDate||dueAt||repeatDays||goalCount||dueDate>'9998-12-31'))
+  return {error:'Calendar repeats need a due date without a time, goal or day interval.'};
+ const document=b?.document_url===undefined?existing.document_url??null:b.document_url;
+ if(document!==null&&(typeof document!=='string'||document.length>400||
+    !/^https:\/\/(?:drive\.google\.com\/(?:file\/d|drive\/folders)|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d)\/[a-zA-Z0-9_-]{10,150}(?:\/(?:view|edit)?(?:[?#][^\s]*)?|[?#][^\s]*)?$/.test(document)))
+  return {error:'Use a Google Drive file, folder, Docs, Sheets or Slides link.'};
+ return {months,document,title,notes,status,personId,dueDate:repeatDays===null&&dueAt===null?dueDate:null,dueAt:repeatDays===null?normalizedDueAt:null,repeatDays,goalCount};
 }
 app.post('/api/tasks',session,requireMember,requirePermission('assignments'),async(req,res,next)=>{try{
  const p=parseTask(req.body);if(p.error)return res.status(400).json({error:p.error});
  if(p.status==='completed')return res.status(400).json({error:'Assign the task first. Only the assigned person can mark it completed.'});
  const result=await permissionWrite('assignments')(req.user,async client=>{
-  const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at)
+  const r=await client.query(`INSERT INTO tasks(person_id,title,notes,status,due_date,goal_count,repeat_days,cycle_started_at,repeat_at,due_at,repeat_months,document_url)
   VALUES($1,$2,$3,$4::text,$5,$6,$7::int,CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW() END,
-  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '24 hours' END,$8) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt]);
+  CASE WHEN $7::int IS NOT NULL AND $4::text='current' THEN NOW()+$7::int*INTERVAL '24 hours' END,$8,$9,$10) RETURNING id::text`,[p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,p.dueAt,p.months,p.document]);
   const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
   await recordActivity(client,req.user,'task_added',p.title,'Assigned to '+(assignee.rows[0]?.name||'member'));
   await sendAssignmentNotice(client,req.user,r.rows[0].id,p.personId,p.title,'assigned');
@@ -1310,15 +1340,22 @@ app.patch('/api/tasks/:id',session,requireMember,requirePermission('assignments'
  const id=taskId(req);
  const result=await permissionWrite('assignments')(req.user,async client=>{
   await advanceTaskCycles(client,id);
-  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+  const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,repeat_months,document_url,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   if(!before.rowCount)return {status:404,body:{error:'Task not found.'}};
   const old=before.rows[0],p=parseTask(req.body,old);
   if(p.error)return {status:400,body:{error:p.error}};
   if(p.status==='completed'&&old.status!=='completed')return {status:403,body:{error:'Only the assigned person can complete a task.'}};
+  const origin=(await client.query('SELECT source FROM portal_task_origins WHERE task_id=$1',[id])).rows[0];
+  if(origin?.source.startsWith('compliance:')&&(p.months||p.repeatDays||p.goalCount||!p.dueDate&&!p.dueAt||old.status==='completed'))
+   return {status:409,body:{error:'Keep a deadline on this obligation. Completed records and annual schedules are retained separately.'}};
+  if(old.status==='completed'&&(await client.query("SELECT 1 FROM portal_task_origins WHERE source='next:'||$1::text",[id])).rowCount)
+   return {status:409,body:{error:'Edit the next occurrence instead.'}};
   const reset=!sameId(old.person_id,p.personId)||(old.status==='completed'&&p.status!=='completed')||(p.repeatDays!==null&&(p.repeatDays!==old.repeat_days||(old.status==='future'&&p.status==='current')));
   const count=reset||p.goalCount===null?0:old.progress_count;
   const newCycle=p.repeatDays!==null&&p.status==='current'&&(reset||!old.repeat_at);
   await client.query(`UPDATE tasks SET person_id=$1,title=$2,notes=$3,status=$4::text,due_date=$5,goal_count=$6,repeat_days=$7::int,
+     repeat_months=$13,document_url=$14,anchor_day=CASE WHEN $13::int IS NOT NULL AND due_date IS NOT DISTINCT FROM $5::date THEN anchor_day END,
+     blocked_at=CASE WHEN person_id=$1::bigint THEN blocked_at END,blocked_reason=CASE WHEN person_id=$1::bigint THEN blocked_reason END,
      response_status=CASE WHEN person_id<>$1::bigint THEN 'accepted' ELSE response_status END,
      response_note=CASE WHEN person_id<>$1::bigint OR response_status='accepted' THEN NULL ELSE response_note END,
      response_updated_at=CASE WHEN person_id<>$1::bigint THEN NULL ELSE response_updated_at END,
@@ -1329,13 +1366,17 @@ app.patch('/api/tasks/:id',session,requireMember,requirePermission('assignments'
      progress_before_completion=CASE WHEN status='completed' AND $4='completed' AND person_id=$1::bigint
       AND goal_count IS NOT DISTINCT FROM $6::integer THEN progress_before_completion END,
      updated_at=NOW() WHERE id=$10 AND deleted_at IS NULL`,
-     [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt]);
+     [p.personId,p.title,p.notes,p.status,p.dueDate,p.goalCount,p.repeatDays,count,newCycle,id,reset,p.dueAt,p.months,p.document]);
   const reassigned=!sameId(old.person_id,p.personId);
   const previousTime=old.due_at instanceof Date?old.due_at.toISOString():(old.due_at||null);
   const deadlineChanged=(old.due_date||null)!==(p.dueDate||null)||previousTime!==(p.dueAt||null);
-  const changed=reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
+  const scheduleChanged=old.repeat_months!==p.months;
+  const changed=scheduleChanged||old.document_url!==p.document||reassigned||deadlineChanged||old.title!==p.title||old.notes!==p.notes||old.status!==p.status||old.goal_count!==p.goalCount||old.repeat_days!==p.repeatDays;
   if(changed){
    const changes=[];
+   if(origin&&(reassigned||origin.source.startsWith('welcome:')||origin.source.startsWith('rule:')))await client.query('UPDATE portal_task_origins SET managed=false WHERE task_id=$1',[id]);
+   if(scheduleChanged)changes.push('Calendar schedule updated');
+   if(old.document_url!==p.document)changes.push('Supporting document updated');
    if(reassigned){
     const assignee=await client.query('SELECT name FROM people WHERE id=$1',[p.personId]);
     changes.push('Reassigned to '+(assignee.rows[0]?.name||'member'));
@@ -1468,7 +1509,8 @@ app.post('/api/tasks/:id/complete',session,requireMember,async(req,res)=>{
 app.delete('/api/tasks/:id',session,requireMember,requirePermission('assignments'),async(req,res)=>{
  const id=taskId(req);
  const result=await permissionWrite('assignments')(req.user,async client=>{
-  const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING title',[id,req.user.personId]);
+  const r=await client.query(`UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL
+   AND NOT (status='completed' AND EXISTS(SELECT 1 FROM portal_task_origins WHERE task_id=$1 AND source LIKE 'compliance:%')) RETURNING title`,[id,req.user.personId]);
   if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
   return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
@@ -1503,7 +1545,7 @@ app.get('/api/tasks/:id/detail',session,requireMember,async(req,res)=>{
  if(!id)return res.status(400).json({error:'Invalid assignment ID.'});
  const {rows:[task]}=await pool.query(`SELECT t.id::text,t.person_id::text,t.title,t.notes,t.status,
   to_char(t.due_date,'YYYY-MM-DD') AS due_date,t.due_at,COALESCE(t.completed_at,t.created_at) AS completed_at,
-  t.goal_count,t.progress_count,t.repeat_days,p.name AS owner
+  t.goal_count,t.progress_count,t.repeat_days,t.repeat_months,t.document_url,p.name AS owner
   FROM tasks t JOIN people p ON p.id=t.person_id WHERE t.id=$1 AND t.deleted_at IS NULL
   AND ($2::text IS NULL OR p.portal_type=$2) AND ($3::bigint IS NULL OR p.id=$3)`,
   [id,visibleGroup(req.user),personalProfileId(req.user)]);
@@ -1521,23 +1563,23 @@ app.get('/api/notifications',session,requireMember,async(req,res)=>{
  const scoped=group!==null;
  // Foreign keys guarantee that each recipient has a notification and task. Only scoped counts need their joins.
  const unreadCountQuery=scoped
-  ? `SELECT COUNT(*)::int FROM notification_recipients unread
+  ? `SELECT COUNT(*)::int FROM current_task_recipients unread
      JOIN task_notifications event ON event.id=unread.notification_id
      JOIN tasks task ON task.id=event.task_id JOIN people assignee ON assignee.id=task.person_id
      WHERE unread.person_id=$1 AND unread.read_at IS NULL
        AND (assignee.portal_type=$3 OR event.kind='unassigned')`
-  : 'SELECT COUNT(*)::int FROM notification_recipients WHERE person_id=$1 AND read_at IS NULL';
+  : 'SELECT COUNT(*)::int FROM current_task_recipients WHERE person_id=$1 AND read_at IS NULL';
  const fields='n.task_id::text,n.task_title,n.goal_count,n.progress_count,n.kind,n.created_at,r.read_at';
  const latest=scoped?`
    SELECT n.id::text,CASE WHEN actor.portal_type=$3 THEN n.actor_id::text ELSE NULL END AS actor_id,
     CASE WHEN actor.portal_type=$3 THEN n.actor_name ELSE 'Administrator' END AS actor_name,${fields}
-   FROM notification_recipients r JOIN task_notifications n ON n.id=r.notification_id
+   FROM current_task_recipients r JOIN task_notifications n ON n.id=r.notification_id
    JOIN tasks t ON t.id=n.task_id JOIN people assignee ON assignee.id=t.person_id JOIN people actor ON actor.id=n.actor_id
    WHERE r.person_id=$1 AND (assignee.portal_type=$3 OR n.kind='unassigned') AND ($2::bigint IS NULL OR n.id<$2)
    ORDER BY n.id DESC LIMIT 16`:`
    SELECT r.notification_id::text AS id,n.actor_id::text,n.actor_name,${fields}
    FROM (
-    SELECT notification_id,read_at FROM notification_recipients
+    SELECT notification_id,read_at FROM current_task_recipients
     WHERE person_id=$1 AND ($2::bigint IS NULL OR notification_id<$2)
     ORDER BY notification_id DESC LIMIT 16
    ) r JOIN task_notifications n ON n.id=r.notification_id`;
@@ -2046,12 +2088,13 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
  const {rows:[notice]}=await pool.query(`UPDATE notification_recipients r SET read_at=COALESCE(r.read_at,NOW())
   FROM task_notifications n JOIN tasks t ON t.id=n.task_id JOIN people p ON p.id=t.person_id
   WHERE r.notification_id=n.id AND n.id=$1 AND r.person_id=$2
+   AND EXISTS(SELECT 1 FROM current_task_recipients valid WHERE valid.notification_id=n.id AND valid.person_id=$2)
    AND ($3::text IS NULL OR p.portal_type=$3 OR n.kind='unassigned')
   RETURNING n.task_id::text,t.person_id::text,t.status,t.deleted_at,p.portal_type,
    CASE WHEN t.status='completed' THEN json_build_object(
     'id',t.id::text,'person_id',t.person_id::text,'status',t.status,'title',t.title,'notes',t.notes,
     'completed_at',COALESCE(t.completed_at,t.created_at),'goal_count',t.goal_count,'progress_count',t.progress_count,
-    'due_date',to_char(t.due_date,'YYYY-MM-DD'),'due_at',t.due_at,'repeat_days',t.repeat_days,'owner',p.name) END AS completed_task`,[id,req.user.personId,group]);
+    'due_date',to_char(t.due_date,'YYYY-MM-DD'),'due_at',t.due_at,'repeat_days',t.repeat_days,'document_url',t.document_url,'owner',p.name) END AS completed_task`,[id,req.user.personId,group]);
  if(!notice)return res.status(404).json({error:'This notification is unavailable.'});
  const visible=!notice.deleted_at&&(group===null||notice.portal_type===group)&&(self===null||sameId(notice.person_id,self));
  res.json({id:notice.task_id,status:visible?notice.status:null,
@@ -2137,11 +2180,17 @@ if(require.main===module)initDb().then(()=>{
    console.error('Register donation synchronization failed:',error.code||error.name);
   }
  }
+ poll(15*60_000,()=>finance.refreshFinance(pool,donationSheet),'Financial review failed:',liveDeployment(),15000);
+ poll(30_000,()=>finance.acknowledgeDonation(pool),'Donation acknowledgment failed:',finance.acknowledgmentsEnabled(process.env));
+ poll(5*60_000,async()=>{
+  await responsibilities.runResponsibilities(pool);
+  lastResponsibilityScan=Date.now();
+ },'Assignment automation failed:',liveDeployment(),5000);
  poll(5000,syncRegisterDonations,'Register donation worker failed:',
-  process.env.NODE_ENV==='production'&&productionMain()&&Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),0);
+  liveDeployment()&&Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),0);
  poll(20_000,()=>posServices.gmail.scan(),'Transfer email monitor failed:',Boolean(posServices.gmail));
  poll(5*60_000,()=>posServices.square.reconcileOpen(10),'Square reconciliation failed:',Boolean(posServices.square));
- if(!isPreview()){
+ if(liveDeployment()){
   stoppers.push(startDiscord(pool));
   void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
  }

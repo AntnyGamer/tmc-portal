@@ -1,7 +1,7 @@
 'use strict';
 const {createHmac}=require('node:crypto');
 const {safeEqualText}=require('../process-utils');
-const {productionMain}=require('./deployment-env');
+const {liveDeployment}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {httpError}=require('../http-error');
 const {uniqueConflict,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,CARD_MIN_CENTS,check,findSale,audit,extractPaymentRefs}=require('./pos-store');
@@ -35,7 +35,7 @@ function squareConfig(env=process.env,signingKey=env.SESSION_KEY||''){
  if(!isSandboxApp&&!liveRequested)return null;
  if(isSandboxApp&&liveRequested)return null;
  const live=liveRequested&&!isSandboxApp;
- if(live&&(env.NODE_ENV!=='production'||!productionMain(env)))return null;
+ if(live&&!liveDeployment(env))return null;
  const rawOrigin=env.PUBLIC_BASE_URL?.trim()||'';
  const origin=rawOrigin?URL.parse(rawOrigin):null;
  const safeOrigin=origin&&origin.pathname==='/'&&!origin.search&&!origin.hash&&!origin.username&&!origin.password&&

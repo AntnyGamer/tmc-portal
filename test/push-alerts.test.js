@@ -185,6 +185,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
   CREATE TABLE notification_recipients (person_id bigint, notification_id bigint);
   CREATE TABLE task_notifications (id bigint, task_id bigint, kind text);
   CREATE TABLE tasks (id bigint, person_id bigint);
+  CREATE VIEW current_task_recipients AS SELECT * FROM notification_recipients;
   CREATE TABLE portal_announcements (id bigint, archived boolean, audience text);
   CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz, kind text DEFAULT 'resource', reason text);
   INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);

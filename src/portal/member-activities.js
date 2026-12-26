@@ -45,6 +45,7 @@ const schema = `
   CHECK (NOT published OR (kind='event' AND audience='all')),
   CHECK (event_tag IS NULL OR (event_tag IN ('tmc_hosted','outside_event','member_hosted') AND kind='event'))
  );
+ ALTER TABLE hub_activities ADD COLUMN IF NOT EXISTS staff_required INTEGER CHECK(staff_required BETWEEN 1 AND 10000);
  CREATE TABLE IF NOT EXISTS hub_event_recap_snoozes (
   item_id BIGINT REFERENCES hub_activities(id) ON DELETE CASCADE,
   person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,
@@ -73,6 +74,7 @@ const schema = `
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY(item_id,person_id)
  );
+ ALTER TABLE hub_participation ADD COLUMN IF NOT EXISTS staff BOOLEAN NOT NULL DEFAULT FALSE;
  CREATE INDEX IF NOT EXISTS hub_participation_person ON hub_participation(person_id,item_id);
  CREATE TABLE IF NOT EXISTS hub_notices (
   id BIGSERIAL PRIMARY KEY,
@@ -134,6 +136,8 @@ function activityInput(body, kind) {
  const deadline = isEvent ? null : zonedInstant(body.deadline, zone, occurrence, true);
  if (ends && ends <= starts) throw problem('The event must end after it starts.');
  const capacity = amount(body.capacity, 10000, 'a capacity');
+ const staff = isEvent ? amount(body.staff_required,10000,'a staff minimum') : null;
+ if(capacity && staff>capacity)throw problem('Required staff cannot exceed capacity.');
  if (isEvent && body.published !== undefined && typeof body.published !== 'boolean')
   throw problem('Choose whether to publish this event.');
  if (isEvent && body.published === true && audience !== 'all') throw problem('Public calendar listings require the Everyone audience.');
@@ -150,7 +154,7 @@ function activityInput(body, kind) {
   starts,
   ends,
   deadline,
-  capacity,
+  capacity,staff,
   approvalRequired: !isEvent && body.approval_required === true,
   makeAssignment: !isEvent && body.make_assignment === true,
   published,
@@ -176,7 +180,7 @@ function activitySqlParams(values) {
   values.makeAssignment,
   values.published,
   values.tag,
-  values.photoData
+  values.photoData,values.staff
  ];
 }
 
@@ -209,7 +213,7 @@ async function assignOpportunity(db, item, personId, existingId, actor, {recordA
 }
 
 async function lockedActivity(db, actor, id, kind, manage, review = false) {
- const {rows:[item]} = await db.query(`SELECT id::text,title,description,audience,starts_at,ends_at,deadline,capacity,approval_required,make_assignment,published,event_tag,archived_at,revision,schedule_revision,creator_id::text,review_status FROM hub_activities WHERE id=$1 AND kind=$2
+ const {rows:[item]} = await db.query(`SELECT id::text,title,description,audience,starts_at,ends_at,deadline,capacity,staff_required,approval_required,make_assignment,published,event_tag,archived_at,revision,schedule_revision,creator_id::text,review_status FROM hub_activities WHERE id=$1 AND kind=$2
   AND ($3::boolean OR (archived_at IS NULL AND (audience='all' OR audience=$4)))
   AND (review_status='approved' OR $5::boolean) FOR UPDATE`,
  [id, kind, manage, actor.gateType, review]);
@@ -230,7 +234,7 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
    (kind==='event'?',a.ends_at,a.location,left(a.description,180) AS summary':'') :
   `a.id::text,a.kind,a.title,a.description,a.audience,a.mode,
   a.location,CASE WHEN $5::bigint IS NOT NULL AND a.archived_at IS NULL THEN a.meeting_url ELSE '' END AS meeting_url,
-  a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.approval_required,
+  a.time_zone,a.starts_at,a.ends_at,a.deadline,a.capacity,a.staff_required,a.approval_required,
   a.make_assignment,a.published,a.event_tag,a.review_status,CASE WHEN a.kind='opportunity' THEN (SELECT name FROM people WHERE id=a.creator_id) END AS creator_name,($3 OR a.audience='all' OR a.audience=$4) AS can_respond,(octet_length(a.photo_data)>0) AS has_photo,a.recap_description,(octet_length(a.recap_photo_data)>0) AS has_recap_photo,a.archived_at,a.revision,a.updated_at,p.response,p.task_id::text,p.attended_at,
   ((SELECT count(*) FROM hub_participation s WHERE s.item_id=a.id AND ${activeSlot})+
    (SELECT count(*) FROM hub_event_guest g WHERE g.item_id=a.id AND g.status='going'))::int AS taken`;
@@ -355,8 +359,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     }
     const {rows:[created]} = await db.query(`INSERT INTO hub_activities
      (kind,creator_id,title,description,audience,mode,location,meeting_url,time_zone,starts_at,ends_at,
-      deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,review_status)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id::text,review_status`,
+      deadline,capacity,approval_required,make_assignment,published,event_tag,photo_data,staff_required,review_status)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id::text,review_status`,
     [kind, actor.personId, ...activitySqlParams(values), reviewStatus]);
     if(reviewStatus==='pending'){
      await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
@@ -393,6 +397,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (item.revision !== req.body.revision) throw problem('This item changed. Reopen it before editing.', 409);
     if (kind==='event' && req.body.published===undefined && values.audience==='all') values.published=item.published;
     if (kind==='event' && req.body.event_tag===undefined) values.tag=item.event_tag;
+    if(req.body.staff_required===undefined)values.staff=item.staff_required;
+    if(values.capacity && values.staff>values.capacity)throw problem('Required staff cannot exceed capacity.');
     if (req.body.photo_data===undefined || kind!=='event') values.photoData=null;
     const {audience, capacity} = values;
     if (capacity !== null || audience !== 'all') {
@@ -414,7 +420,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const moved = kind === 'event' && (+item.starts_at !== +values.starts || (item.ends_at?.getTime() ?? null) !== (values.ends?.getTime() ?? null));
     await db.query(`UPDATE hub_activities SET title=$2,description=$3,audience=$4,mode=$5,location=$6,
      meeting_url=$7,time_zone=$8,starts_at=$9,ends_at=$10,deadline=$11,capacity=$12,approval_required=$13,
-     make_assignment=$14,published=$15,event_tag=$16,photo_data=COALESCE($17,photo_data),revision=revision+1,schedule_revision=schedule_revision+$18,updated_at=NOW()
+     make_assignment=$14,published=$15,event_tag=$16,photo_data=COALESCE($17,photo_data),revision=revision+1,staff_required=$18,schedule_revision=schedule_revision+$19,updated_at=NOW()
      WHERE id=$1`, [id, ...activitySqlParams(values), moved ? 1 : 0]);
     if (item.published && !values.published) {
      // Cancel the formerly public UID without revealing any new private details.
@@ -425,7 +431,11 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     } else if (values.published) {
      await db.query('DELETE FROM hub_calendar_withdrawals WHERE item_id=$1',[id]);
     }
-    if (moved) await notifyParticipants(db, id, kind, 'rescheduled-' + (item.schedule_revision + 1));
+    if(moved||!values.staff&&item.staff_required)await db.query('UPDATE hub_participation SET staff=false WHERE item_id=$1 AND staff',[id]);
+    if(moved){
+     await retireEventReminders(db,id);
+     await notifyParticipants(db, id, kind, 'rescheduled-' + (item.schedule_revision + 1));
+    }
     await recordActivity(db, actor, kind + '_updated', values.title);
    }, area);
    res.json({ok:true});
@@ -436,6 +446,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const item = await lockedActivity(db, actor, id, kind, true);
     if (item.archived_at) return;
     await db.query('UPDATE hub_activities SET archived_at=NOW(),updated_at=NOW(),revision=revision+1 WHERE id=$1', [id]);
+    if(kind==='event')await retireEventReminders(db,id);
     await notifyParticipants(db, id, kind, kind === 'event' ? 'cancelled' : 'archived');
     await recordActivity(db, actor, kind + '_archived', item.title);
    }, area);
@@ -456,8 +467,9 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if (['going','approved'].includes(response)) await guardCapacity(db, item, actor.personId);
     const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id, actor, assignmentHooks) : (previous?.task_id ?? null);
     await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
-     ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,task_id=EXCLUDED.task_id,updated_at=NOW()`,
+     ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,staff=hub_participation.staff AND EXCLUDED.response='going',task_id=EXCLUDED.task_id,updated_at=NOW()`,
     [id, actor.personId, response, taskId]);
+    if(kind==='event'&&response!=='going')await retireEventReminders(db,id,actor.personId);
     if(kind==='event')await db.query(`UPDATE hub_event_guest g SET status='merged'
      FROM people p WHERE p.id=$2 AND lower(p.email_address)=g.email AND g.item_id=$1 AND g.status IN ('pending','going')`,
      [id,actor.personId]);
@@ -481,7 +493,11 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     const {rows:[p]} = await db.query(`SELECT p.response,p.task_id::text,member.is_active,member.portal_type,member.is_admin
      FROM hub_participation p JOIN people member ON member.id=p.person_id WHERE p.item_id=$1 AND p.person_id=$2`, [id, person]);
     if (!p) throw problem('Participant not found.', 404);
-    if (kind === 'event') {
+    if (kind==='event' && typeof req.body?.staff==='boolean') {
+     if(!item.staff_required||item.starts_at<=new Date()||!p.is_active||p.response!=='going')
+      throw problem('Confirm staff from active members attending an upcoming event with a staff minimum.',409);
+     await db.query('UPDATE hub_participation SET staff=$3 WHERE item_id=$1 AND person_id=$2',[id,person,req.body.staff]);
+    } else if (kind === 'event') {
      if (item.starts_at > new Date()) throw problem('Attendance opens when the event starts.', 409);
      if (typeof req.body?.attended !== 'boolean') throw problem('Select an attendance status.');
      await db.query('UPDATE hub_participation SET attended_at=CASE WHEN $3 THEN COALESCE(attended_at,NOW()) ELSE NULL END WHERE item_id=$1 AND person_id=$2',
@@ -510,6 +526,11 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    res.json({ok:true});
   });
  }
+}
+
+async function retireEventReminders(db,id,person=null){
+ await db.query(`UPDATE hub_notices SET read_at=NOW() WHERE kind='event' AND target_id=$1 AND reason LIKE 'reminder-%'
+  AND read_at IS NULL AND ($2::bigint IS NULL OR person_id=$2)`,[id,person]);
 }
 
 async function notifyParticipants(db, id, kind, reason) {

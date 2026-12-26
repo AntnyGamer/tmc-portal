@@ -11,6 +11,10 @@ const schema=`
  );
 `;
 const definitions={
+ followup:{name:'Overdue assignments',trigger:'1 day late, supervisor after 7 days',action:'Task notifications'},
+ checklist:{name:'Onboarding checklist',trigger:'New member activation',action:'Assign Getting Started'},
+ compliance:{name:'Annual obligations and renewals',trigger:'Up to 60 days ahead',action:'Assign by office'},
+ weekly:{name:'Weekly leadership review',trigger:'Once a week with open issues',action:'Portal summary'},
  acknowledge:{name:'Application received',trigger:'Application email verified',email:{
   subject:'TMC membership application received',heading:'Application received',
   message:'Thank you for applying to The Moral Coalition!',highlight:'Your email is verified',

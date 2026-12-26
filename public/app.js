@@ -946,7 +946,11 @@ function notificationMessage(item){
   case 'reassigned':return who+' reassigned '+title+' to you.';
   case 'unassigned':return who+' reassigned '+title+' to someone else.';
   case 'deadline':return who+' changed the deadline for '+title+'.';
-  case 'reminder':return 'Reminder: '+title+' is due within 24 hours.';
+  case 'reminder':return 'Reminder: '+title+' is due soon.';
+  case 'automatic':return 'New assignment: '+title+'.';
+  case 'missed':return 'The previous cycle of '+title+' was incomplete. Review the new cycle or request help.';
+  case 'overdue':return title+' is overdue. Update your progress or request help.';
+  case 'escalated':return title+' is at least a week overdue for '+who+'. Please follow up.';
   case 'blocked':return who+' reported '+title+' as blocked.';
   case 'unblocked':return who+' unblocked '+title+'.';
   case 'need_help':return who+' needs help with '+title+'.';
@@ -1070,9 +1074,9 @@ function taskRow(t,p,isOverdue){
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
  const calendar=owns&&(t.due_at||t.due_date)?`<button class="inline-button icon-control" type="button" data-hub="task" data-item="${taskId}" aria-haspopup="dialog" aria-controls="hubAssignmentDialog" aria-label="Calendar options for ${taskTitle}" title="Calendar options">${controlIcon('calendar')}</button>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- const schedule=repeat||deadline;
+ const schedule=repeat||deadline+(t.repeat_months?' · '+({1:'Monthly',3:'Quarterly',12:'Annually'})[t.repeat_months]:'');
  const dueRow=schedule?`<div class="task-deadline">${schedule}${calendar}</div>`:'';
- return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${dueRow}${history}${help}</div><div class="task-actions">${edit}${unblockAction}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${taskDocument(t)}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${dueRow}${history}${help}</div><div class="task-actions">${edit}${unblockAction}${progressAction}${doneAction}</div></li>`;
 }
 function setPersonAssignmentsCollapsed(id,collapsed){
  id=String(id);
@@ -1273,10 +1277,10 @@ function renderArchive(){
   const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
-   const restore=canDo('assignments')?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Restore</button>`:'';
+   const restore=canDo('assignments')&&!t.retained&&!t.obligation?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Restore</button>`:'';
    const undo=undoableTasks.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Undo</button>`:'';
    const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
-   return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+   return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${taskDocument(t)}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty portal-empty-state">No completed tasks.</p>';
   if(restoreFocus){
    const row=$(focusedRow);
@@ -1554,7 +1558,17 @@ $('personActiveToggle').addEventListener('click',async()=>{
  await mutatePerson(id,button,()=>apiJson('/api/people/'+encodeURIComponent(id)+'/active','PATCH',{active}),
   active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
 });
-function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
+function taskDocument(t){
+ return t.document_url&&/^https:\/\/(drive|docs)\.google\.com\//.test(t.document_url)?
+  '<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(t.document_url)+'">Supporting document</a>':'';
+}
+function repeatOptions(){
+ const repeating=$('taskRepeat').value!=='',monthly=$('taskMonths').value!=='';
+ $('taskDate').disabled=$('taskMonths').disabled=repeating;
+ $('taskTime').disabled=repeating||monthly;
+ $('taskGoal').disabled=$('taskRepeat').disabled=monthly;
+ $('taskDateGroup').classList.toggle('hidden',repeating);
+}
 let taskEditorRevision=0;
 function setTaskEditorBusy(busy){
  setControlsDisabled([$('taskForm').querySelector('button[type="submit"]'),'deleteTask'],busy);
@@ -1562,10 +1576,11 @@ function setTaskEditorBusy(busy){
 function openTask(t=null,personId=null){
  if(!state.people.length){notice('Add a person first.');return;}
  taskEditorRevision++;setTaskEditorBusy(false);$('taskForm').reset();
- $('taskExtras').open=Boolean(t?.due_date||t?.due_at||t?.notes||t?.goal_count||t?.repeat_days);
+ $('taskExtras').open=Boolean(t?.due_date||t?.due_at||t?.document_url||t?.notes||t?.goal_count||t?.repeat_days);
  $('taskError').textContent='';$('taskId').value=t?.id||'';
  $('taskHeading').textContent=t?'Edit assignment':'Add assignment';
  fillTaskPeople();$('taskPerson').value=t?.person_id??personId??'';
+ $('taskMonths').value=t?.repeat_months??'';$('taskDocument').value=t?.document_url??'';
  $('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';
  $('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;
  const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};
@@ -3808,6 +3823,7 @@ $('deletePerson').addEventListener('click',async()=>{
  if(confirmation.trim()!==name){showError('personError','Name does not match. No person was deleted.');return;}
  await mutatePerson(id,button,()=>api('/api/people/'+encodeURIComponent(id),{method:'DELETE'}),'Person removed.');
 });
+$('taskMonths').addEventListener('change',repeatOptions);
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
 async function mutateTaskEditor(work,deleted=false){
@@ -3829,8 +3845,8 @@ $('taskForm').addEventListener('submit',async e=>{
  if(b.disabled||!authenticated()||!canDo('assignments')||!$('taskDialog').open||!$('taskPerson').reportValidity())return;
  await mutateTaskEditor(async()=>{
   let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
-  if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
-  await apiJson(id?`/api/tasks/${id}`:'/api/tasks',id?'PATCH':'POST',{person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber});
+  if(!$('taskRepeat').value&&!$('taskMonths').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
+  await apiJson(id?`/api/tasks/${id}`:'/api/tasks',id?'PATCH':'POST',{person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,document_url:$('taskDocument').value.trim()||null,repeat_months:Number($('taskMonths').value)||null,goal_count:$('taskMonths').value||$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber});
  });
 });
 $('progressForm').addEventListener('submit',async e=>{
@@ -3918,6 +3934,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
  }
  if(action==='complete'){
   if(!same(t.person_id,state.personId))return;
+  if(t.obligation&&!window.confirm('Confirm that “'+t.title+'” is complete and any required filing or approval has occurred outside the portal.'))return;
   await runTaskAction(t.id,
    ()=>api(`/api/tasks/${t.id}/complete`,{method:'POST'}),
    ()=>notice('Task completed.',t.id)

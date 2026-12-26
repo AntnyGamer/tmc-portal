@@ -18,7 +18,8 @@ const TASK_NOTICES=`FROM notification_recipients r
  JOIN task_notifications n ON n.id=r.notification_id
  JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
  WHERE r.person_id=s.person_id AND r.notification_id>s.task_cursor
- AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})
+ AND (n.kind NOT IN ('reminder','overdue','escalated','missed','automatic') OR EXISTS(
+       SELECT 1 FROM current_task_recipients valid WHERE valid.notification_id=r.notification_id AND valid.person_id=r.person_id))
  AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')`;
 const ANNOUNCEMENT_NOTICES=`FROM portal_announcements WHERE id>s.announcement_cursor AND archived=FALSE
  AND (p.is_admin OR audience='all' OR audience=p.portal_type)`;

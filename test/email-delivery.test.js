@@ -43,6 +43,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
    email_sent_at TIMESTAMPTZ,email_claimed_at TIMESTAMPTZ,email_next_retry_at TIMESTAMPTZ,
    email_attempts INTEGER NOT NULL DEFAULT 0
   );
+  CREATE VIEW current_task_recipients AS SELECT * FROM notification_recipients;
   CREATE TABLE portal_announcements(
    id BIGSERIAL PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 1,archived BOOLEAN NOT NULL DEFAULT FALSE,
    audience TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,creator_name TEXT NOT NULL,

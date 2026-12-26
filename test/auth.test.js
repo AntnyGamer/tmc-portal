@@ -653,7 +653,7 @@ test('production entry point starts push delivery even if reminder generation fa
   };
  `;
  const result=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),'server.js'],{
-  cwd,env:{NODE_ENV:'test',SESSION_KEY:'synthetic-startup-test',DATABASE_URL:'postgres://test:test@localhost:5432/mock'},
+  cwd,env:{NODE_ENV:'production',TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'false',SESSION_KEY:'synthetic-startup-test',DATABASE_URL:'postgres://test:test@localhost:5432/mock'},
   encoding:'utf8',timeout:15000
  });
  assert.equal(result.error,undefined);

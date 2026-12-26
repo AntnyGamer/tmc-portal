@@ -183,7 +183,7 @@
      ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?'None (general payment)':f.name)}</option>`).join('')+'</select></label>':''}
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
-     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label></div></details>':''}
+     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10],['restriction','Accepted donor restriction, if any','text',120]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label>'+(info.acknowledgments?'<label><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Donor requested an email acknowledgment and received no goods or services</label>':'')+'</div></details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
     </div>
@@ -408,6 +408,27 @@
   showSale(result);
  }
 
+ function financialReviews(reviews=[]){
+  if(!reviews.length)return '';
+  const count=reviews.reduce((total,r)=>total+(r.unavailable?1:r.report?.count||0),0);
+  const entries=reviews.map(({source,checked_at,unavailable,report})=>{
+   const stamp=checked_at?' · '+dateTimeString(checked_at):'';
+   if(unavailable)return '<p>'+e(source)+' unavailable. Check the connection and column headers.</p>';
+   const periods=Object.keys(report.periods).sort().reverse();
+   const totals=periods.map(period=>'<details><summary>'+e(period)+'</summary>'+
+    Object.entries(report.periods[period]).map(([label,value])=>'<div class="pos-line"><span>'+e(label)+'</span><strong>'+money(value)+'</strong></div>').join('')+'</details>').join('');
+   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through fiscal year ending '+e(item.end)+' · '+money(item.gross)+
+    (item.excess?'. Check NJ registration now. Register-only 30-day estimate · '+e(item.excess):'. Review NJ registration eligibility before exceeding $10,000.')+
+    ' Include other qualifying gifts, including noncash contributions.</p>').join('');
+   const issues=report.issues.map(note=>'<li>'+e(note)+'</li>').join('');
+   return '<section><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small>'+
+    thresholds+(source!=='Register'?'<p>'+report.linked+' matching register records</p>':'')+
+    (issues?'<details><summary>Review '+report.count+' items</summary><ul>'+issues+'</ul>'+
+     (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+totals+'</section>';
+  });
+  return '<details><summary>Monthly and annual summaries'+(count?' · '+count+' to review':'')+'</summary>'+
+   '<p>Eastern payment dates with current refunds and fees. Ledger rows use their posted date. Sources may overlap. Review each separately.</p>'+entries.join('')+'</details>';
+ }
  function overview(){
   const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?'Register settings':f.name)}</strong>
    <small>${f.id===generalId?'Default payment settings: ':f.active?'Open · ':'Closed · '}${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
@@ -437,6 +458,7 @@
      <div id="posEvents"></div>
     </div>
    </details>`}
+   ${financialReviews(info.reviews)}
    <section class="pos-report-block">
    <div class="pos-line"><h3>Transactions</h3>
     ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
@@ -591,6 +613,7 @@
   if(row.status==='paid'&&(row.method!=='card'||!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
+   ${row.restriction?'<p>Donor restriction · '+e(row.restriction)+'</p>':''}
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
     ${row.payment_ref?'Checkout ref: '+e(row.payment_ref)+'<br>':''}
     Reference: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>
@@ -598,7 +621,7 @@
    ${legacyCard?'<p><small>Archived card record from a retired provider. Preserved read-only for historical accuracy.</small></p>':''}
    ${squareCard&&row.status!=='void'?(available?button('sync','Reconcile with Square'):'<p>Connect the matching Square environment to reconcile or refund this payment.</p>'):''}
    ${available&&row.retryRefund?button('retry-refund','Retry same refund'):''}
-   ${!row.reconciled_at&&row.verification==='email_detected'&&!['void','pending','awaiting_transfer'].includes(row.status)?button('statement-verify','Mark statement reconciled'):''}
+   ${!row.sandbox&&!row.reconciled_at&&['zelle','cashapp'].includes(row.method)&&!['void','pending','awaiting_transfer'].includes(row.status)?button('statement-verify','Mark statement reconciled'):''}
    ${adjustments.map(([key,title])=>`<details><summary>${title}</summary>
     <form class="pos-stack" data-adjust="${key}">
     ${key==='correct'?`<label>Category<select name="kind"><option value="purchase">Purchase</option>
