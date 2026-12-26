@@ -36,10 +36,10 @@ function el(tag,props={},...children){
 }
 
 const moreGroups=[
- ['Activities',['pos','tasks','events','opportunities']],
+ ['Activities',['tasks','events','opportunities','pos']],
  ['Community',['announcements','library','engagement','recruitment','socials']],
  ['Membership',['onboarding','rules','profile','offers'],'membershipGroup'],
- ['Management',['roster','applications','financials','fundraisers','donations','website'],'managementGroup'],
+ ['Management',['roster','applications','financials','donations','website'],'managementGroup'],
  ['Account & support',['account','notifications','settings','support','diagnostics','signout']]
 ];
 for(const [label,keys,group] of moreGroups){
@@ -88,7 +88,7 @@ for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
 }
 let portalNavigationRevision=0,restoringInitialRoute=false;
 function navigatePortal(page,panel=null,hash='',replace=false){
- const link=portalLinks.get(page);
+ const link=portalLinks.get(page)||(page==='fundraisers'?portalLinks.get('financials'):null);
  if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
@@ -97,7 +97,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
-  url.pathname=link.pathname;url.hash=hash;
+  url.pathname=page==='fundraisers'?'/fundraisers':link.pathname;url.hash=hash;
   if(page!=='website')url.searchParams.delete('article');
   if(url.href!==location.href){
    const sameEntry=hash===location.hash;
@@ -119,7 +119,8 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   const moreLink=mobileLinks.has(page)?null:mobileLinks.get('more');
   for(const item of app.querySelectorAll('[data-page-link]')){
    const active=item.dataset.pageLink===page||item===moreLink||
-    (page==='resources'&&item.dataset.pageLink==='library'&&item.classList.contains('portal-nav-item'));
+    (page==='resources'&&item.dataset.pageLink==='library'&&item.classList.contains('portal-nav-item'))||
+    (page==='fundraisers'&&item.dataset.pageLink==='financials'&&item.classList.contains('portal-nav-item'));
    if(active){
     item.setAttribute('aria-current',item.dataset.pageLink===page||item===moreLink?'page':'location');
     const group=item.closest('.portal-nav-group');
@@ -173,9 +174,9 @@ function updatePortalIdentity(){
  $('accountMenuButton').setAttribute('aria-label','Account menu for '+nameInitials(name));
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
- for(const item of $('app').querySelectorAll('[data-page-link="financials"],[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
+ for(const item of $('app').querySelectorAll('[data-page-link="financials"]'))item.hidden=!canDo('fundraisers');
  const currentPage=$('app').dataset.page;
- if(['pos','financials','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
+ if(['pos','financials','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage==='fundraisers'?'financials':currentPage).hidden)navigatePortal('home',null,'',true);
  const personal=state.gateType==='other'&&!state.admin&&!canDo('assignments');
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
@@ -217,6 +218,11 @@ function restorePortalRoute(){
   window.TMCHub.openHash();window.TMCContent?.openLinkedAnnouncement();return;
  }
  const path=location.pathname.replace(/\/$/,'')||'/';
+ if(path==='/fundraisers'){
+  const financials=portalLinks.get('financials');
+  if(!financials||financials.hidden){navigatePortal('home',null,'',true);return;}
+  window.TMCPos?.open('fundraisers');return;
+ }
  const link=[...portalLinks.values()].find(item=>item.pathname===path);
  if(!link||link.hidden){navigatePortal('home',null,'',true);return;}
  if(link.dataset.pageLink==='website'){window.TMCWebsite?.open(location.hash);return;}
@@ -243,7 +249,7 @@ function handleDocumentClick(event){
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
-  else if(['pos','financials','fundraisers'].includes(action)&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
+  else if(['pos','financials'].includes(action)&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }

@@ -83,7 +83,7 @@
   history.replaceState?.(null,'',location.pathname);
   return {saleId,callback:payload};
  }
- let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,filters,editKey,attempt;
+ let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt;
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
   try{if(key)sessionStorage.setItem(storageKey(),key);else sessionStorage.removeItem(storageKey());}catch{}
@@ -91,7 +91,7 @@
  function remembered(){try{return sessionStorage.getItem(storageKey());}catch{return null;}}
  function close(){
   epoch++;clearTimeout(timer);page='';tab='overview';busy=false;
-  info=fin=fund=cart=sale=bankTx=filters=editKey=attempt=null;
+  info=fin=fund=cart=sale=bankTx=filters=editKey=attempt=null;lastBankRows=[];
   panel.replaceChildren();
  }
  async function run(job){
@@ -661,6 +661,7 @@
    const q=new URLSearchParams({from:filters.from||'',to:filters.to||'',fundraiser:filters.fundraiser||'',kind:filters.kind||'',page:filters.page||0});
    const data=await get('bank-transactions?'+q);
    if(current!==epoch||!$('posReport'))return;
+   lastBankRows=data.rows||[];
    $('posReport').innerHTML=`<div class="pos-stats">
      <div><small>Money in</small><strong class="fin-in">${money(data.summary.income)}</strong></div>
      <div><small>Money out</small><strong class="fin-out">${money(data.summary.expenses)}</strong></div>
@@ -675,7 +676,7 @@
  }
  async function showBankDetail(txId){
   const current=epoch;
-  const all=[...(fin.bank.recentTransactions||[]),...(fin.review.bankItems||[])];
+  const all=[...(fin.bank.recentTransactions||[]),...(fin.review.bankItems||[]),...lastBankRows];
   let row=all.find(x=>x.id===txId);
   if(!row){
    const data=await get('bank-transactions?page=0');
