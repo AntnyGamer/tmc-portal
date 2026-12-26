@@ -1729,7 +1729,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 /* Programmatic page-heading focus remains available to assistive technology. */
 #portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
 
-/* Shared workspaces and page navigation */
 #app .portal-panel :is(.muted,.announcement-meta){color:var(--portal-muted)}
 #app .portal-panel .muted.error{color:var(--status-neg)}
 #app .portal-panel .donation-toolbar{flex-wrap:wrap;gap:8px}
@@ -1936,7 +1935,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  .pos-history button.pos-line span:nth-child(2){grid-row:2;grid-column:1/-1;display:flex;justify-content:space-between}
 }
 
-/* Member dashboard */
 #app #accountMenuButton{width:auto;height:auto;display:flex;gap:6px;align-items:center;padding:0 0 0 3px;border:0;color:var(--portal-text)}
 #accountMenuButton .tmc-icon{width:16px}
 #portalAvatar{display:grid;place-items:center;width:39px;height:39px;background:#e3dff1;color:#403363;border-radius:50%;font-size:14px;font-weight:750}

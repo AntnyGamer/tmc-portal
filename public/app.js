@@ -4418,7 +4418,6 @@ for(const [id,action] of [
  });
 }
 
-// Use the same links and permission checks as the navigation.
 function showFinderResults(){
  const search=$('findQuery').value.toLowerCase().trim().split(/\s+/);
  const results=$('findResults');
