@@ -1850,7 +1850,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel legend{font-weight:650}
 #posPanel details{border-block:1px solid var(--portal-line);padding:0 0 4px}
 #posPanel .pos-register .pos-stack>details:last-child{border-bottom:0}
-#posPanel #posEdit>details+details:not([hidden]){border-top:0;margin-top:-14px}
+#posPanel #posEdit>details{border-bottom:0}
+#posPanel #posEdit>details+details:not([hidden]){margin-top:0}
 #posPanel details:has(>#posConfirmTransfer){padding-bottom:0;border-bottom:0}
 #posPanel details:has(>#posConfirmTransfer)+[data-pos=cancel]{position:relative;margin-top:14px}
 #posPanel details:has(>#posConfirmTransfer)+[data-pos=cancel]::before{content:"";position:absolute;inset-inline:0;top:-15px;border-top:1px solid var(--portal-line);pointer-events:none}
