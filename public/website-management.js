@@ -558,7 +558,7 @@ async function subscribers(){
  ]);
 }
 
-const conversionLabels={membership_application_completed:'Membership applications',newsletter_subscription_confirmed:'Newsletter confirmations'};
+const conversionLabels={membership_application_completed:'Membership verification events (GA4)',newsletter_subscription_confirmed:'Newsletter confirmations (GA4)'};
 const WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const SVG_NS='http://www.w3.org/2000/svg';
 const svgEl=(tag,attrs={})=>{
@@ -859,18 +859,21 @@ function outcomeCount(report,event,period){
  const row=report.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period));
  return row?row.metrics[0]??null:report.thresholded?null:0;
 }
-function outcomeRows(conversion,summary){
+function outcomeRows(conversion,summary,applicationCounts){
  const sessions=summary?.rows.find(item=>item.dimensions.includes('current'))?.metrics[1]??null;
- return Object.entries(conversionLabels).map(([event,label])=>{
+ return [
+  ...(applicationCounts?[{label:'Membership applications (portal records)',cur:applicationCounts.current,prev:applicationCounts.previous,rate:null,delta:deltaBadge(applicationCounts.current,applicationCounts.previous,'pct')}]:[]),
+  ...Object.entries(conversionLabels).map(([event,label])=>{
   const cur=outcomeCount(conversion,event,'current'),prev=outcomeCount(conversion,event,'previous');
   const rate=!conversion.thresholded&&isNum(cur)&&isNum(sessions)&&sessions>0?cur/sessions:null;
   return {label,cur,prev,rate,delta:deltaBadge(cur,prev,'pct')};
- });
+  })
+ ];
 }
-function analyticsOutcomesPanel(conversion,summary){
- const {section}=analyticsPanel('Website outcomes',conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
- const {scroll,body}=createDataTable([['Event',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
- for(const {label,cur,prev,rate,delta} of outcomeRows(conversion,summary)){
+function analyticsOutcomesPanel(conversion,summary,applicationCounts){
+ const {section}=analyticsPanel('Website outcomes',applicationCounts?'Membership application totals come directly from portal records. Other outcomes are Google Analytics events.':conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
+ const {scroll,body}=createDataTable([['Outcome',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
+ for(const {label,cur,prev,rate,delta} of outcomeRows(conversion,summary,applicationCounts)){
   const tr=body.insertRow();
   const dCell=numCell('');appendDelta(dCell,delta);
   tr.append(el('td',{},label),numCell(fmtInt(cur)),numCell(fmtInt(prev)),dCell,numCell(isNum(rate)?fmtPct(rate,rate<0.01?2:1):'—'));
@@ -1112,12 +1115,12 @@ function exportAnalyticsCsv(data){
   for(const r of data.reports.daily.rows)push(parseGaDate(r.dimensions[0]),r.metrics[0]??'',r.metrics[3]??'',r.metrics[1]??'',r.metrics[2]??'');
   lines.push('');
  }
- if(data.reports.conversions){
-  const conv=data.reports.conversions;
+ if(data.reports.conversions||data.membershipApplications){
+  const conv=data.reports.conversions||{rows:[]};
   push('Website outcomes');
   if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
-  push('Event','Selected','Previous','Change','Rate per session');
-  for(const {label,cur,prev,delta,rate} of outcomeRows(conv,summary)){
+  push('Outcome','Selected','Previous','Change','Rate per session');
+  for(const {label,cur,prev,delta,rate} of outcomeRows(conv,summary,data.membershipApplications)){
    push(label,cur??'',prev??'',delta?.text||'',isNum(rate)?(rate*100).toFixed(2)+'%':'');
   }
   lines.push('');
@@ -1223,11 +1226,12 @@ async function analytics(){
  meta.append(el('p',{},fmtRange(selected)+' vs '+fmtRange(previous)));
  const thresholdCount=Object.values(data.reports).filter(r=>r?.thresholded).length;
  if(thresholdCount)meta.append(el('p',{},'Privacy thresholds applied by Google to some sections'));
+ if(data.analyticsUnavailableReason)meta.append(el('p',{},data.analyticsUnavailableReason));
  output.replaceChildren(meta);
  if(data.reports.summary)output.append(analyticsKpis(data.reports.summary));
  if(data.reports.daily)output.append(analyticsTrendChart(data.reports.daily,selected));
  const outcomesRow=[];
- if(data.reports.conversions)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions,data.reports.summary));
+ if(data.reports.conversions||data.membershipApplications)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions||{rows:[]},data.reports.summary,data.membershipApplications));
  if(data.reports.newVsReturning)outcomesRow.push(analyticsNewReturningPanel(data.reports.newVsReturning));
  if(outcomesRow.length){
   const grid=el('div',{className:'analytics-grid-2'});grid.append(...outcomesRow);output.append(grid);

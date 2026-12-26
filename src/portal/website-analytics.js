@@ -181,22 +181,36 @@ async function buildRealtimeReport(client,property,fetcher){
  const screenPageViews=totalRows.length?count(totalRows[0].metrics[1]):thresholded?null:0;
  return {available:true,activeUsers,screenPageViews,thresholded,fetchedAt:new Date().toISOString()};
 }
-function registerWebsiteAnalytics(app,{access,env=process.env,client=clientFor(env),fetcher=fetch}){
+async function membershipApplicationCounts(pool,dateRanges){
+ if(!pool)return null;
+ const [current,previous]=dateRanges;
+ try{
+  const {rows:[counts]}=await pool.query(`SELECT
+   (SELECT COUNT(*)::int FROM membership_applications WHERE submitted_at>=($1::date::timestamp AT TIME ZONE 'America/New_York') AND submitted_at<(($2::date+1)::timestamp AT TIME ZONE 'America/New_York')) AS current,
+   (SELECT COUNT(*)::int FROM membership_applications WHERE submitted_at>=($3::date::timestamp AT TIME ZONE 'America/New_York') AND submitted_at<(($4::date+1)::timestamp AT TIME ZONE 'America/New_York')) AS previous`,
+  [current.startDate,current.endDate,previous.startDate,previous.endDate]);
+  return {current:counts.current,previous:counts.previous};
+ }catch{return null;}
+}
+function registerWebsiteAnalytics(app,{access,pool,env=process.env,client=clientFor(env),fetcher=fetch}){
  const cache=new Map();
  let running=0;
  let realtimeEntry=null;
  app.get('/api/website-management/analytics',...access,async(req,res)=>{
   const dates=reportDates(req.query);
   if(!dates)return res.status(400).json({error:`Choose a date range of up to ${MAX_RANGE_DAYS} days.`});
-  if(!client)return res.json(unavailable('Analytics reporting needs the numeric GA4 property ID and a dedicated read-only service account.'));
   const now=Date.now();
   const key=dates[0].startDate+'/'+dates[0].endDate;
   const found=cache.get(key);
   if(found&&found.expires>now)return res.json(await found.result);
   if(running>=MAX_CONCURRENT_REPORTS)return res.status(429).json({error:'Google Analytics reports are loading. Try again shortly.'});
   running++;
-  const result=buildReport(client,env.TMC_GA4_PROPERTY_ID,dates,fetcher)
-   .catch(()=>unavailable('Google Analytics authorization is unavailable. Check the reporting credentials.'));
+  const result=Promise.all([
+   client?buildReport(client,env.TMC_GA4_PROPERTY_ID,dates,fetcher):Promise.resolve(unavailable('Google Analytics reporting is not configured.')),
+   membershipApplicationCounts(pool,dates)
+  ]).then(([report,membershipApplications])=>report.available?{...report,membershipApplications}
+   :membershipApplications?{available:true,dateRanges:dates,reports:{},membershipApplications,analyticsUnavailableReason:report.reason}:report)
+   .catch(()=>unavailable('Analytics reporting is temporarily unavailable.'));
   const entry={result,expires:now+5*60_000};
   for(const [entryKey,item] of cache)if(item.expires<=now)cache.delete(entryKey);
   if(cache.size>=24)cache.delete(cache.keys().next().value);
@@ -220,4 +234,4 @@ function registerWebsiteAnalytics(app,{access,env=process.env,client=clientFor(e
  });
 }
 
-module.exports={registerWebsiteAnalytics,reportDates,buildReport};
+module.exports={registerWebsiteAnalytics,reportDates,buildReport,membershipApplicationCounts};
