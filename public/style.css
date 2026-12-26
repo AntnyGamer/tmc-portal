@@ -551,7 +551,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-card-id {grid-column:1/-1}
 .hub-card-id dd {font-variant-numeric:tabular-nums}
 .hub-digital-card a {display:inline-block;color:#fff;font-size:13px;text-decoration:underline;text-underline-offset:3px}
-.hub-digital-card a:focus-visible{outline:2px solid #fff;outline-offset:4px}
+.hub-digital-card a:focus-visible{outline:2px solid #fff;outline-offset:-2px}
 .hub-extra-notices {max-height:240px;overflow:auto}
 .hub-notice {display:grid;gap:5px;text-align:left;width:100%;font:inherit;font-size:13px;background:transparent;color:inherit;cursor:pointer}
 .notification-item > .hub-notice {border:0;padding:0}
@@ -829,7 +829,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .analytics-chart-readout strong{color:var(--portal-text)}
 .analytics-chart-wrap{width:100%;overflow:hidden}
 .analytics-chart-svg{display:block;width:100%;height:auto;max-height:240px;user-select:none}
-.analytics-chart-svg:focus-visible{outline:2px solid var(--control-focus);outline-offset:2px;border-radius:6px}
+.analytics-chart-svg:focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px;border-radius:6px}
 .analytics-chart-grid{stroke:var(--portal-line);stroke-width:1}
 .analytics-chart-axis-text{fill:var(--portal-muted);font-size:11px;font-family:inherit;font-variant-numeric:tabular-nums}
 .analytics-chart-area{fill:var(--portal-accent);opacity:.12}
@@ -1835,6 +1835,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel h4{margin-top:14px}
 #posPanel .pos-heading{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:0 0 12px;border-bottom:1px solid var(--portal-line);margin-bottom:16px}
 #posPanel .pos-heading h2{font-size:21px;flex:1}
+#posTitle:focus{outline:none}
 #posPanel #posError:not(:empty){margin:12px 0;padding:10px;background:var(--status-neg-bg);color:var(--status-neg)}
 #posPanel :is(button,summary){touch-action:manipulation;cursor:pointer}
 #posPanel button:disabled{opacity:.5;cursor:default}
@@ -1851,10 +1852,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel details{border-block:1px solid var(--portal-line);padding:0 0 4px}
 #posPanel .pos-register .pos-stack>details:last-child{border-bottom:0}
 #posPanel #posEdit>details{border-bottom:0}
-#posPanel #posEdit>details+details:not([hidden]){margin-top:0}
-#posPanel details:has(>#posConfirmTransfer){padding-bottom:0;border-bottom:0}
-#posPanel details:has(>#posConfirmTransfer)+[data-pos=cancel]{position:relative;margin-top:14px}
-#posPanel details:has(>#posConfirmTransfer)+[data-pos=cancel]::before{content:"";position:absolute;inset-inline:0;top:-15px;border-top:1px solid var(--portal-line);pointer-events:none}
+#posPanel details[open]:has(>#posConfirmTransfer){padding-bottom:0;border-bottom:0}
+#posPanel details[open]:has(>#posConfirmTransfer)+[data-pos=cancel]{position:relative;margin-top:14px}
+#posPanel details[open]:has(>#posConfirmTransfer)+[data-pos=cancel]::before{content:"";position:absolute;inset-inline:0;top:-15px;border-top:1px solid var(--portal-line);pointer-events:none}
 #posPanel summary{padding:12px 0;font-weight:600;color:var(--portal-accent)}
 #posPanel pre{font:inherit;line-height:1.7;white-space:pre-wrap;padding:12px;background:var(--portal-bg);overflow-wrap:anywhere}
 #posPanel .pos-test{background:#fff1c8;color:#784607;font-weight:700;padding:8px 12px;text-align:center;border-radius:6px;margin-bottom:10px}
