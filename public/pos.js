@@ -291,7 +291,7 @@
 
  function overview(){
   const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?"Register settings":f.name)}</strong>
-   <small>${f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
+   <small>${f.id===generalId?'Default payment settings':f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
    ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
   const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
   layout('Fundraisers',`<div class="pos-stack">
@@ -306,7 +306,7 @@
     ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
    <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
     <label>Fundraiser<select name="fundraiser"><option value="">All transactions</option>
-    ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.name)+'</option>').join('')}</select></label>
+    ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.id===generalId?'General payments':f.name)+'</option>').join('')}</select></label>
     <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
     <label>Through (Eastern)<input type="date" name="to" value="${filters.to}"></label>
     ${info.preview?'':`<label>Payments<select name="mode"><option value="live">Real</option><option value="test"${selected(filters.sandbox)}>Practice</option></select></label>`}
@@ -332,7 +332,7 @@
    cashapp:{text:'Scan with Cash App. Confirm The Moral Coalition as the recipient.',url:'https://cash.app/$TheMoralCoalition?qr=1'}
   }};
   const operators=info.operators.map(person=>`<label class="pos-check"><input type="checkbox" name="operator" value="${person.id}"${checked(data.operators.includes(person.id))}> ${e(person.name)} (#${person.id})</label>`).join('');
-  layout(general?'General register settings':record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
+  layout(general?'Register settings':record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
    <label>${general?'Register name':'Fundraiser name'}<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
    ${general?'<input type="hidden" name="active" value="true">':'<label class="pos-check"><input type="checkbox" name="active"'+checked(record?.active??true)+'> Open for payments</label>'}
    <label>Preset dollars, separated by commas<input name="presets" value="${data.presets.map(n=>n/100).join(', ')}" placeholder="5, 10, 20, 50"></label>
@@ -385,7 +385,7 @@
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
    ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
-   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select a register or fundraiser and both dates to reconcile cash.</small>'}
+   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select general payments or a fundraiser and both dates to reconcile cash.</small>'}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
    <details><summary>Breakdown by payment method · ${sum.count} collected</summary>

@@ -2,7 +2,7 @@
 
 Open **Register** at `/pos` or use Register in the portal navigation. On phones the link is in **More**. The register needs an internet connection. Cash, Zelle and Cash App work without Stripe.
 
-The General register is always available to authorized register operators. Choose a fundraiser only when a payment belongs to one. Managers can configure General register payment methods and products; cash remains enabled. General transactions appear in the same ledger under General register.
+The Register is always available to authorized operators. Choose a fundraiser only when a payment belongs to one. Managers can configure default payment methods and products in Register settings; cash remains enabled. General payments are recorded under the internal General register ledger category.
 
 ## Access and setup
 
