@@ -1797,8 +1797,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .compact-filters{margin-bottom:12px}
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
-#app .portal-panel .hub-diagnostic{padding:0;margin:12px 0 18px}
-#app .portal-panel .hub-diagnostic h3{padding-top:0}
+#app .portal-panel .hub-diagnostic{margin:12px 0 18px}
 #app .portal-panel .hub-diagnostics-list>div{padding:9px 0}
 #app .portal-panel .hub-roster-list{border-radius:8px}
 #app .portal-panel .hub-roster-row{padding:11px 13px}
