@@ -1548,7 +1548,7 @@
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>'+(items.some(item=>item.other_label==='volunteer')?'Date joined':'Member since')+'</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   const applicantRow=item=>{
    const unverified=item.status==='unverified';
-   const statusLabel=unverified?'Awaiting email verification':'Verified · awaiting review';
+   const statusLabel=unverified?'Awaiting email verification':'Verified, awaiting review';
    const badgeClass='hub-verify-badge '+(unverified?'is-pending':'is-sent');
    const submitted=item.submitted_at?'<span>Applied '+esc(dateString(item.submitted_at))+'</span>':'';
    return '<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'" data-roster-applicant-email="'+esc(item.email||'')+'">'+

@@ -1778,7 +1778,7 @@ function resourceCardMarkup(file){
    </div>
    <div class="resource-info">
     <span class="resource-title">${name}</span>
-    <span class="muted">${folder?'Folder':visual.label+' · '+(resourceSize(file.size)||'Google document')}</span>
+    <span class="muted">${folder?'Folder':visual.label+': '+(resourceSize(file.size)||'Google document')}</span>
    </div>
    <button class="resource-thumbnail-button" type="button" ${interaction}="${id}" aria-label="${folder?'Open':'Preview'} ${name}"></button>
   </div>

@@ -123,7 +123,7 @@
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent transactions')+'</div></div>',manage);
    return;
   }
-  const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
+  const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
    ${button('add','+','small-btn',`data-index="${i}" aria-label="Add ${e(p.name)}"`)}</div>`).join('');
@@ -224,7 +224,7 @@
  function receiptText(row){
   const lines=['The Moral Coalition',row.sandbox?'TEST: NO REAL PAYMENT':'Payment receipt',row.title,'Receipt '+row.id,
    dateTimeString(row.paid_at||row.created_at),states[row.status]+' · '+names[row.method]+' · '+row.kind];
-  for(const item of row.items)lines.push(item.quantity+' × '+item.name+' · '+money(item.price*item.quantity));
+  for(const item of row.items)lines.push(item.quantity+' × '+item.name+': '+money(item.price*item.quantity));
   const extra=row.amount-row.items.reduce((s,p)=>s+p.price*p.quantity,0);
   if(extra&&row.items.length)lines.push('Custom amount '+money(extra));
   lines.push('Total '+money(row.amount));
@@ -291,7 +291,7 @@
 
  function overview(){
   const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?"Register settings":f.name)}</strong>
-   <small>${f.id===generalId?'Default payment settings':f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
+   <small>${f.id===generalId?'Default payment settings: ':f.active?'Open · ':'Closed · '}${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
    ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
   const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
   layout('Fundraisers',`<div class="pos-stack">
