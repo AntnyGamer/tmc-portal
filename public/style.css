@@ -1960,7 +1960,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #hubHome .hub-dashboard-row strong{font-size:14px;line-height:1.45;font-weight:620;min-width:0;flex:1}
 #hubHome :is(#hubAssignments,#hubUpdates) .hub-dashboard-row>span{flex:none;max-width:38%;text-align:right;font-size:12px;font-weight:600}
 #hubHome #hubAssignments .late>span{color:var(--status-neg)}
-#hubAssignments button::before{content:"";width:13px;height:15px;border:1.6px solid var(--portal-muted);border-radius:3px;flex:none;background:linear-gradient(var(--portal-muted),var(--portal-muted)) center 5px/7px 1px no-repeat,linear-gradient(var(--portal-muted),var(--portal-muted)) center 9px/7px 1px no-repeat}
 #hubUpdates .hub-dashboard-row::before{content:"";height:7px;width:7px;border:solid var(--portal-accent);border-width:1.5px 1.5px 0 0;transform:rotate(45deg);flex:none}
 #app #hubHome .hub-empty{border:0;margin:4px 0;padding:18px 0;font-size:14px}
 #app #hubHome .schedule{padding-block:7px}
