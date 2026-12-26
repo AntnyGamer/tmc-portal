@@ -94,10 +94,6 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
  if(changed&&['pos','financials','fundraisers'].includes(app.dataset.page)&&!['pos','financials','fundraisers'].includes(page))window.TMCPos?.close();
- if(changed&&app.dataset.page==='tasks'&&state.overdueOnly){
-  state.overdueOnly=false;
-  render();
- }
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
@@ -446,7 +442,7 @@ const tasksByPerson=new Map();
 let indexedTasks=null,indexedTaskCount=0,upcomingRefreshAt=Infinity,lastTaskRenderAt=Date.now();
 const archive={tasks:[],nextCursor:null,loaded:false,loading:false,revision:0,rendered:null,focusedId:null,focusedTask:null};
 let highlightedTaskId=null;
-const collapsedAssignments=new Set();
+const collapsedAssignments=new Map();
 let archiveUndoTimer=null;
 const trash={items:[],nextCursor:null,loaded:false,loading:false,revision:0};
 const activity={items:[],nextCursor:null,loaded:false,loading:false,revision:0,renderedCount:0,renderDateFormat:null,renderTimeFormat:null};
@@ -1090,7 +1086,7 @@ function taskRow(t,p,isOverdue){
 }
 function setPersonAssignmentsCollapsed(id,collapsed){
  id=String(id);
- if(collapsed)collapsedAssignments.add(id);else collapsedAssignments.delete(id);
+ collapsedAssignments.set(id,collapsed);
  const list=$('person-assignments-'+id);
  if(!list)return;
  list.classList.toggle('hidden',collapsed);
@@ -1203,7 +1199,7 @@ function render(){
    (p.participation_mode==='in_person'||p.participation_mode==='remote'?`<span class="role participation-label">${participationLabel(p.participation_mode)}</span>`:'')+
    (canDo('members')&&p.is_active===false?'<span class="inactive-badge">Inactive</span>':'');
   const tasks=state.overdueOnly?tasksFor(p.id,state.view).filter(isOverdue):state.upcomingOnly?upcomingFor(p):tasksFor(p.id,state.view);
-  const collapsed=!profileOnly&&collapsedAssignments.has(String(p.id));
+  const collapsed=!profileOnly&&(collapsedAssignments.get(String(p.id))??(!state.mineOnly&&!state.overdueOnly&&state.view==='current'&&tasks.length>0&&tasks.every(isOverdue)));
   const countLabel=`${formatNumber(tasks.length)} ${tasks.length===1?'assignment':'assignments'}`;
   const toggle=!profileOnly&&tasks.length?`<button type="button" class="inline-button assignment-collapse" data-action="toggleassignments" data-id="${p.id}" aria-controls="person-assignments-${p.id}" aria-expanded="${!collapsed}" aria-label="${countLabel} for ${escapeHtml(p.name)}">${countLabel} ${controlIcon('right')}</button>`:'';
   return `<section class="person" data-person-id="${p.id}"><div class="person-head"><div class="person-title"><h2>${escapeHtml(p.name)} ${same(p.id,state.personId)?'<span class="you">You</span>':''}</h2><div class="rank">${roles}</div>${canDo('members')&&p.has_password===false?'<span class="needs-password">Awaiting activation</span>':''}</div>${canDo('assignments')||toggle?`<div class="person-actions">${toggle}${canDo('assignments')?`<button type="button" class="inline-button" data-action="newtask" data-id="${p.id}">+ Assignment</button>`:''}</div>`:''}</div>
@@ -4076,12 +4072,12 @@ $('archivedTasks').addEventListener('click',async e=>{
 });
 function showMyTasks(upcoming=false){
  memberAssignmentFilter=null;
- state.mineOnly=true;state.overdueOnly=false;state.upcomingOnly=upcoming;
+ state.mineOnly=true;state.upcomingOnly=upcoming;
  $('peopleSearch').value='';
  render();
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
-$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin&&!canDo('assignments')))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.overdueOnly=false;state.upcomingOnly=false;render();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin&&!canDo('assignments')))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  memberAssignmentFilter=null;
