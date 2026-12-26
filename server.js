@@ -2,7 +2,8 @@
 const express = require('express');
 const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
 const {registerPos}=require('./src/portal/pos');
-const {terminalConfig}=require('./src/portal/pos-terminal');
+const {squareConfig}=require('./src/portal/pos-square');
+const {gmailConfig}=require('./src/portal/pos-gmail');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
 const {schema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations}=require('./src/portal/bot-integration-controls');
@@ -98,8 +99,8 @@ const discordConfig=isPreview()?null:discordConfiguration(),whatsappConfig=isPre
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
 registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
 // Signature verification must receive the exact bytes, before JSON parsing.
-app.post('/api/pos/stripe-webhook',express.raw({type:'application/json',limit:'256kb'}),
- (req,res)=>posTerminal?posTerminal.webhook(req,res,initDb):res.sendStatus(404));
+app.post('/api/pos/square-webhook',express.raw({type:'application/json',limit:'256kb'}),
+ (req,res)=>posServices?.square?posServices.square.webhook(req,res,initDb):res.sendStatus(404));
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -634,7 +635,8 @@ const integrationHealth=createIntegrationHealth(()=>{
  return [
   ...Object.entries(resourceDrives).map(([scope,drive])=>[scope==='member'?'Member resources':'Administrator resources',Boolean(previewResources||driveCredentials),
    ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
-  ['Stripe Terminal',Boolean(posTerminal)],
+  ['Square POS',Boolean(posServices.square),()=>checked(posServices.square.checkAccess,'Access verified')],
+  ['Transfer email monitor',Boolean(posServices.gmail),()=>checked(posServices.gmail.checkAccess,'Access verified')],
   ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
@@ -2076,7 +2078,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,requireAdmin:requirePermission('members'),safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 const access=(...keys)=>[session,requireMember,requirePermission(...keys)];
 registerWebsiteManagement(app,{session,requireMember,requireAdmin:requirePermission('website'),previewAccess:requirePermission('campaigns','automations','automationEmail'),campaignAccess:requirePermission('campaigns')});
-const posTerminal=registerPos(app,{pool,access,permissionWrite,config:terminalConfig()});
+const posServices=registerPos(app,{pool,access,permissionWrite,config:squareConfig(process.env,SESSION_KEY),gmailConfig:gmailConfig()});
 registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
 registerSubscribers(app,{pool,access:access('campaigns')});
@@ -2119,30 +2121,65 @@ if(require.main===module)initDb().then(()=>{
  const stopAutomations=startAutomations(pool);
  let donationSyncRunning=false;
  async function syncRegisterDonations(){
-  if(donationSyncRunning)return;
+  if(donationSyncRunning||stopping)return;
   donationSyncRunning=true;
   try{
-   await withTransaction(pool,async db=>{
-    const {rows:[lock]}=await db.query('SELECT pg_try_advisory_xact_lock(214,2) AS locked');
-    if(!lock.locked)return;
-    const {rows:[sale]}=await db.query(`SELECT s.* FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
-     WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
-     ORDER BY d.retry_at,s.id LIMIT 1`);
-    if(!sale)return;
-    try{
-     await donationSheet.syncDonation(sale);
-     await db.query('UPDATE pos_donation_sync SET revision=$2,retry_at=now() WHERE sale=$1',[sale.id,sale.revision]);
-    }catch(error){
-     await db.query("UPDATE pos_donation_sync SET retry_at=now()+interval '1 minute' WHERE sale=$1",[sale.id]);
-     console.error('Register donation synchronization failed:',error.code||error.name);
-    }finally{donationChange=crypto.randomUUID();}
+   // Claim with a short lease so slow Google Sheets HTTP calls never sit inside an open DB transaction.
+   const sale=await withTransaction(pool,async db=>{
+    const {rows:[row]}=await db.query(`WITH candidate AS (
+      SELECT d.sale FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
+      WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
+        AND (d.lease_until IS NULL OR d.lease_until<now())
+      ORDER BY d.retry_at,s.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+     )
+     UPDATE pos_donation_sync d SET lease_until=now()+interval '45 seconds',attempts=d.attempts+1
+     FROM candidate c JOIN pos_sales s ON s.id=c.sale
+     WHERE d.sale=c.sale
+     RETURNING s.*,d.attempts AS sync_attempts`);
+    return row||null;
    });
+   if(!sale)return;
+   try{
+    await donationSheet.syncDonation(sale);
+    await pool.query(
+     'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1',
+     [sale.id,sale.revision]
+    );
+    donationChange=crypto.randomUUID();
+   }catch(error){
+    const delayMins=Math.min(60,2**Math.max(0,(sale.sync_attempts||1)-1));
+    await pool.query(
+     "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1",
+     [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160)]
+    );
+    console.error('Register donation synchronization failed:',error.code||error.name);
+   }
   }catch(error){console.error('Register donation worker failed:',error.code||error.name);}
   finally{donationSyncRunning=false;}
  }
  const donationSyncTimer=process.env.NODE_ENV==='production'&&productionMain()&&process.env.GOOGLE_SHEETS_CREDENTIALS_JSON?setInterval(()=>{void syncRegisterDonations();},5000):null;
  donationSyncTimer?.unref();
  if(donationSyncTimer)void syncRegisterDonations();
+ let gmailScanRunning=false;
+ async function pollTransferEmails(){
+  if(gmailScanRunning||stopping||!posServices.gmail)return;
+  gmailScanRunning=true;
+  try{await posServices.gmail.scan();}
+  catch(error){console.error('Transfer email monitor failed:',error.code||error.name);}
+  finally{gmailScanRunning=false;}
+ }
+ const gmailScanTimer=posServices.gmail?setInterval(()=>{void pollTransferEmails();},20_000):null;
+ gmailScanTimer?.unref();
+ let squareReconcileRunning=false;
+ async function reconcileSquareSales(){
+  if(squareReconcileRunning||stopping||!posServices.square)return;
+  squareReconcileRunning=true;
+  try{await posServices.square.reconcileOpen(10);}
+  catch(error){console.error('Square reconciliation failed:',error.code||error.name);}
+  finally{squareReconcileRunning=false;}
+ }
+ const squareReconcileTimer=posServices.square?setInterval(()=>{void reconcileSquareSales();},5*60_000):null;
+ squareReconcileTimer?.unref();
  const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
  if(!isPreview())void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
@@ -2247,7 +2284,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
  const stop=()=>{if(stopping)return;stopping=true;const baileysStopped=Promise.resolve().then(()=>baileysManager.stop()).catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- const shutdown=()=>{clearInterval(donationSyncTimer);stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
+ const shutdown=()=>{clearInterval(donationSyncTimer);clearInterval(gmailScanTimer);clearInterval(squareReconcileTimer);stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

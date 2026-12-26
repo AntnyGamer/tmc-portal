@@ -3,6 +3,12 @@
  const panel=$('posPanel'),e=escapeHtml;
  const generalId='00000000-0000-4000-8000-000000000001';
  const names={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const verificationLabels={
+  provider_verified:'Square-verified',
+  email_detected:'Email-detected',
+  manual:'Manual confirmation'
+ };
+ const eventStates={matched:'Matched',reconciled:'Reconciled',unmatched:'Unmatched',conflict:'Needs review',ignored:'Ignored'};
  const symbol={
   cash:'M2 5h20v14H2zM12 9a3 3 0 100 6 3 3 0 000-6M5 12h.1M19 12h.1',
   card:'M2 5h20v14H2zM2 10h20M6 15h3',
@@ -17,7 +23,7 @@
   register:'M5 4h14v11H5z M2 20l3-5h14l3 5z M9 8h6 M9 11h2'
  };
  const icon=key=>'<svg class="tmc-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"><path d="'+symbol[key]+'"/></svg>';
- const states={paid:'Paid',pending:'Awaiting payment',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
+ const states={paid:'Paid',pending:'Awaiting payment',awaiting_transfer:'Awaiting transfer',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
  const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
  const money=n=>dollars.format(n/100);
  function parseMoney(value){
@@ -32,6 +38,46 @@
  const post=(path,data)=>get(path,{method:'POST',body:JSON.stringify(data)});
  const canManage=()=>canDo('fundraisers');
  const matchingMode=row=>info.cardMode===(row.sandbox?'sandbox':'live');
+ const isSquareCard=row=>row.method==='card'&&row.provider==='square';
+ const isLegacyCard=row=>row.method==='card'&&row.provider!=='square';
+ const verifyLabel=row=>{
+  if(isLegacyCard(row))return 'Archived card record';
+  if(row.verification&&verificationLabels[row.verification])return verificationLabels[row.verification]+(row.reconciled_at?' · Statement reconciled':'');
+  if(row.status==='paid'&&row.method==='cash')return 'Manual confirmation';
+  return '';
+ };
+ const detectMobile=()=>{
+  const ua=navigator.userAgent||'';
+  if(/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return 'ios';
+  if(/Android/i.test(ua))return 'android';
+  return 'desktop';
+ };
+ const safeAppUrl=(url,scheme)=>{
+  if(typeof url!=='string')return null;
+  if(scheme==='ios'&&url.startsWith('square-commerce-v1://'))return url;
+  if(scheme==='android'&&url.startsWith('intent:#Intent;'))return url;
+  if(scheme==='https'){const p=URL.parse(url);return p?.protocol==='https:'?p.href:null;}
+  return null;
+ };
+ function readSquareCallback(){
+  const params=new URLSearchParams(location.search);
+  const data=params.get('data');
+  const err=params.get('com.squareup.pos.ERROR_CODE');
+  const tx=params.get('com.squareup.pos.SERVER_TRANSACTION_ID');
+  const meta=params.get('com.squareup.pos.REQUEST_METADATA');
+  if(!data&&!err&&!tx&&!meta)return null;
+  const payload=data?{data}:{
+   ...(err?{'com.squareup.pos.ERROR_CODE':err}:{}),
+   ...(tx?{'com.squareup.pos.SERVER_TRANSACTION_ID':tx}:{}),
+   ...(meta?{'com.squareup.pos.REQUEST_METADATA':meta}:{})
+  };
+  let stateToken=meta||'';
+  if(data){try{stateToken=String(JSON.parse(data)?.state||'');}catch{}}
+  const saleId=/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\./.exec(stateToken)?.[1]||null;
+  // Strip callback parameters immediately so reloads never replay a return URL.
+  history.replaceState?.(null,'',location.pathname);
+  return {saleId,callback:payload};
+ }
  let epoch=0,page='',busy=false,timer=null,info,fund,cart,sale,filters,editKey,attempt;
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
@@ -75,6 +121,7 @@
  function open(target){
   if(!authenticated()||(!canManage()&&(target!=='pos'||!canDo('register'))))return;
   if(page===target&&busy)return;
+  const incoming=target==='pos'?readSquareCallback():null;
   close();page=target;
   showPortalPage(panel,target);
   layout(target==='pos'?'Register':'Fundraisers','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
@@ -88,17 +135,20 @@
     return overview();
    }
    fund=info.funds[0];
+   if(incoming?.saleId){
+    const verified=await post('sales/'+incoming.saleId+'/square-callback',{callback:incoming.callback});
+    if(current===epoch)return showSale(verified);
+   }
    const key=remembered();
    if(key){
     try{
      const previous=await get('sales/'+key);
      if(current!==epoch)return;
-     if(previous.status!=='pending'||matchingMode(previous))return showSale(previous);
+     if(previous.status!=='pending'&&previous.status!=='awaiting_transfer')return showSale(previous);
+     if(previous.status==='awaiting_transfer'||matchingMode(previous))return showSale(previous);
     }catch(err){
      if(current!==epoch)return;
      if(err.status!==404)throw err;
-     // A write might still be in flight. Reuse the original id so a late
-     // commit and a manual re-entry cannot both record this checkout.
      if(!info.pending){
       fresh(key);
       $('posError').textContent='Previous checkout unconfirmed. Ask a manager to check history before re-entering it. Do not collect money twice.';
@@ -130,7 +180,7 @@
   layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
-     ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?"None (general payment)":f.name)}</option>`).join('')+'</select></label>':''}
+     ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?'None (general payment)':f.name)}</option>`).join('')+'</select></label>':''}
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label></div></details>':''}
@@ -150,7 +200,7 @@
   const amount=total(),count=items().reduce((n,p)=>n+p.quantity,0);
   $('posTotal').textContent=money(amount);
   $('posBreakdown').textContent=count?count+' item'+(count===1?'':'s')+' + '+money(cart.custom)+' custom':'Enter cents or choose a preset';
-  for(const control of panel.querySelectorAll('[data-method]'))control.disabled=!amount||amount>99999999;
+  for(const control of panel.querySelectorAll('[data-method]'))control.disabled=!amount||amount>99999999||(control.dataset.method==='card'&&amount<100);
   for(const control of panel.querySelectorAll('[data-index]')){
    const i=control.dataset.index,qty=cart.counts[i]||0;
    $('qty'+i).textContent=qty;
@@ -169,6 +219,8 @@
   for(const input of panel.querySelectorAll('[data-donor]'))if(!input.checkValidity()){input.closest('details').open=true;input.reportValidity();return;}
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
+  // Live Zelle and Cash App create an awaiting_transfer checkout immediately with a unique reference.
+  if(!info.preview&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
   const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
   if(current!==epoch)return;
   const qr=sample?.qr||instructions?.qr;
@@ -179,11 +231,11 @@
     ${method==='cash'?`<label>Cash received ($)<input id="posTendered" inputmode="decimal" value="${amt(amount)}" required></label>
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
       <output id="posChange" aria-live="polite"></output>`:
-    instructions?`${qr?`<img class="pos-qr" alt="${names[method]} ${sample?'practice':'payment'} QR code" src="${e(qr)}">`:''}
-     ${sample||instructions.text?`<p class="pos-instructions">${sample?'Scan for a practice ID or use <strong>'+e(sample.reference)+'</strong>.':e(instructions.text)}</p>`:''}
-     <label>${sample?'Practice':'Payment'} confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
-    '<p>Send the amount, then wait for the reader prompt.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?'Send to reader':sample?'Record practice payment':'Confirm '+(method==='cash'?'cash':names[method])+' received'}</button>
+    instructions?`${qr?`<img class="pos-qr" alt="${names[method]} practice QR code" src="${e(qr)}">`:''}
+     ${sample?`<p class="pos-instructions">Scan for a practice ID or use <strong>${e(sample.reference)}</strong>.</p>`:''}
+     <label>Practice confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
+    info.cardMode==='sandbox'?'<p>Create a Square Sandbox payment to test verification, fees, and refunds.</p>':'<p>Continue to open Square Tap to Pay on your phone.</p>'}
+    <button class="primary" id="posConfirm" type="submit">${method==='card'?(info.cardMode==='sandbox'?'Start test payment':'Continue to Square'):sample?'Record practice payment':'Confirm cash received'}</button>
     ${button('back',icon('back')+'Edit amount')}
    </form>`);
   if(method==='cash')change();
@@ -194,12 +246,15 @@
   $('posConfirm').disabled=tendered<total();
   $('posChange').textContent=tendered>=total()?'Change due '+money(tendered-total()):'Still due '+money(total()-tendered);
  }
- async function submitPayment(){
+ async function submitPayment(extra={}){
   if(!attempt){
    if(!navigator.onLine)throw Error('Reconnect to record this sale. Keep this tab open.');
-   attempt={id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
-    amount:total(),method:cart.method,confirmed:true,tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim(),donor:cart.kind==='donation'?cart.donor:undefined};
+   attempt={
+    id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
+    amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
+    tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
+    reference:$('posReference')?.value.trim(),donor:cart.kind==='donation'?cart.donor:undefined
+   };
   }
   const current=epoch;
   remember(attempt.id);
@@ -209,22 +264,26 @@
    if(current===epoch)showSale(result);
   }catch(error){
    if(current!==epoch)return;
-   if(attempt.method==='card'){
+   if(attempt.method==='card'||attempt.awaitTransfer){
     const saved=await get('sales/'+attempt.id).catch(()=>null);
     if(current!==epoch)return;
-    if(saved){showSale(saved);if(saved.status==='pending')throw error;return;}
+    if(saved){showSale(saved);if(saved.status==='pending'||saved.status==='awaiting_transfer')throw error;return;}
    }
    if([400,403,409].includes(error.status)){
-    remember(null);attempt=null;await payment(cart.method);
+    remember(null);attempt=null;
+    if(extra.awaitTransfer){register();}else{await payment(cart.method);}
     if(current!==epoch)return;
-    if(error.status!==400)$('posPay').insertAdjacentHTML('beforeend',button('reload','Reload register'));
+    if(error.status!==400&&$('posPay'))$('posPay').insertAdjacentHTML('beforeend',button('reload','Reload register'));
    }else layout('Payment unconfirmed','<p>Keep this checkout open. Retry the same sale to check its status. Do not collect payment twice.</p>'+button('retry','Check this sale','primary'));
    throw error;
   }
  }
  function receiptText(row){
+  const v=verifyLabel(row);
   const lines=['The Moral Coalition',row.sandbox?'TEST: NO REAL PAYMENT':'Payment receipt',row.title,'Receipt '+row.id,
    dateTimeString(row.paid_at||row.created_at),states[row.status]+' · '+names[row.method]+' · '+row.kind];
+  if(row.payment_ref)lines.push('Reference: '+row.payment_ref);
+  if(v)lines.push('Verification: '+v);
   for(const item of row.items)lines.push(item.quantity+' × '+item.name+': '+money(item.price*item.quantity));
   const extra=row.amount-row.items.reduce((s,p)=>s+p.price*p.quantity,0);
   if(extra&&row.items.length)lines.push('Custom amount '+money(extra));
@@ -245,62 +304,127 @@
   link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
  }
+ async function copyRef(){
+  if(!sale?.payment_ref)return;
+  try{await navigator.clipboard.writeText(sale.payment_ref);}catch{}
+ }
  function showSale(row){
   clearTimeout(timer);sale=row;remember(row.id);
   fund=info.funds.find(f=>f.id===row.fundraiser)||info.funds[0];
-  const pending=row.status==='pending';
+  const pending=row.status==='pending',awaiting=row.status==='awaiting_transfer';
   let actions='';
-  if(pending){
-   const prompt=row.ready?'Ask the customer to tap or insert their card. Wait for confirmation.':
-    row.declined?'Card declined. Resume to try another card or cancel this payment.':
-    row.processing?'Waiting for the processor. Do not collect again.':'The reader has not confirmed this checkout.';
-   actions=`<p role="status">${prompt}</p>
-    ${row.sandbox&&row.ready?button('simulate','Present test card','primary'):''}
-    ${button('check','Check payment')}${!row.ready&&!row.processing?button('resume','Resume reader'):''}
-    ${button('cancel','Cancel payment')}`;
-   if(row.attached&&!row.declined)timer=setTimeout(()=>run(()=>checkSale('check')),row.ready===undefined&&!row.processing?0:3500);
+  if(pending&&isSquareCard(row)){
+   const platform=detectMobile();
+   const iosHref=safeAppUrl(row.handoff?.iosUrl,'ios');
+   const androidHref=safeAppUrl(row.handoff?.androidUrl,'android');
+   const appHref=platform==='ios'?iosHref:platform==='android'?androidHref:null;
+   if(row.sandbox){
+    actions=`<p role="status">Square Sandbox mode: run a test card payment through Square’s API.</p>
+     ${button('simulate','Complete test payment','primary')}
+     ${button('check','Check payment')}
+     ${button('cancel','Cancel payment')}`;
+   }else{
+    actions=`<p role="status">${row.processing?'Payment is processing in Square. Do not collect again.':row.declined?'Payment was not completed. Open Square to try again or cancel.':appHref?'Tap below to open Square Tap to Pay with this exact amount.':'Open this checkout on an iPhone or Android phone with Square POS for Tap to Pay.'}</p>
+     ${appHref?`<a class="primary" href="${e(appHref)}">Open Square Tap to Pay</a>`:''}
+     ${row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:''}
+     ${button('check','Check Square status')}
+     <details><summary>Verify by Square ID</summary>
+      <form id="posSquareHint" class="pos-stack">
+       <label>Square payment or order ID<input name="hintId" autocomplete="off" required minlength="8" maxlength="192"></label>
+       <button type="submit" class="small-btn">Verify with Square</button>
+      </form>
+     </details>
+     ${button('cancel','Cancel payment')}`;
+    if(row.processing)timer=setTimeout(()=>run(()=>checkSale('check')),3500);
+   }
+  }else if(awaiting){
+   const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
+   const note=row.gmailMode==='configured'
+    ?'Checking for incoming payment notification automatically. Include the reference in the memo/note.'
+    :'Have the payer include the reference in the memo/note, then confirm manually once received.';
+   actions=`${t.qr?`<img class="pos-qr" alt="${names[row.method]} payment QR code" src="${e(t.qr)}">`:''}
+    ${payUrl&&row.method==='cashapp'?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open Cash App (${money(row.amount)})</a>`:''}
+    ${row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:''}
+    ${t.text?`<p class="pos-instructions">${e(t.text)}</p>`:''}
+    <p role="status">${note}</p>
+    ${button('check',row.gmailMode==='configured'?'Check now':'Refresh status','primary')}
+    <details><summary>Confirm manually</summary>
+     <form id="posConfirmTransfer" class="pos-stack">
+      <label>${names[row.method]} confirmation ID<input name="reference" autocomplete="off" required minlength="3" maxlength="80"></label>
+      <button type="submit" class="small-btn">Confirm ${names[row.method]} received</button>
+     </form>
+    </details>
+    ${button('cancel','Cancel checkout')}`;
+   if(row.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
   }else{
-   if(row.status==='paid'&&row.method==='cash')actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
+   if(row.status==='paid'&&row.method==='cash'&&row.tendered!=null)actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
+   const v=verifyLabel(row);
+   if(v)actions+=`<small>${e(v)}</small>`;
    actions+=button('new','Next sale','primary')+(row.status==='void'?'':button('receipt','Share or save receipt'));
   }
   layout(states[row.status],`<div class="pos-stack pos-narrow">
    ${row.sandbox?sandboxLabel:''}<div class="pos-total"><strong>${money(row.amount)}</strong><span>${e(row.title)} · ${names[row.method]}</span></div>
-   ${actions}${pending||row.status==='void'?'':`<details><summary>View receipt</summary><pre>${e(receiptText(row))}</pre></details>`}</div>`);
+   ${actions}${pending||awaiting||row.status==='void'?'':`<details><summary>View receipt</summary><pre>${e(receiptText(row))}</pre></details>`}</div>`);
  }
- async function checkSale(action){
+ async function pollSale(){
+  const current=epoch;
+  if(!sale||sale.status!=='awaiting_transfer')return;
+  const latest=await get('sales/'+sale.id);
+  if(current!==epoch)return;
+  if(latest.status!=='awaiting_transfer')return showSale(latest);
+  sale=latest;
+  if(latest.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
+ }
+ async function checkSale(action,hintId){
   const current=epoch;
   clearTimeout(timer);
-  if(action==='cancel'&&!window.confirm('Cancel this reader payment?'))return showSale(sale);
+  if(action==='cancel'&&!window.confirm(sale.status==='awaiting_transfer'?'Cancel this transfer checkout?':'Cancel this Square payment?'))return showSale(sale);
   let result;
   try{
    result=action==='cancel'?await post('adjust',{id:sale.id,revision:sale.revision,action:'void',reason:'Canceled at register'}):
-    await post('sales/'+sale.id+'/'+(action==='resume'?'resume':'check'),{simulate:action==='simulate'});
+    await post('sales/'+sale.id+'/check',{simulate:action==='simulate',...(hintId?{hintId}:{})});
   }catch(error){
-   if(current===epoch){
-    showSale({...sale,ready:false,processing:false});
-    clearTimeout(timer);
-   }
+   if(current===epoch&&sale.status==='pending')showSale({...sale,processing:false});
    throw error;
   }
   if(current!==epoch)return;
-  if(action==='check'&&result.status==='pending'&&result.attached===sale.attached&&result.ready===sale.ready&&result.processing===sale.processing&&!result.declined&&!sale.declined){
-   sale=result;if(result.attached)timer=setTimeout(()=>run(()=>checkSale('check')),3500);return;
+  if(action==='check'&&result.status==='awaiting_transfer'){
+   sale=result;
+   if(result.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
+   return;
   }
   showSale(result);
  }
 
-
  function overview(){
-  const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?"Register settings":f.name)}</strong>
+  const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?'Register settings':f.name)}</strong>
    <small>${f.id===generalId?'Default payment settings: ':f.active?'Open · ':'Closed · '}${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
    ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
   const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
+  const syncFailed=info.donationSync?.failed||0,syncPending=info.donationSync?.pending||0;
+  const statusNotes=[
+   `Square POS: ${info.cardMode==='disabled'?'Not configured':info.cardMode}`,
+   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':info.zelleDomainsConfigured?'Active':'Cash App provisional (set Zelle bank domains)'}`
+  ].join(' · ');
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
+   <small>${e(statusNotes)}</small>
+   ${syncPending||syncFailed?`<div class="pos-sync-alert"><small>Donation log sync: ${syncPending} pending${syncFailed?' · '+syncFailed+' failed':''}</small>${syncFailed?button('retry-sync','Retry sync'):''}</div>`:''}
    <section class="pos-fund-list">
     <div class="pos-line"><h3>Register and fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
     <div>${funds||'<p>No register settings or fundraisers available.</p>'}</div>
    </section>
+   ${info.preview?'':`<details id="posEventsBlock"${info.unmatchedEvents?' open':''}>
+    <summary>Reconciliation${info.unmatchedEvents?' ('+info.unmatchedEvents+' transfer email'+(info.unmatchedEvents===1?'':'s')+')':''}</summary>
+    <div class="pos-stack">
+     <div class="pos-line">
+      ${info.gmailMode==='configured'?button('scan-emails','Check emails now'):''}
+      ${info.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
+      ${button('load-events','Refresh list')}
+     </div>
+     <div id="posEvents"></div>
+    </div>
+   </details>`}
    <section class="pos-report-block">
    <div class="pos-line"><h3>Transactions</h3>
     ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
@@ -316,7 +440,36 @@
    <div id="posReport" aria-live="polite"></div>
    </section>
   </div>`,button('register',icon('register')+'Open register','primary'));
-  return report();
+  const jobs=[report()];
+  if(!info.preview&&info.unmatchedEvents)jobs.push(loadEvents());
+  return Promise.all(jobs);
+ }
+ async function loadEvents(){
+  const target=$('posEvents');
+  if(!target)return;
+  target.textContent='Loading transfer notifications…';
+  const current=epoch;
+  const data=await get('transfer-events');
+  if(current!==epoch||!$('posEvents'))return;
+  if(!data.events.length){$('posEvents').innerHTML='<small>No transfer notifications recorded yet.</small>';return;}
+  $('posEvents').innerHTML=data.events.map(ev=>{
+   const open=ev.match_state==='unmatched'||ev.match_state==='conflict';
+   const choices=open&&ev.amount?data.openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
+   return `<div class="pos-event-card">
+    <div class="pos-line"><strong>${names[ev.method]||e(ev.method)}${ev.amount?': '+money(ev.amount):''}</strong><small>${eventStates[ev.match_state]||e(ev.match_state)}</small></div>
+    <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
+    <small>${e(ev.match_reason)}${ev.resolution_note?' · '+e(ev.resolution_note):''}</small>
+    ${open?`${choices.length?`<form class="pos-stack" data-match-event="${ev.id}">
+      <label>Match open checkout<select name="saleId" required>${choices.map(s=>`<option value="${s.id}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
+      <label>Note<input name="reason" maxlength="300" value="Matched from transfer notification" required></label>
+      <button type="submit" class="small-btn">Match payment</button>
+     </form>`:''}
+     <form class="pos-stack" data-dismiss-event="${ev.id}">
+      <label>Reconciliation note<input name="reason" maxlength="300" placeholder="e.g. Logged outside register" required></label>
+      <button type="submit" class="small-btn">Mark reconciled</button>
+     </form>`:''}
+   </div>`;
+  }).join('');
  }
  function productRow(product){
   return `<div class="pos-product">
@@ -343,7 +496,7 @@
     ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
     ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
      <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
-     ${k==='card'?'<small>Stripe Terminal: '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
+     ${k==='card'?'<small>Square POS (Tap to Pay): '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
      ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
        <label>${name} payment instructions (optional)<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
        <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
@@ -393,7 +546,7 @@
     ${data.totals.map(t=>'<h4>'+names[t.method]+': '+t.count+'</h4>'+breakdown(t)).join('')}
    </details>
    <div class="pos-history">${data.rows.map(row=>`<button type="button" class="pos-line" data-pos="detail" data-id="${row.id}">
-     <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}</small></span>
+     <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
      <span>${names[row.method]} · ${row.kind}<small class="sale-state sale-${row.status}">${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No payments match these filters.</p>'}</div>
    <div class="pos-line">${filters.page?button('previous','Previous'):''}${data.more?button('next','Next'):''}</div>`;
  }
@@ -410,26 +563,30 @@
   const row=await get('sales/'+key);
   if(current!==epoch)return;
   sale=row;
-  const card=row.method==='card',manual=!card&&row.status==='paid';
-  const adjustments=[],available=!card||matchingMode(row);
-  if(available&&(row.status==='paid'||row.status==='partial'))adjustments.push(['refund','Refund '+money(row.amount-row.refunded)]);
-  if(row.status==='pending'&&(available||!row.attached)||manual)adjustments.push(['void',card?'Cancel reader payment':'Void mistaken entry']);
-  if(row.status==='paid'&&(!card||!row.items.length))adjustments.push(['correct',card?'Correct category':'Correct category or fee']);
+  const squareCard=isSquareCard(row),legacyCard=isLegacyCard(row);
+  const manual=!squareCard&&!legacyCard&&row.status==='paid';
+  const adjustments=[],available=!squareCard||matchingMode(row);
+  if(!legacyCard&&available&&(row.status==='paid'||row.status==='partial'))adjustments.push(['refund','Refund '+money(row.amount-row.refunded)]);
+  if(!legacyCard&&(row.status==='pending'&&available||row.status==='awaiting_transfer'||manual))adjustments.push(['void',squareCard?'Cancel Square payment':row.status==='awaiting_transfer'?'Cancel transfer checkout':'Void mistaken entry']);
+  if(row.status==='paid'&&(!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
+    ${row.payment_ref?'Checkout ref: '+e(row.payment_ref)+'<br>':''}
     Reference: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>
-   ${['void','pending'].includes(row.status)?'':button('receipt','Share or save receipt')}
-   ${card&&row.status!=='void'?(available?button('sync','Reconcile with Stripe'):'<p>Connect the matching Stripe environment to reconcile or refund this payment.</p>'):''}
+   ${['void','pending','awaiting_transfer'].includes(row.status)?'':button('receipt','Share or save receipt')}
+   ${legacyCard?'<p><small>Archived card record from a retired provider. Preserved read-only for historical accuracy.</small></p>':''}
+   ${squareCard&&row.status!=='void'?(available?button('sync','Reconcile with Square'):'<p>Connect the matching Square environment to reconcile or refund this payment.</p>'):''}
    ${available&&row.retryRefund?button('retry-refund','Retry same refund'):''}
+   ${!row.reconciled_at&&row.verification==='email_detected'&&!['void','pending','awaiting_transfer'].includes(row.status)?button('statement-verify','Mark statement reconciled'):''}
    ${adjustments.map(([key,title])=>`<details><summary>${title}</summary>
     <form class="pos-stack" data-adjust="${key}">
     ${key==='correct'?`<label>Category<select name="kind"><option value="purchase">Purchase</option>
      ${row.items.length?'':'<option value="donation"'+selected(row.kind==='donation')+'>Donation</option>'}</select></label>
-     ${card?'':`<label>Actual fee ($)<input inputmode="decimal" name="fee" value="${amt(row.fee)}" required></label>`}`:
+     ${row.method==='card'?'':`<label>Actual fee ($)<input inputmode="decimal" name="fee" value="${amt(row.fee)}" required></label>`}`:
     key==='refund'&&manual?`<label class="pos-check"><input type="checkbox" required name="confirmed"> I have returned the money.</label>
      ${row.method==='cash'?'':'<label>Refund reference<input name="reference" maxlength="80" required></label>'}`:
-    key==='void'&&manual?'<p>Use only to reverse an incorrect entry. This does not return money.</p>':'<p>This requests the action from Stripe.</p>'}
+    key==='void'&&(manual||row.status==='awaiting_transfer')?'<p>Use only to cancel an unpaid checkout or reverse an incorrect entry. This does not return money.</p>':'<p>This requests the action from Square.</p>'}
     <label>Reason<input required name="reason" maxlength="300"></label>
     <button type="submit" class="danger">Confirm ${key==='correct'?'correction':key}</button>
     </form></details>`).join('')}
@@ -452,10 +609,23 @@
  panel.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target,data=new FormData(form);
-  run(()=>{
+  run(async()=>{
    if(form.id==='posPay')return submitPayment();
    if(form.id==='posEdit')return save(data);
+   if(form.id==='posSquareHint')return checkSale('check',data.get('hintId'));
+   if(form.id==='posConfirmTransfer'){
+    const updated=await post('sales/'+sale.id+'/confirm-transfer',{reference:data.get('reference')});
+    return showSale(updated);
+   }
    if(form.dataset.adjust)return adjust(form.dataset.adjust,data);
+   if(form.dataset.matchEvent){
+    await post('transfer-events/'+form.dataset.matchEvent+'/match',{saleId:data.get('saleId'),reason:data.get('reason')});
+    info=await get('fundraisers');return overview();
+   }
+   if(form.dataset.dismissEvent){
+    await post('transfer-events/'+form.dataset.dismissEvent+'/dismiss',{reason:data.get('reason')});
+    info=await get('fundraisers');return overview();
+   }
    if(form.id==='posFilters'){
     filters={fundraiser:data.get('fundraiser'),from:data.get('from'),to:data.get('to'),sandbox:info.preview||data.get('mode')==='test',page:0};
     return report();
@@ -463,10 +633,13 @@
   });
  });
  panel.addEventListener('change',({target})=>{
-  if(target.id==='posFund'){fund=info.funds.find(f=>f.id===target.value);fresh(remembered());}
+  if(target.id==='posFund'){fund=info.funds.find(f=>f.id===target.value);fresh(attempt||sale?undefined:remembered());}
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });
+ panel.addEventListener('toggle',({target})=>{
+  if(target.id==='posEventsBlock'&&target.open&&$('posEvents')&&!$('posEvents').children.length&&!busy)run(()=>loadEvents());
+ },true);
  panel.addEventListener('input',({target})=>{if(target.dataset.donor)cart.donor[target.dataset.donor]=target.type==='checkbox'?target.checked:target.value;if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
  panel.addEventListener('keydown',event=>{
   if(!busy&&$('posTotal')&&!event.target.matches('input,select,textarea')&&/^(\d|Backspace|Delete)$/.test(event.key)){
@@ -497,8 +670,9 @@
     case 'method':return payment(method);
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
+    case 'copy-ref':return copyRef();
     case 'retry':return submitPayment();
-    case 'check':case 'resume':case 'simulate':case 'cancel':return checkSale(action);
+    case 'check':case 'simulate':case 'cancel':return checkSale(action);
     case 'edit':return edit(id);
     case 'delete-product':return control.closest('.pos-product').remove();
     case 'add-product':
@@ -514,7 +688,20 @@
     case 'sync':
      await post('sales/'+sale.id+'/check',{});
      if(current===epoch)return detail(sale.id);return;
+    case 'statement-verify':
+     await post('sales/'+sale.id+'/statement-verify',{reason:'Verified against statement'});
+     if(current===epoch)return detail(sale.id);return;
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
+    case 'load-events':return loadEvents();
+    case 'scan-emails':
+     await post('transfer-events/scan',{});
+     if(current===epoch)return loadEvents();return;
+    case 'reconcile-square':
+     await post('reconcile-square',{});
+     if(current===epoch){info=await get('fundraisers');return overview();}return;
+    case 'retry-sync':
+     await post('donation-sync/retry',{});
+     if(current===epoch){info=await get('fundraisers');return overview();}return;
    }
   });
  });

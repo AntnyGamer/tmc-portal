@@ -2066,6 +2066,11 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel .pos-history .sale-state{display:table;padding:2px 7px;margin-top:4px;font-size:12px;font-weight:650;background:var(--portal-soft);color:var(--portal-accent);border-radius:5px}
 #posPanel .pos-history .sale-paid{background:var(--status-pos-bg);color:var(--status-pos)}
 #posPanel .pos-history .sale-void{background:var(--portal-bg);color:var(--portal-muted)}
+#posPanel .pos-history .sale-awaiting_transfer{background:var(--portal-soft);color:var(--portal-accent)}
+#posPanel .pos-ref{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px dashed var(--portal-line);border-radius:10px;background:var(--portal-soft)}
+#posPanel .pos-ref code{font-size:16px;font-weight:700;letter-spacing:.04em;user-select:all}
+#posPanel .pos-sync-alert{padding:10px 12px;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#posPanel .pos-event-card{border:1px solid var(--portal-line);border-radius:10px;padding:12px;display:grid;gap:8px;background:var(--portal-bg)}
 @media(max-width:1120px){
  #app[data-page=fundraisers] #posPanel .pos-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
  #app[data-page=fundraisers] #posPanel .pos-filters button{grid-column:1/-1}
