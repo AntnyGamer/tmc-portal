@@ -206,34 +206,6 @@
   const until=end&&(dateString(item.starts_at)===dateString(end)?clockLabel(end):dateTimeString(end));
   return clockLabel(item.starts_at)+(until?' – '+until:'');
  }
- const dailyDeeds=[
-  'Reach out to someone who may be feeling lonely.',
-  'Thank someone whose work often goes unnoticed.',
-  'Offer to help someone with a task today.',
-  'Donate an item you no longer need to someone who can use it.',
-  'Give someone your full attention and listen patiently.',
-  'Pick up litter in a safe public area.',
-  'Encourage someone who is going through a difficult time.',
-  'Share a meal or snack with someone who needs it.',
-  'Write a kind note to someone you appreciate.',
-  'Do a household chore without being asked.',
-  'Check in on a friend you have not spoken to recently.',
-  'Make time to help a neighbor.'
- ];
- let completedDeed='';
- function dailyDeed(){
-  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const key=state.personId+':'+day;
-  const index=Math.floor(Date.parse(day+'T00:00:00Z')/86400000)%dailyDeeds.length;
-  const done=completedDeed===key;
-  return '<div class="daily-deed"><h3>Daily good deed</h3><p>'+esc(dailyDeeds[index])+'</p><button type="button" class="small-btn" data-daily-deed="'+esc(key)+'" aria-pressed="'+done+'">'+(done?'Completed':'Mark as completed')+'</button></div>';
- }
- $('hubPriorityAction').addEventListener('click',event=>{
-  const button=event.target.closest('[data-daily-deed]');
-  if(!button)return;
-  completedDeed=completedDeed===button.dataset.dailyDeed?'':button.dataset.dailyDeed;
-  renderDashboardPriority();
- });
  function renderDashboardPriority(){
   if(!authenticated())return;
   const today=dateString(new Date().toISOString());
@@ -250,7 +222,6 @@
    rows.unshift(dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,overdueAt()(nextAssignment)?'Overdue':'Next assignment · '+assignmentCaption(nextAssignment)));
   }
   if(!agenda.length&&dashboard)rows.unshift('<p class="day-clear">No events or deadlines today.</p>');
-  if(!agenda.length&&dashboard)rows.push(dailyDeed());
   if(agenda.length>4)rows.push('<details><summary>Show '+(agenda.length-4)+' more today</summary>'+agenda.slice(4).map(entry=>entry.row).join('')+'</details>');
   $('hubPriority').hidden=false;
   cardList($('hubPriorityAction'),rows.join(''),'Loading today’s schedule…');
