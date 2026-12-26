@@ -35,7 +35,7 @@
  const selected=ok=>ok?' selected':'',checked=ok=>ok?' checked':'';
  const button=(action,text,style='small-btn',attributes='')=>`<button type="button" data-pos="${action}" class="${style}" ${attributes}>${text}</button>`;
  const get=(path,opts)=>api('/api/pos/'+path,{timeoutMs:30000,...opts});
- const post=(path,data)=>get(path,{method:'POST',body:JSON.stringify(data)});
+ const post=(path,data)=>apiJson('/api/pos/'+path,'POST',data,{timeoutMs:30000});
  const canManage=()=>canDo('fundraisers');
  const matchingMode=row=>info.cardMode===(row.sandbox?'sandbox':'live');
  const isSquareCard=row=>row.method==='card'&&row.provider==='square';

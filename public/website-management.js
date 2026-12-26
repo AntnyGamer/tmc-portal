@@ -217,7 +217,7 @@ function row(target,values){
  return element;
 }
 const emptyState=text=>el('p',{className:'portal-empty-state'},text);
-const jsonRequest=(url,body)=>api(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
+const jsonRequest=(url,body)=>body===undefined?api(url):apiJson(url,'POST',body);
 const request=(path,body)=>jsonRequest(base+path,body);
 const editor=(path,body)=>jsonRequest('/api/website/'+path,body);
 function action(status,work,{campaign=false}={}){
