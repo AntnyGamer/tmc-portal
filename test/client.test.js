@@ -3571,7 +3571,7 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  await turn();await turn();
  assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'));
  const acknowledgedStatus=p.$('rulesStatus').textContent;
- assert.match(acknowledgedStatus,/acknowledged/i);
+ assert.match(acknowledgedStatus,/^acknowledged\b/i);
  announcementReplies[0](json({items:[item('Outdated announcement')]}));
  rulesReplies[0](json({acknowledged:false}));
  await turn();await turn();
@@ -5557,7 +5557,7 @@ test('rules and offers open from existing links and both navigation menus',async
  assert.equal(p.w.location.pathname,'/member-rules');
  content.querySelector('[data-hub="rules-acknowledge"]').click();await turn();await turn();await turn();
  assert.equal(acknowledged,true);
- assert.match(content.textContent,/acknowledged/i);
+ assert.match(content.textContent,/acknowledged/i);assert.equal(content.querySelector('[data-hub="rules-acknowledge"]'),null);
  d.querySelector('.portal-sidebar [data-page-link="offers"]').click();await turn();await turn();
  assert.equal(p.w.location.pathname,'/offers');
  assert.deepEqual([...content.querySelectorAll('img')].map(x=>x.getAttribute('src')),['/api/hub/offers/recruitment/image','/api/hub/offers/donation/image']);
