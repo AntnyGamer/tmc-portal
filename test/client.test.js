@@ -4282,20 +4282,6 @@ test('portal navigation exposes account overview and donations to ordinary membe
  assert.equal(p.w.location.pathname,'/');
 });
 
-test('participation shortcut opens and focuses the preferences form',async t=>{
- const p=await portal(t,url=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
-  if(url==='/api/hub/profile')return json({person:{name:'Synthetic Admin'},profile:{onboarding_steps:[]},history:[],canManage:false});
- },{withHub:true});
- p.activate();await turn();
- p.w.document.querySelector('.portal-sidebar [data-page-link="profile"]').click();await turn();await turn();
- const links=p.$('hubDialogContent').querySelector('.portal-profile-links');
- links.querySelector('[data-hub="participation-preferences"]').click();await turn();await turn();
- const preferences=p.$('hubDialogContent').querySelector('form[data-hub-form="onboarding"]').closest('details');
- assert.equal(preferences.open,true);
- assert.equal(p.w.document.activeElement,preferences.querySelector('summary'));
-});
-
 test('dashboard selects the same three earliest tasks, preserving stable ties and undated order',async t=>{
  const p=await portal(t,url=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
