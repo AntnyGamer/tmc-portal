@@ -192,6 +192,24 @@ async function membershipApplicationCounts(pool,dateRanges){
   return {current:counts.current,previous:counts.previous};
  }catch{return null;}
 }
+async function newsletterCampaignStats(pool,range){
+ const params=[range.startDate,range.endDate];
+ const filter=`c.status IN ('queued','finished') AND c.scheduled_at>=($1::date::timestamp AT TIME ZONE 'America/New_York') AND c.scheduled_at<(($2::date+1)::timestamp AT TIME ZONE 'America/New_York') AND (c.status='finished' OR EXISTS(SELECT 1 FROM newsletter_delivery started WHERE started.campaign=c.id AND started.first_attempt IS NOT NULL))`;
+ const stats=`COUNT(d.id)::int AS recipients,(COUNT(d.id) FILTER (WHERE d.state='accepted'))::int AS accepted,COUNT(d.delivered_at)::int AS delivered,COUNT(d.bounced_at)::int AS bounced,(COUNT(d.id) FILTER (WHERE d.state='failed' OR d.failed_at IS NOT NULL))::int AS failed,(COUNT(d.id) FILTER (WHERE d.state='skipped'))::int AS skipped,(COUNT(d.id) FILTER (WHERE d.state='attention'))::int AS attention,COUNT(d.opened_at)::int AS opened,COUNT(d.clicked_at)::int AS clicked`;
+ const join=` FROM newsletter_campaign c LEFT JOIN newsletter_delivery d ON d.campaign=c.id WHERE ${filter}`;
+ const [{rows:[totals]},{rows:campaigns}]=await Promise.all([
+  pool.query(`SELECT COUNT(DISTINCT c.id)::int AS campaign_count,${stats}${join}`,params),
+  pool.query(`SELECT c.id,c.subject,c.status,c.scheduled_at,${stats}${join} GROUP BY c.id ORDER BY c.scheduled_at DESC LIMIT 40`,params)
+ ]);
+ return {...totals,campaigns};
+}
+async function newsletterCampaignAnalytics(pool,dateRanges,tracking){
+ if(!pool)return {available:false,reason:'Newsletter campaign records are unavailable.'};
+ try{
+  const [current,previous]=await Promise.all([newsletterCampaignStats(pool,dateRanges[0]),newsletterCampaignStats(pool,dateRanges[1])]);
+  return {available:true,tracking,current,previous};
+ }catch{return {available:false,reason:'Newsletter campaign analytics could not be loaded.'};}
+}
 function registerWebsiteAnalytics(app,{access,pool,env=process.env,client=clientFor(env),fetcher=fetch}){
  const cache=new Map();
  let running=0;
@@ -207,9 +225,10 @@ function registerWebsiteAnalytics(app,{access,pool,env=process.env,client=client
   running++;
   const result=Promise.all([
    client?buildReport(client,env.TMC_GA4_PROPERTY_ID,dates,fetcher):Promise.resolve(unavailable('Google Analytics reporting is not configured.')),
-   membershipApplicationCounts(pool,dates)
-  ]).then(([report,membershipApplications])=>report.available?{...report,membershipApplications}
-   :membershipApplications?{available:true,dateRanges:dates,reports:{},membershipApplications,analyticsUnavailableReason:report.reason}:report)
+   membershipApplicationCounts(pool,dates),
+   newsletterCampaignAnalytics(pool,dates,env.TMC_CAMPAIGN_ENGAGEMENT_EVENTS==='true')
+  ]).then(([report,membershipApplications,newsletterCampaigns])=>report.available?{...report,membershipApplications,newsletterCampaigns}
+   :membershipApplications||newsletterCampaigns?.available?{available:true,dateRanges:dates,reports:{},membershipApplications,newsletterCampaigns,analyticsUnavailableReason:report.reason}:report)
    .catch(()=>unavailable('Analytics reporting is temporarily unavailable.'));
   const entry={result,expires:now+5*60_000};
   for(const [entryKey,item] of cache)if(item.expires<=now)cache.delete(entryKey);
@@ -234,4 +253,4 @@ function registerWebsiteAnalytics(app,{access,pool,env=process.env,client=client
  });
 }
 
-module.exports={registerWebsiteAnalytics,reportDates,buildReport,membershipApplicationCounts};
+module.exports={registerWebsiteAnalytics,reportDates,buildReport,membershipApplicationCounts,newsletterCampaignAnalytics};
