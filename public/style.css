@@ -667,7 +667,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app[data-page=home] #memberDashboard{display:block;margin:0 0 14px}
 #app[data-page=home] #memberDashboard .dashboard-heading{display:none}
 #app[data-page=home] #hubHome{margin:0;scroll-margin-top:104px}
-#app .hub-home-grid{gap:20px;align-items:stretch}
+#app .hub-home-grid{gap:20px;align-items:start}
 #app .hub-utility{margin:0;padding:0;border:0}
 .home-tools{margin-top:16px;border-block:1px solid var(--portal-line)}
 .home-tools>summary{padding:14px 0;color:var(--portal-accent);font-size:14px;font-weight:600;cursor:pointer}
