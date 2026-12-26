@@ -299,14 +299,12 @@
   if(navigator.share){
    try{await navigator.share({title:'TMC receipt',text});return;}catch(error){if(error.name==='AbortError')return;}
   }
-  const link=document.createElement('a');
-  link.download='tmc-'+sale.id+'.txt';
-  link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
-  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+  downloadBlob(new Blob([text],{type:'text/plain'}),'tmc-'+sale.id+'.txt');
  }
- async function copyRef(){
+ async function copyRef(btn){
   if(!sale?.payment_ref)return;
-  try{await navigator.clipboard.writeText(sale.payment_ref);}catch{}
+  const ok=await copyText(sale.payment_ref);
+  if(btn&&ok){const prev=btn.textContent;btn.textContent='Copied';setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;},1500);}
  }
  function showSale(row){
   clearTimeout(timer);sale=row;remember(row.id);
@@ -554,9 +552,7 @@
   const current=epoch;
   const file=await get('ledger.csv?'+new URLSearchParams(filters),{csv:true});
   if(current!==epoch)return;
-  const link=document.createElement('a');link.href=URL.createObjectURL(file);
-  link.download=filters.sandbox?'tmc-practice.csv':'tmc-ledger.csv';link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+  downloadBlob(file,filters.sandbox?'tmc-practice.csv':'tmc-ledger.csv');
  }
  async function detail(key){
   const current=epoch;
@@ -670,7 +666,7 @@
     case 'method':return payment(method);
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
-    case 'copy-ref':return copyRef();
+    case 'copy-ref':return copyRef(control);
     case 'retry':return submitPayment();
     case 'check':case 'simulate':case 'cancel':return checkSale(action);
     case 'edit':return edit(id);

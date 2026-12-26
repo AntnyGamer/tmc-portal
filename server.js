@@ -4,15 +4,15 @@ const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
 const {registerPos}=require('./src/portal/pos');
 const {squareConfig}=require('./src/portal/pos-square');
 const {gmailConfig}=require('./src/portal/pos-gmail');
+const {startPollingWorker}=require('./src/process-utils');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
-const {schema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations}=require('./src/portal/bot-integration-controls');
-const {schema:BAILEYS_SESSION_SCHEMA,createBaileysManager,registerBaileysAdmin}=require('./src/portal/baileys-session');
-const {schema:BAILEYS_COMMAND_SCHEMA,createBaileysCommandHandler,registerBaileysAccount}=require('./src/portal/baileys-commands');
-const {commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
+const {integrationSchema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations,commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const {schema:BAILEYS_SESSION_SCHEMA,createBaileysManager,registerBaileysAdmin}=require('./src/portal/baileys-session');
+const {schema:BAILEYS_COMMAND_SCHEMA,createBaileysCommandHandler,registerBaileysAccount}=require('./src/portal/baileys-commands');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
@@ -2119,67 +2119,50 @@ if(require.main===module)initDb().then(()=>{
  const stopNewsletterVerification=startNewsletterVerification(pool,SESSION_KEY);
  const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
  const stopAutomations=startAutomations(pool);
- let donationSyncRunning=false;
  async function syncRegisterDonations(){
-  if(donationSyncRunning||stopping)return;
-  donationSyncRunning=true;
+  // Claim with a short lease so slow Google Sheets HTTP calls never sit inside an open DB transaction.
+  const sale=await withTransaction(pool,async db=>{
+   const {rows:[row]}=await db.query(`WITH candidate AS (
+     SELECT d.sale FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
+     WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
+       AND (d.lease_until IS NULL OR d.lease_until<now())
+     ORDER BY d.retry_at,s.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+    )
+    UPDATE pos_donation_sync d SET lease_until=now()+interval '45 seconds',attempts=d.attempts+1
+    FROM candidate c JOIN pos_sales s ON s.id=c.sale
+    WHERE d.sale=c.sale
+    RETURNING s.*,d.attempts AS sync_attempts`);
+   return row||null;
+  });
+  if(!sale)return;
   try{
-   // Claim with a short lease so slow Google Sheets HTTP calls never sit inside an open DB transaction.
-   const sale=await withTransaction(pool,async db=>{
-    const {rows:[row]}=await db.query(`WITH candidate AS (
-      SELECT d.sale FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
-      WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
-        AND (d.lease_until IS NULL OR d.lease_until<now())
-      ORDER BY d.retry_at,s.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
-     )
-     UPDATE pos_donation_sync d SET lease_until=now()+interval '45 seconds',attempts=d.attempts+1
-     FROM candidate c JOIN pos_sales s ON s.id=c.sale
-     WHERE d.sale=c.sale
-     RETURNING s.*,d.attempts AS sync_attempts`);
-    return row||null;
-   });
-   if(!sale)return;
-   try{
-    await donationSheet.syncDonation(sale);
-    await pool.query(
-     'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1',
-     [sale.id,sale.revision]
-    );
-    donationChange=crypto.randomUUID();
-   }catch(error){
-    const delayMins=Math.min(60,2**Math.max(0,(sale.sync_attempts||1)-1));
-    await pool.query(
-     "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1",
-     [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160)]
-    );
-    console.error('Register donation synchronization failed:',error.code||error.name);
-   }
-  }catch(error){console.error('Register donation worker failed:',error.code||error.name);}
-  finally{donationSyncRunning=false;}
+   await donationSheet.syncDonation(sale);
+   await pool.query(
+    'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1',
+    [sale.id,sale.revision]
+   );
+   donationChange=crypto.randomUUID();
+  }catch(error){
+   const delayMins=Math.min(60,2**Math.max(0,(sale.sync_attempts||1)-1));
+   await pool.query(
+    "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1",
+    [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160)]
+   );
+   console.error('Register donation synchronization failed:',error.code||error.name);
+  }
  }
- const donationSyncTimer=process.env.NODE_ENV==='production'&&productionMain()&&process.env.GOOGLE_SHEETS_CREDENTIALS_JSON?setInterval(()=>{void syncRegisterDonations();},5000):null;
- donationSyncTimer?.unref();
- if(donationSyncTimer)void syncRegisterDonations();
- let gmailScanRunning=false;
- async function pollTransferEmails(){
-  if(gmailScanRunning||stopping||!posServices.gmail)return;
-  gmailScanRunning=true;
-  try{await posServices.gmail.scan();}
-  catch(error){console.error('Transfer email monitor failed:',error.code||error.name);}
-  finally{gmailScanRunning=false;}
- }
- const gmailScanTimer=posServices.gmail?setInterval(()=>{void pollTransferEmails();},20_000):null;
- gmailScanTimer?.unref();
- let squareReconcileRunning=false;
- async function reconcileSquareSales(){
-  if(squareReconcileRunning||stopping||!posServices.square)return;
-  squareReconcileRunning=true;
-  try{await posServices.square.reconcileOpen(10);}
-  catch(error){console.error('Square reconciliation failed:',error.code||error.name);}
-  finally{squareReconcileRunning=false;}
- }
- const squareReconcileTimer=posServices.square?setInterval(()=>{void reconcileSquareSales();},5*60_000):null;
- squareReconcileTimer?.unref();
+ const stopDonationSync=startPollingWorker({
+  enabled:process.env.NODE_ENV==='production'&&productionMain()&&Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),
+  intervalMs:5000,task:syncRegisterDonations,errorLabel:'Register donation worker failed:'
+ });
+ const stopGmailMonitor=startPollingWorker({
+  enabled:Boolean(posServices.gmail),intervalMs:20_000,initialDelayMs:20_000,
+  task:()=>posServices.gmail.scan(),errorLabel:'Transfer email monitor failed:'
+ });
+ const stopSquareReconcile=startPollingWorker({
+  enabled:Boolean(posServices.square),intervalMs:5*60_000,initialDelayMs:5*60_000,
+  task:()=>posServices.square.reconcileOpen(10),errorLabel:'Square reconciliation failed:'
+ });
  const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
  if(!isPreview())void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
  const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
@@ -2284,7 +2267,7 @@ if(require.main===module)initDb().then(()=>{
    pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
   },15*60_000);cleanup.unref();
  const stop=()=>{if(stopping)return;stopping=true;const baileysStopped=Promise.resolve().then(()=>baileysManager.stop()).catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- const shutdown=()=>{clearInterval(donationSyncTimer);clearInterval(gmailScanTimer);clearInterval(squareReconcileTimer);stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
+ const shutdown=()=>{stopDonationSync();stopGmailMonitor();stopSquareReconcile();stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

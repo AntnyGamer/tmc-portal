@@ -941,25 +941,59 @@ function exportAnalyticsCsv(data){
   }
   lines.push('');
  }
- const sections=[
-  ['newVsReturning','New vs returning',['Segment'],['Active visitors','Sessions','Page views','Engagement rate','Total engagement (s)']],
-  ['channels','Channels',['Channel'],['Sessions','Active visitors','Engagement rate']],
-  ['channelConversions','Channel conversions',['Channel','Event'],['Completions']],
-  ['sources','Sources & medium',['Source / medium'],['Sessions','Active visitors','Engagement rate']],
-  ['referrals','Referrals',['Referrer'],['Sessions','Active visitors']],
-  ['campaigns','Traffic campaigns',['Campaign'],['Sessions','Active visitors','Engagement rate']],
-  ['campaignConversions','Campaign conversions',['Campaign','Event'],['Completions']],
-  ['pages','Top pages',['Page path'],['Page views','Active visitors','Total engagement (s)']],
-  ['landingPages','Landing pages',['Landing page'],['Sessions','Active visitors','Engagement rate','Total engagement (s)']],
-  ['countries','Countries',['Country'],['Sessions','Active visitors']],
-  ['regions','Regions',['Region','Country'],['Sessions','Active visitors']],
-  ['cities','Cities',['City','Region','Country'],['Sessions','Active visitors']],
-  ['devices','Devices',['Device'],['Sessions','Active visitors','Engagement rate']],
-  ['browsers','Browsers',['Browser'],['Sessions','Active visitors']],
-  ['systems','Operating systems',['Operating system'],['Sessions','Active visitors']],
-  ['weekdays','Activity by weekday',['Weekday'],['Sessions','Active visitors']]
- ];
- for(const [key,title,dims,mets] of sections){
+const ANALYTICS_CSV_SECTIONS=[
+ ['newVsReturning','New vs returning',['Segment'],['Active visitors','Sessions','Page views','Engagement rate','Total engagement (s)']],
+ ['channels','Channels',['Channel'],['Sessions','Active visitors','Engagement rate']],
+ ['channelConversions','Channel conversions',['Channel','Event'],['Completions']],
+ ['sources','Sources & medium',['Source / medium'],['Sessions','Active visitors','Engagement rate']],
+ ['referrals','Referrals',['Referrer'],['Sessions','Active visitors']],
+ ['campaigns','Traffic campaigns',['Campaign'],['Sessions','Active visitors','Engagement rate']],
+ ['campaignConversions','Campaign conversions',['Campaign','Event'],['Completions']],
+ ['pages','Top pages',['Page path'],['Page views','Active visitors','Total engagement (s)']],
+ ['landingPages','Landing pages',['Landing page'],['Sessions','Active visitors','Engagement rate','Total engagement (s)']],
+ ['countries','Countries',['Country'],['Sessions','Active visitors']],
+ ['regions','Regions',['Region','Country'],['Sessions','Active visitors']],
+ ['cities','Cities',['City','Region','Country'],['Sessions','Active visitors']],
+ ['devices','Devices',['Device'],['Sessions','Active visitors','Engagement rate']],
+ ['browsers','Browsers',['Browser'],['Sessions','Active visitors']],
+ ['systems','Operating systems',['Operating system'],['Sessions','Active visitors']],
+ ['weekdays','Activity by weekday',['Weekday'],['Sessions','Active visitors']]
+];
+function analyticsRow(item,max,total,{label=item.dimensions[0],badge,cols}){
+ const tr=make('tr');
+ tr.append(rankedCell(label,item.metrics[0],max,badge));
+ for(const col of cols){
+  const v=col==='share'?(total>0?fmtPct(item.metrics[0]/total,1):'—')
+   :col[0]==='int'?fmtInt(item.metrics[col[1]])
+   :col[0]==='pct'?fmtPct(item.metrics[col[1]],1)
+   :fmtDuration(fmtDurationAvg(item.metrics[col[1]],item.metrics[col[2]]));
+  tr.append(numCell(v));
+ }
+ return tr;
+}
+function analyticsBreakdownSpec(spec,data,convs){
+ const report=data.reports[spec.key];
+ if(!report)return null;
+ return {
+  id:spec.key,label:spec.tab||spec.title,report,
+  render:(asTable)=> (asTable?analyticsRankedTable:analyticsBreakdownCard.bind(null,spec.title))(
+   report,spec.headers,
+   (item,max,total)=>analyticsRow(item,max,total,{
+    label:spec.label?spec.label(item):item.dimensions[0],
+    badge:spec.convs?convs[spec.convs]?.get(item.dimensions[0]):undefined,
+    cols:spec.cols
+   }),
+   spec.cityPrivacy?{minCityUsers:data.minCityUsers||5}:undefined
+  )
+ };
+}
+function analyticsBreakdownGrid(output,title,specs,data,convs){
+ const cards=specs.map(s=>analyticsBreakdownSpec(s,data,convs)?.render(false)).filter(Boolean);
+ if(!cards.length)return;
+ output.append(Object.assign(make('h4',title),{className:'analytics-section-title'}));
+ const grid=make('div');grid.className='analytics-grid-2';grid.append(...cards);output.append(grid);
+}
+ for(const [key,title,dims,mets] of ANALYTICS_CSV_SECTIONS){
   const report=data.reports[key];
   if(!report)continue;
   push(title);
@@ -974,12 +1008,7 @@ function exportAnalyticsCsv(data){
   lines.push('');
  }
  const safeDate=v=>/^\d{4}-\d\d-\d\d$/.test(String(v||''))?v:'report';
- const url=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
- const link=make('a');
- link.href=url;
- link.download=`tmc-analytics-${safeDate(selected.startDate)}-to-${safeDate(selected.endDate)}.csv`;
- link.click();
- setTimeout(()=>URL.revokeObjectURL(url),1000);
+ downloadBlob(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),`tmc-analytics-${safeDate(selected.startDate)}-to-${safeDate(selected.endDate)}.csv`,1000);
 }
 let analyticsGeneration=0,realtimeGeneration=0,lastAnalyticsReport=null;
 function resetRealtime(){
@@ -1076,75 +1105,33 @@ async function analytics(){
  if(outcomesRow.length){
   const grid=make('div');grid.className='analytics-grid-2';grid.append(...outcomesRow);output.append(grid);
  }
- const channelConvs=summarizeConversions(data.reports.channelConversions,0);
- const campaignConvs=summarizeConversions(data.reports.campaignConversions,0);
- const acquisitionCards=[];
- if(data.reports.channels)acquisitionCards.push(analyticsBreakdownCard('Channels',data.reports.channels,[['Channel',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
-  const name=item.dimensions[0]==='(not set)'?'Unattributed':item.dimensions[0];
-  const tr=make('tr');
-  tr.append(rankedCell(name,item.metrics[0],max,channelConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(data.reports.sources)acquisitionCards.push(analyticsBreakdownCard('Sources & medium',data.reports.sources,[['Source / medium',false],['Sessions',true],['Visitors',true],['Eng. rate',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(data.reports.referrals)acquisitionCards.push(analyticsBreakdownCard('Referrals',data.reports.referrals,[['Referrer',false],['Sessions',true],['Visitors',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));
-  return tr;
- }));
- if(data.reports.campaigns)acquisitionCards.push(analyticsBreakdownCard('Traffic campaigns',data.reports.campaigns,[['Campaign',false],['Sessions',true],['Eng. rate',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max,campaignConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(acquisitionCards.length){
-  output.append(Object.assign(make('h4','Acquisition'),{className:'analytics-section-title'}));
-  const grid=make('div');grid.className='analytics-grid-2';grid.append(...acquisitionCards);output.append(grid);
- }
- const contentCards=[];
- if(data.reports.pages)contentCards.push(analyticsBreakdownCard('Top pages',data.reports.pages,[['Page',false],['Views',true],['Visitors',true],['Avg. eng.',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtDuration(fmtDurationAvg(item.metrics[2],item.metrics[1]))));
-  return tr;
- }));
- if(data.reports.landingPages)contentCards.push(analyticsBreakdownCard('Landing pages',data.reports.landingPages,[['Landing page',false],['Sessions',true],['Eng. rate',true],['Avg. eng.',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)),numCell(fmtDuration(fmtDurationAvg(item.metrics[3],item.metrics[1]))));
-  return tr;
- }));
- if(contentCards.length){
-  output.append(Object.assign(make('h4','Content'),{className:'analytics-section-title'}));
-  const grid=make('div');grid.className='analytics-grid-2';grid.append(...contentCards);output.append(grid);
- }
- const geoCard=analyticsTabbedCard('Geography',[
-  {id:'countries',label:'Country',report:data.reports.countries,render:()=>analyticsRankedTable(data.reports.countries,[['Country',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'regions',label:'Region',report:data.reports.regions,render:()=>analyticsRankedTable(data.reports.regions,[['Region',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const label=[item.dimensions[0],item.dimensions[1]].filter(Boolean).join(', ');
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'cities',label:'City',report:data.reports.cities,render:()=>analyticsRankedTable(data.reports.cities,[['City',false],['Sessions',true],['Visitors',true]],(item,max)=>{
-   const label=[item.dimensions[0],item.dimensions[1],item.dimensions[2]].filter(Boolean).join(', ');
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));return tr;
-  },{minCityUsers:data.minCityUsers||5})}
- ]);
- const techCard=analyticsTabbedCard('Technology',[
-  {id:'devices',label:'Devices',report:data.reports.devices,render:()=>analyticsRankedTable(data.reports.devices,[['Device',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
-   const label=item.dimensions[0].charAt(0).toUpperCase()+item.dimensions[0].slice(1);
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));return tr;
-  })},
-  {id:'browsers',label:'Browsers',report:data.reports.browsers,render:()=>analyticsRankedTable(data.reports.browsers,[['Browser',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'systems',label:'OS',report:data.reports.systems,render:()=>analyticsRankedTable(data.reports.systems,[['Operating system',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })}
- ]);
- const audienceCards=[geoCard,techCard].filter(Boolean);
+ const convs={
+  channel:summarizeConversions(data.reports.channelConversions,0),
+  campaign:summarizeConversions(data.reports.campaignConversions,0)
+ };
+ analyticsBreakdownGrid(output,'Acquisition',[
+  {key:'channels',title:'Channels',headers:[['Channel',false],['Sessions',true],['Share',true],['Eng. rate',true]],label:item=>item.dimensions[0]==='(not set)'?'Unattributed':item.dimensions[0],convs:'channel',cols:[['int',0],'share',['pct',2]]},
+  {key:'sources',title:'Sources & medium',headers:[['Source / medium',false],['Sessions',true],['Visitors',true],['Eng. rate',true]],cols:[['int',0],['int',1],['pct',2]]},
+  {key:'referrals',title:'Referrals',headers:[['Referrer',false],['Sessions',true],['Visitors',true]],cols:[['int',0],['int',1]]},
+  {key:'campaigns',title:'Traffic campaigns',headers:[['Campaign',false],['Sessions',true],['Eng. rate',true]],convs:'campaign',cols:[['int',0],['pct',2]]}
+ ],data,convs);
+ analyticsBreakdownGrid(output,'Content',[
+  {key:'pages',title:'Top pages',headers:[['Page',false],['Views',true],['Visitors',true],['Avg. eng.',true]],cols:[['int',0],['int',1],['dur',2,1]]},
+  {key:'landingPages',title:'Landing pages',headers:[['Landing page',false],['Sessions',true],['Eng. rate',true],['Avg. eng.',true]],cols:[['int',0],['pct',2],['dur',3,1]]}
+ ],data,convs);
+ const tabbed=(title,specs)=>analyticsTabbedCard(title,specs.map(s=>analyticsBreakdownSpec(s,data,convs)).filter(Boolean).map(t=>({...t,render:()=>t.render(true)})));
+ const audienceCards=[
+  tabbed('Geography',[
+   {key:'countries',tab:'Country',headers:[['Country',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']},
+   {key:'regions',tab:'Region',headers:[['Region',false],['Sessions',true],['Visitors',true],['Share',true]],label:item=>[item.dimensions[0],item.dimensions[1]].filter(Boolean).join(', '),cols:[['int',0],['int',1],'share']},
+   {key:'cities',tab:'City',headers:[['City',false],['Sessions',true],['Visitors',true]],label:item=>[item.dimensions[0],item.dimensions[1],item.dimensions[2]].filter(Boolean).join(', '),cols:[['int',0],['int',1]],cityPrivacy:true}
+  ]),
+  tabbed('Technology',[
+   {key:'devices',tab:'Devices',headers:[['Device',false],['Sessions',true],['Share',true],['Eng. rate',true]],label:item=>item.dimensions[0].charAt(0).toUpperCase()+item.dimensions[0].slice(1),cols:[['int',0],'share',['pct',2]]},
+   {key:'browsers',tab:'Browsers',headers:[['Browser',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']},
+   {key:'systems',tab:'OS',headers:[['Operating system',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']}
+  ])
+ ].filter(Boolean);
  if(audienceCards.length||data.reports.weekdays){
   output.append(Object.assign(make('h4','Audience & timing'),{className:'analytics-section-title'}));
   if(audienceCards.length){
@@ -1531,12 +1518,7 @@ redirectForm.onsubmit=action('redirect-status',async()=>{
  $('redirect-status').textContent='Redirect saved.';
 });
 $('redirect-export').onclick=()=>{
- const url=URL.createObjectURL(new Blob([JSON.stringify(redirects,null,2)],{type:'application/json'}));
- const link=make('a');
- link.href=url;
- link.download='tmc-website-redirects.json';
- link.click();
- setTimeout(()=>URL.revokeObjectURL(url),1000);
+ downloadBlob(new Blob([JSON.stringify(redirects,null,2)],{type:'application/json'}),'tmc-website-redirects.json',1000);
 };
 $('automation-load').onclick=action('automation-status',loadAutomations);
 $('automation-new').onclick=()=>{editAutomation();$('automation-title').focus();};

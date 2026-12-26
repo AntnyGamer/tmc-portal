@@ -3,19 +3,11 @@ process.env.TMC_OWNER_PERSON_ID='1';
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='database-integration-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const pg=require('pg');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,patchPgPool,closeServer}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 let database;
-pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){
-  await database.exec(sql);return {rows:[],rowCount:0};
- }
- const result=await database.query(sql,params);
- return {...result,rowCount:result.affectedRows||result.rows.length};
-};
-pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
+patchPgPool(()=>database);
 const {app,encodePassword,sign,unsign,initializeDatabase}=require('../server');
 const {withTransaction}=require('../src/data/transaction');
 
@@ -246,5 +238,5 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal(denied.status,401,'deactivated users cannot sign back in');
   const retained=await database.query('SELECT COUNT(*)::int AS count FROM tasks WHERE person_id=$1',[target]);
   assert.ok(retained.rows[0].count>0,'deactivation retains the user\'s work history');
- }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+ }finally{await closeServer(server);await database.close();}
 });

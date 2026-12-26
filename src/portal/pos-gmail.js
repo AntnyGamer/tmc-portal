@@ -1,10 +1,9 @@
 'use strict';
 const {createHash}=require('node:crypto');
-const {UserRefreshClient}=require('google-auth-library');
+const {createGoogleOwnerClient,OWNER_EMAIL,parseAuthorizedUser}=require('../data/google-auth');
 const {withTransaction}=require('../data/transaction');
 const {check,audit,extractPaymentRefs,transferTargets}=require('./pos-store');
 
-const OWNER_EMAIL='themoralcoalition@gmail.com';
 const GMAIL_BASE='https://gmail.googleapis.com/gmail/v1/users/me';
 const MAX_BODY_BYTES=200*1024;
 const WINDOW_BEFORE_MS=2*60_000;
@@ -31,9 +30,8 @@ function gmailConfig(env=process.env){
  const credentialJson=env.GOOGLE_GMAIL_CREDENTIALS_JSON?.trim()||'';
  if(!credentialJson)return null;
  let credentials;
- try{credentials=JSON.parse(credentialJson);}catch{return null;}
- if(credentials?.type!=='authorized_user'||typeof credentials.refresh_token!=='string'||
-  typeof credentials.client_id!=='string'||typeof credentials.client_secret!=='string')return null;
+ try{credentials=parseAuthorizedUser(credentialJson);}catch{return null;}
+ if(!credentials)return null;
  const extraZelleSenders=parseList(env.GOOGLE_GMAIL_ZELLE_SENDERS,EMAIL_PATTERN);
  const zelleDomains=parseList(env.GOOGLE_GMAIL_ZELLE_DOMAINS,DOMAIN_PATTERN);
  const rawLast4=String(env.GOOGLE_GMAIL_ZELLE_ACCOUNT_LAST4||'').trim();
@@ -55,13 +53,10 @@ function headerValues(headers,name){
 
 function singleEmailAddress(raw){
  // Strip display names completely — never read, store, or match personal names.
- const matches=[...String(raw||'').matchAll(/(?:<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"']+@[^\s<>,;"']+))/g)]
-  .map(m=>(m[1]||m[2]).trim().toLowerCase());
- if(matches.length!==1)return null;
+ const matches=allEmailAddresses(raw);
+ if(matches.length!==1||!EMAIL_PATTERN.test(matches[0]))return null;
  const addr=matches[0];
- if(!EMAIL_PATTERN.test(addr))return null;
- const domain=addr.slice(addr.lastIndexOf('@')+1);
- return {address:addr,domain};
+ return {address:addr,domain:addr.slice(addr.lastIndexOf('@')+1)};
 }
 
 function allEmailAddresses(raw){
@@ -202,51 +197,47 @@ function parseCashAppReceipt(subject,parts){
  return {skip:false,amount,providerTxId,refs,destination};
 }
 
-function parseFultonZelleReceipt(subject,parts){
- // Verified Fulton Bank Business Zelle incoming payment format (Email ID: ZEL913, HTML-only):
- // Subject: "We deposited your payment"
- // Body table: Confirmation Number | <id>, Amount | $<amount>, From | <ignored>, To | <org, bank, account #####XXXX>
- // Footer: "Email ID: ZEL913"
- const body=parts.html||parts.plain;
- if(!/^we deposited your payment$/i.test(subject.trim()))return {skip:true,reason:'Not a Zelle deposited payment email'};
- if(!body||!/\bemail\s+id:\s*zel913\b/i.test(body)||!/we have successfully deposited the zelle/i.test(body)){
-  return {skip:true,reason:'Not a verified Zelle deposit template (ZEL913)'};
+function parseZelleReceipt(subject,parts,{fulton=false}={}){
+ const rawBody=parts.html||parts.plain;
+ const combined=(subject+'\n'+rawBody).slice(0,MAX_BODY_BYTES);
+ const section=(fulton?rawBody:combined).split(/\bsincerely,/i)[0]||(fulton?rawBody:combined);
+ if(fulton){
+  // Verified Fulton Bank Business Zelle incoming payment format (Email ID: ZEL913, HTML-only):
+  if(!/^we deposited your payment$/i.test(subject.trim()))return {skip:true,reason:'Not a Zelle deposited payment email'};
+  if(!rawBody||!/\bemail\s+id:\s*zel913\b/i.test(rawBody)||!/we have successfully deposited the zelle/i.test(rawBody)){
+   return {skip:true,reason:'Not a verified Zelle deposit template (ZEL913)'};
+  }
+  if(/\b(?:failed|declined|cancel(?:l?ed)|returned|reversed|pending)\b/i.test(section)){
+   return {skip:true,reason:'Non-completed Zelle notification'};
+  }
+ }else{
+  // Fallback only for explicitly configured additional bank domains via GOOGLE_GMAIL_ZELLE_DOMAINS.
+  if(/\b(?:you sent|payment sent|failed|declined|cancel(?:l?ed)|returned|reversed|pending|requested|enrolled|verification code|profile has changed)\b/i.test(subject)){
+   return {skip:true,reason:'Not a confirmed incoming Zelle notification'};
+  }
+  if(!/\b(?:sent you|received|deposited)\b/i.test(combined)||!/\$[0-9]/.test(combined)){
+   return {skip:true,reason:'Not a confirmed incoming Zelle payment'};
+  }
  }
- if(/\b(?:failed|declined|cancel(?:l?ed)|returned|reversed|pending)\b/i.test(body.split(/\bsincerely,/i)[0]||body)){
-  return {skip:true,reason:'Non-completed Zelle notification'};
- }
- const section=body.split(/\bsincerely,/i)[0]||body;
- const rawTx=/\bconfirmation\s+number\s*\|?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i.exec(section)?.[1]||null;
- const providerTxId=normalizeTxId(rawTx);
- const amount=centsFromTokens(section,/\bamount\s*\|\s*\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
-  ??centsFromTokens(section,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g);
- // Extract only the masked account suffix (never personal/account-holder names).
- const toRow=/\bto\s*\|\s*([^\n]+)/i.exec(section)?.[1]||'';
- const last4=/#{3,}(\d{3,6})\b/.exec(toRow)?.[1]||null;
- const destination=last4?'acct:'+last4:null;
- // Scan receipt section for TMC-XXXXXXXX in case Fulton Bank includes a memo field on memoed transfers.
- const refs=extractPaymentRefs(section);
- return {skip:false,amount,providerTxId,refs,destination};
-}
-
-function parseGenericZelleReceipt(subject,parts){
- // Fallback only for explicitly configured additional bank domains via GOOGLE_GMAIL_ZELLE_DOMAINS.
- const combined=(subject+'\n'+(parts.html||parts.plain)).slice(0,MAX_BODY_BYTES);
- if(/\b(?:you sent|payment sent|failed|declined|cancel(?:l?ed)|returned|reversed|pending|requested|enrolled|verification code|profile has changed)\b/i.test(subject)){
-  return {skip:true,reason:'Not a confirmed incoming Zelle notification'};
- }
- if(!/\b(?:sent you|received|deposited)\b/i.test(combined)||!/\$[0-9]/.test(combined)){
-  return {skip:true,reason:'Not a confirmed incoming Zelle payment'};
- }
- const section=combined.split(/\bsincerely,/i)[0]||combined;
- const rawTx=/\b(?:confirmation|transaction|reference)\s*(?:number|num|no\.?|id|code|#)\s*\|?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i.exec(section)?.[1]||null;
- const providerTxId=normalizeTxId(rawTx);
+ const txPattern=fulton
+  ?/\bconfirmation\s+number\s*\|?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i
+  :/\b(?:confirmation|transaction|reference)\s*(?:number|num|no\.?|id|code|#)\s*\|?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i;
+ const providerTxId=normalizeTxId(txPattern.exec(section)?.[1]||null);
  const amount=centsFromTokens(section,/\bamount\s*\|?\s*:?\s*\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
-  ??centsFromTokens(subject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  ??(fulton?null:centsFromTokens(subject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g))
   ??centsFromTokens(section,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
- const emailMatch=/\b(?:to|into|enrolled(?:\s+email)?)\s*[:|]?\s*([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\b/i.exec(section)?.[1];
- const refs=extractPaymentRefs(section);
- return {skip:false,amount,providerTxId,refs,destination:emailMatch?emailMatch.toLowerCase():null};
+ let destination=null;
+ if(fulton){
+  // Extract only the masked account suffix (never personal/account-holder names).
+  const toRow=/\bto\s*\|\s*([^\n]+)/i.exec(section)?.[1]||'';
+  const last4=/#{3,}(\d{3,6})\b/.exec(toRow)?.[1]||null;
+  destination=last4?'acct:'+last4:null;
+ }else{
+  const emailMatch=/\b(?:to|into|enrolled(?:\s+email)?)\s*[:|]?\s*([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\b/i.exec(section)?.[1];
+  destination=emailMatch?emailMatch.toLowerCase():null;
+ }
+ // Scan receipt section for TMC-XXXXXXXX in case the bank includes a memo field on memoed transfers.
+ return {skip:false,amount,providerTxId,refs:extractPaymentRefs(section),destination};
 }
 
 function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[]}={}){
@@ -271,9 +262,7 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
  const parts=extractBodyParts(message.payload);
  const parsed=isCashApp
   ?parseCashAppReceipt(subject,parts)
-  :from.address==='fultonbankzelle@customercenter.net'
-   ?parseFultonZelleReceipt(subject,parts)
-   :parseGenericZelleReceipt(subject,parts);
+  :parseZelleReceipt(subject,parts,{fulton:from.address==='fultonbankzelle@customercenter.net'});
  if(parsed.skip)return parsed;
 
  const auth=verifyGmailAuth(headers,from.domain);
@@ -298,33 +287,23 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
 }
 
 function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={}){
- let clientPromise=null;
+ const ownerClient=createGoogleOwnerClient({
+  credentialJson:config.credentialJson,timeoutMs:8000,
+  verifyIdentity:async client=>{
+   const profile=await client.request({url:GMAIL_BASE+'/profile',method:'GET',timeout:8000,retry:false});
+   if(String(profile.data?.emailAddress||'').toLowerCase()!==OWNER_EMAIL)throw Error('Wrong mailbox');
+  }
+ });
  let runningPromise=null;
  let lastScanAt=0;
 
  async function request(options){
   if(providedRequest)return providedRequest(options);
-  try{
-   if(!clientPromise){
-    clientPromise=(async()=>{
-     const client=new UserRefreshClient({
-      clientId:config.credentials.client_id,
-      clientSecret:config.credentials.client_secret,
-      refreshToken:config.credentials.refresh_token
-     });
-     const profile=await client.request({url:GMAIL_BASE+'/profile',method:'GET',timeout:8000,retry:false});
-     if(String(profile.data?.emailAddress||'').toLowerCase()!==OWNER_EMAIL)throw Error('Wrong mailbox');
-     return client;
-    })();
-   }
-   return await (await clientPromise).request({...options,timeout:8000,retry:false});
-  }catch(error){
-   clientPromise=null;
-   throw error;
-  }
+  return ownerClient.request(options);
  }
 
  async function checkAccess(){
+  if(!providedRequest)return ownerClient.verify();
   const {data}=await request({url:GMAIL_BASE+'/profile',method:'GET'});
   if(String(data?.emailAddress||'').toLowerCase()!==OWNER_EMAIL)throw Error('Wrong mailbox');
  }

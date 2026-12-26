@@ -26,16 +26,9 @@ driveModule.createResourceDrive = ({folderId}) => ({
  }
 });
 
+const {patchPgPool}=require('./helpers/server-harness');
 let database;
-pg.Pool.prototype.query = async function(sql,params=[]) {
- if (sql.trim().startsWith('CREATE TABLE IF NOT EXISTS people')) {
-  await database.exec(sql);
-  return {rows:[],rowCount:0};
- }
- const result=await database.query(sql,params);
- return {...result,rowCount:result.affectedRows || result.rows.length};
-};
-pg.Pool.prototype.connect = async function() {return {query:this.query.bind(this),release(){}};};
+patchPgPool(()=>database);
 const {app,encodePassword,initializeDatabase} = require('../server');
 const {zonedInstant,webUrl} = require('../src/portal/member-hub-common');
 const {renderCalendar,calendarEntry} = require('../src/portal/member-calendar');

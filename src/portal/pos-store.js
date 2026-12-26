@@ -1,12 +1,14 @@
 'use strict';
 const {createHash,randomBytes}=require('node:crypto');
 const {httpError}=require('../http-error');
+const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
 const {isPreview}=require('./deployment-env');
 const qrCode=require('qrcode-generator');
 
 // Keep immutable sale snapshots even if an account or a product later disappears.
 // The ledger is authoritative; the donation sheet is a separate projection.
+const CARD_MIN_CENTS=100;
 const generalId='00000000-0000-4000-8000-000000000001';
 const REF_ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const REF_TOKEN=/\bTMC-[A-HJ-NP-Z2-9]{8}\b/gi;
@@ -29,6 +31,7 @@ const schema=`
   status TEXT NOT NULL CHECK(status IN ('pending','awaiting_transfer','paid','refund_pending','partial','refunded','void')),
   fee INTEGER CHECK(fee>=0), refunded INTEGER NOT NULL DEFAULT 0 CHECK(refunded BETWEEN 0 AND amount),
   paid_at TIMESTAMPTZ, refund_key UUID, refund_id TEXT, revision INTEGER NOT NULL DEFAULT 1,
+  donor JSONB, provider TEXT, payment_ref TEXT, verification TEXT, square_order_id TEXT, reconciled_at TIMESTAMPTZ,
   CHECK(method='card' OR fee IS NOT NULL),
   CHECK(status NOT IN ('paid','partial','refunded','refund_pending') OR paid_at IS NOT NULL)
  );
@@ -79,7 +82,8 @@ const schema=`
  CREATE INDEX IF NOT EXISTS pos_event_state ON pos_payment_events(match_state,received_at DESC);
  CREATE TABLE IF NOT EXISTS pos_donation_sync (
   sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
-  retry_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts INTEGER NOT NULL DEFAULT 0, last_error VARCHAR(160), lease_until TIMESTAMPTZ
  );
  ALTER TABLE pos_donation_sync ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
  ALTER TABLE pos_donation_sync ADD COLUMN IF NOT EXISTS last_error VARCHAR(160);
@@ -93,8 +97,7 @@ const schema=`
   RETURN NEW;
  END;
  $queue$;
- DROP TRIGGER IF EXISTS pos_donation_queue ON pos_sales;
- CREATE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
+ CREATE OR REPLACE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
  DROP VIEW IF EXISTS pos_ledger;
  CREATE VIEW pos_ledger AS
  SELECT id,request_hash,fundraiser,title,operator_id,operator_name,created_at,kind,items,method,amount,tendered,
@@ -263,7 +266,7 @@ async function checkout(db,user,body,square){
  if(raw!=null){
   check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Check donor details.');
   donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
-  check(!donor.email||/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(donor.email),'Enter a valid donor email.');
+  check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
   check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
   if(!Object.values(donor).some(Boolean))donor=null;
  }
@@ -282,7 +285,7 @@ async function checkout(db,user,body,square){
   return {name:product.name,price:product.price,quantity};
  });
  check(amount===items.reduce((total,p)=>total+p.price*p.quantity,custom),'Total changed. Check the amounts.');
- if(card)check(amount>=100,'Card payments require at least $1.00.');
+ if(card)check(amount>=CARD_MIN_CENTS,'Card payments require at least $1.00.');
  const status=card?'pending':deferTransfer?'awaiting_transfer':'paid';
  const provider=card?'square':null;
  const verification=status==='paid'?'manual':null;
@@ -304,7 +307,7 @@ async function checkout(db,user,body,square){
  return sale;
 }
 module.exports={
- generalId,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
+ generalId,CARD_MIN_CENTS,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
  transferPaymentUrl,transferTargets,configuration,canSell,catalog,transferDisplay,
  paymentQR,audit,findSale,receipt,checkout
 };

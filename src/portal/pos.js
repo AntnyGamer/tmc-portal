@@ -3,6 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {isPreview}=require('./deployment-env');
+const {csvField}=require('./subscriber-management');
 const {generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
@@ -24,11 +25,7 @@ function reportFilter(query){
  check(!query.from||!query.to||query.from<=query.to,'End date must be on or after start date.');
  return {where:conditions.join(' AND '),values};
 }
-function csvCell(value){
- if(value==null)return '';
- const text=value instanceof Date?value.toISOString():String(value);
- return '"'+(/^\s*[=+@-]/.test(text)&&typeof value!=='number'?"'":'')+text.replaceAll('"','""')+'"';
-}
+const csvCell=value=>typeof value==='number'?`"${value}"`:csvField(value);
 const columns='id,created_at,paid_at,fundraiser,title,operator_id,operator_name,kind,method,provider,verification,payment_ref,status,amount,gross,fee,refunded,net,reference,refund_id,reconciled_at,sandbox';
 async function report(pool,req,res){
  const {where,values}=reportFilter(req.query);

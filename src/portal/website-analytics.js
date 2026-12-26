@@ -1,6 +1,6 @@
 'use strict';
 
-const {JWT}=require('google-auth-library');
+const {parseServiceAccount,createServiceAccountClient}=require('../data/google-auth');
 const {productionMain}=require('./deployment-env');
 const DAY=86400_000;
 const MAX_RANGE_DAYS=366;
@@ -29,9 +29,7 @@ function reportDates({from,through}){
 function clientFor(env){
  if(!productionMain(env)||!/^\d{3,20}$/.test(env.TMC_GA4_PROPERTY_ID??'')||!env.TMC_GA4_SERVICE_ACCOUNT_JSON)return null;
  try{
-  const credential=JSON.parse(env.TMC_GA4_SERVICE_ACCOUNT_JSON);
-  if(credential.type!=='service_account'||!credential.client_email||!credential.private_key)return null;
-  return new JWT({email:credential.client_email,key:credential.private_key,scopes:['https://www.googleapis.com/auth/analytics.readonly']});
+  return createServiceAccountClient(parseServiceAccount(env.TMC_GA4_SERVICE_ACCOUNT_JSON),['https://www.googleapis.com/auth/analytics.readonly']);
  }catch{return null;}
 }
 function cleanRows(report){

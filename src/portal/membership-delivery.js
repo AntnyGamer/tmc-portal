@@ -96,20 +96,14 @@ async function processMembershipDelivery(pool,{key,deliver=sendEmail}){
  }
 }
 
+const {startPollingWorker}=require('../process-utils');
 function startMembershipDelivery(pool,key){
- if(process.env.NODE_ENV!=='production'||!productionMain())return ()=>{};
- let busy=false;
- const tick=async()=>{
-  if(busy)return;
-  busy=true;
-  try{
-   await processMembershipDelivery(pool,{key,deliver:emailAvailable()?sendEmail:null});
-  }catch(error){console.error('Membership queue processing failed:',error.code||error.name);}
-  finally{busy=false;}
- };
- const timer=setInterval(tick,30_000),initial=setTimeout(tick,5000);
- timer.unref();initial.unref();
- return ()=>{clearInterval(timer);clearTimeout(initial);};
+ return startPollingWorker({
+  enabled:process.env.NODE_ENV==='production'&&productionMain(),
+  intervalMs:30_000,initialDelayMs:5000,
+  task:()=>processMembershipDelivery(pool,{key,deliver:emailAvailable()?sendEmail:null}),
+  errorLabel:'Membership queue processing failed:'
+ });
 }
 
 module.exports={applicationEmail,checkMembershipDelivery,processMembershipDelivery,startMembershipDelivery};

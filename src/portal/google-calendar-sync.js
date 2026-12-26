@@ -1,6 +1,8 @@
 'use strict';
 const {createHash,randomUUID}=require('node:crypto');
+const {startPollingWorker}=require('../process-utils');
 const {withTransaction}=require('../data/transaction');
+const {parseServiceAccount,createServiceAccountClient}=require('../data/google-auth');
 
 // Each publication has a durable, deterministic Google event ID. Keep old
 // publications until cancellation is acknowledged, even after re-publication.
@@ -38,10 +40,7 @@ function config(env=process.env){
  if(!id||!raw)throw Error('Google Calendar configuration is incomplete.');
  // Limit the writer to the dedicated secondary calendar, not a primary inbox.
  if(!id.endsWith('@group.calendar.google.com'))throw Error('Google Calendar requires a dedicated secondary calendar ID.');
- let credentials;
- try{credentials=JSON.parse(raw);}catch{throw Error('Invalid Google Calendar credential JSON.');}
- if(credentials?.type!=='service_account'||typeof credentials.client_email!=='string'||!credentials.client_email||
-  typeof credentials.private_key!=='string'||!credentials.private_key)throw Error('Invalid Google Calendar service account credentials.');
+ const credentials=parseServiceAccount(raw,{errorMessage:'Invalid Google Calendar service account credentials.'});
  return {id,credentials};
 }
 
@@ -84,9 +83,7 @@ function errorLabel(error){
 
 function calendarClient({id,credentials}){
  // Use only the Calendar events scope. The existing Drive credentials remain separate.
- const {JWT}=require('google-auth-library');
- const client=new JWT({email:credentials.client_email,key:credentials.private_key,
-  scopes:['https://www.googleapis.com/auth/calendar.events']});
+ const client=createServiceAccountClient(credentials,['https://www.googleapis.com/auth/calendar.events']);
  const base='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(id)+'/events';
  return async (method,eventId,data,etag)=>{
   const url=eventId?base+'/'+encodeURIComponent(eventId):base;
@@ -288,19 +285,14 @@ function startGoogleCalendarSync(pool){
  if(!settings)return ()=>{};
  let request;
  try{request=calendarClient(settings);}catch{console.error('Google Calendar authentication could not initialize.');return ()=>{};}
- let running=false,stopped=false;
  const backoff={failures:0};
- const tick=async()=>{
-  if(running||stopped)return;
-  running=true;
-  try{await syncPending(pool,settings.id,request,console.error,backoff);}
-  catch(error){console.error('Google Calendar synchronization check failed:',errorLabel(error));}
-  finally{running=false;}
- };
- const timer=setInterval(tick,30000);
- timer.unref();
- void tick();
- return ()=>{stopped=true;clearInterval(timer);};
+ return startPollingWorker({
+  intervalMs:30_000,
+  task:async()=>{
+   try{await syncPending(pool,settings.id,request,console.error,backoff);}
+   catch(error){console.error('Google Calendar synchronization check failed:',errorLabel(error));}
+  }
+ });
 }
 
 module.exports={schema,config,calendarClient,verifyCalendarAccess,END_NOTE,PLACEHOLDER_DURATION_MS,eventId,eventData,syncEvent,calendarSyncStatus,syncPending,startGoogleCalendarSync};

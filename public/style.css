@@ -568,8 +568,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 }
 @media(max-width:550px) {
  .hub-home-grid,.hub-fields {grid-template-columns:1fr}
- .hub-hero {gap:8px}
- .hub-hero .hub-card-button {padding-inline:10px}
  .hub-panel header {padding-inline:12px}
  .hub-panel .text-btn {font-size:var(--control-font-sm)}
  .hub-utility > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;text-align:left}
@@ -1040,7 +1038,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .dashboard-metric strong{font-size:18px;color:var(--portal-accent);font-variant-numeric:tabular-nums}
 #app .dashboard-metric span{color:var(--portal-muted);font-size:13px}
 #app .dashboard-notice{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 0}
-#app .hub-onboarding-tip{border:1px solid var(--portal-line);border-radius:13px;background:var(--portal-soft)}
+#app .hub-onboarding-tip{border:1px solid var(--portal-line);border-inline-start:4px solid var(--portal-accent);border-radius:7px;margin:18px 0 12px;padding:12px 14px;background:var(--portal-surface)}
 #app .page-heading :is(h1,h2){font-size:23px}
 #app .people-list{border-radius:14px;background:var(--portal-surface);border:1px solid var(--portal-line);padding:0 18px}
 #app #leaders .person:has(>.empty)>.empty{margin:0;padding:20px 8px;text-align:center;line-height:1.5;font-size:14px;color:var(--portal-muted)}
@@ -1209,7 +1207,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  border:1.5px solid currentColor;border-radius:3px;
  background:linear-gradient(currentColor,currentColor) center/6px 1.5px no-repeat;opacity:.78;
 }
-#app .hub-panel .portal-empty-state{margin:9px 12px 12px;min-height:44px;padding:10px 9px}
 #app #leaders .person:has(>.empty)>.portal-empty-state,#app #leaders>.portal-empty-state{margin:10px 0;padding:12px 10px;min-height:48px;border:1px dashed var(--portal-line);background:var(--portal-bg);font-size:13px}
 #app .notifications-list>.portal-empty-state{margin:10px 12px}
 #app .resource-search-empty.portal-empty-state{grid-column:1/-1}
@@ -1310,13 +1307,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .resource-actions .download-button{width:auto;padding-inline:10px}
  .resource-actions .download-button span{display:inline}
 }
-#app .hub-onboarding-tip{margin:0 0 14px;padding:12px 14px}
 .hub-onboarding-tip h2{font-size:18px;margin:0}
 .hub-onboarding-tip progress,.tour-progress progress{width:100%;height:8px;accent-color:#5e4d8b}
 .hub-onboarding-tip progress{max-width:14rem}
-#app .hub-priority{margin-bottom:12px;padding:12px 18px}
-#app .hub-priority h2{margin:0 0 3px;color:var(--portal-accent)}
-#app .hub-priority .hub-dashboard-row{padding-inline:0}
 .install-promo{display:grid;gap:8px;padding:14px;border:1px solid var(--portal-line,#e6dce9);border-radius:12px;background:var(--portal-soft,#f7f2fa);margin:12px 0}
 .install-promo[hidden]{display:none}
 .install-promo:has(>.install-promo-corner){position:relative;width:100%;box-sizing:border-box;justify-self:center;margin-inline:auto}
@@ -1476,14 +1469,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  border-width:1px;
  border-color:var(--surface-edge);
 }
-#app .hub-onboarding-tip{border-inline-start:4px solid var(--portal-accent)}
 #app :is(.dashboard-metric,.hub-tool-card,.portal-more-grid .portal-nav-item):where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus)}
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:1px;border-color:var(--control-edge)}
 :is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
 /* Draw focus on the existing control edge, without changing its size or spacing. */
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=hidden]),select,textarea:not(.hub-recap-description textarea),
  .primary,.small-btn,.settings-link,.portal-link,.activation-cta,.overdue-filter,.profile-action,.dashboard-metric,.hub-tool-card,
- .hub-card-button,.hub-view-button,.hub-event-edit-button,.download-button,.notification-button,.account-menu-button,
+ .hub-view-button,.hub-event-edit-button,.download-button,.notification-button,.account-menu-button,
  button.text-btn,button.inline-button,button.danger,dialog button.close,.hub-event-actions>a):focus-visible{
  outline:3px solid var(--focus-edge,var(--control-focus));
  outline-offset:-3px;
@@ -1737,14 +1729,13 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #findResults button{width:100%;padding:10px;border-radius:6px;min-height:44px}
 #findResults button:is(:hover,:focus-visible),#app .find-page:hover{background:var(--control-hover)}
 #app button:is(.notification-button,.account-menu-button){border-color:transparent;background:transparent}
-#app :is(.small-btn,.primary,.overdue-filter,.hub-card-button,.inline-button,.danger),:is(.login-card,.modal) :is(.small-btn,.primary,.danger){border-width:1px}
+#app :is(.small-btn,.primary,.overdue-filter,.inline-button,.danger),:is(.login-card,.modal) :is(.small-btn,.primary,.danger){border-width:1px}
 #app :is(.profile-hero,.profile-panel,.profile-stat,.profile-action,.hub-details,.resource-row,.portal-empty-state,.people-list,.donation-grid){border-radius:8px}
 #app .hub-dashboard-row{position:relative;padding-inline:0 24px;border-color:var(--portal-line);border-radius:0}
 #app .hub-dashboard-row::after{content:"";position:absolute;top:calc(50% - 4px);right:8px;width:7px;height:7px;border:solid var(--portal-accent);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
 #app .hub-empty{padding-inline:0;color:var(--portal-muted);border-color:var(--portal-line)}
 #app .hub-home-grid .text-btn{padding-inline:8px;border:0;background:transparent;color:var(--portal-accent)}
 #app .dashboard-metric:hover,#app .hub-dashboard-row:hover{background:var(--portal-soft)}
-#app .hub-onboarding-tip{margin:18px 0 12px;border-radius:7px;background:var(--portal-surface)}
 #app #membershipManagementShortcuts{display:flex;flex-wrap:wrap;margin-top:18px;gap:12px}
 #app :is(#membershipManagementShortcuts,.hub-utility) .hub-tool-card{background:none;border:0;padding:4px 6px;min-height:40px}
 #membershipManagementShortcuts small,.hub-utility small{display:none}
@@ -1896,8 +1887,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPay:has(.pos-qr){gap:12px}
 #posPanel #posPay .pos-test{margin-bottom:0}
 #app[data-page=pos] #posPanel :is(button,select,input){min-height:48px;font-size:16px}
-#app[data-page=pos] #posPanel .pos-presets button{padding-inline:3px;font-size:14px}
-#app[data-page=pos] #posPanel .pos-keys button{min-height:clamp(46px,6.6dvh,72px);font-size:24px;font-weight:650;background:var(--portal-surface);border:1px solid var(--portal-line);color:var(--portal-text)}
+#app[data-page=pos] #posPanel .pos-presets button{padding-inline:3px;font-size:14px;border-color:var(--portal-line);color:var(--portal-accent);font-weight:700}
+#app[data-page=pos] #posPanel .pos-keys button{min-height:clamp(46px,6.6dvh,72px);font-size:24px;font-weight:650;background:var(--portal-surface);border:1px solid var(--portal-line);color:var(--portal-text);box-shadow:0 2px 2px #2915410b}
 #app[data-page=pos] #posPanel .pos-keys button:nth-child(10){font-size:15px}
 #app[data-page=pos] #posPanel .pos-keys button:is(:hover,:active),#app #posPanel .pos-segments [aria-pressed=true]{color:var(--portal-accent);background:var(--portal-soft);border-color:var(--portal-accent)}
 #app[data-page=pos] #posPanel .primary{font-size:17px;min-height:54px}
@@ -1937,7 +1928,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #hubHome .hub-panel header{display:flex;min-height:58px;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--portal-line);padding:8px 0}
 #app #hubHome .hub-panel h2{display:flex;align-items:center;gap:10px;color:var(--portal-text);font-size:clamp(16px,1.4vw,19px);font-weight:780;line-height:1.25;letter-spacing:-.025em}
 #app .hub-panel h2 svg,.quick-grid svg{flex:none;color:var(--portal-accent)}
-#app #hubHome .hub-panel header .text-btn{background:transparent;font-size:13px;color:var(--portal-accent);border:none;padding:6px 0 6px 6px;text-decoration:none}
+#app #hubHome .hub-panel header .text-btn{background:transparent;font-size:13px;color:var(--portal-accent);border:none;text-decoration:none;padding:0;display:grid;place-items:center;width:38px;min-height:38px;border-radius:8px;margin-right:-7px}
 #app #hubHome .hub-panel header .text-btn:hover{text-decoration:underline}
 #app #hubHome .hub-panel .hub-dashboard-row{display:flex;gap:12px;align-items:center;padding:12px 2px;min-height:50px;border-top:0;line-height:1.45}
 #app #hubHome .hub-panel .hub-dashboard-row+.hub-dashboard-row{border-top:1px solid var(--portal-line)}
@@ -2029,7 +2020,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .portal-mobile-nav .portal-nav-item span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  #app .header-actions{gap:2px}
 }
-#app #hubHome .hub-panel header .text-btn{padding:0;display:grid;place-items:center;width:38px;min-height:38px;border-radius:8px;margin-right:-7px}
 #app #hubHome .hub-panel header .text-btn:is(:hover,:focus-visible){background:var(--portal-soft)}
 #app #hubHome .next-event header .text-btn:hover{background:var(--portal-surface)}
 #app .hub-panel .hub-dashboard-row:focus-visible{outline-offset:-2px}
@@ -2047,8 +2037,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app[data-page=pos] #posPanel .pos-segments button{border:0;background:none;border-radius:7px;color:var(--portal-muted);font-size:14px;min-height:42px}
 #app[data-page=pos] #posPanel .pos-segments button[aria-pressed=true]{background:#5e4d8b;color:white}
 #app[data-page=pos] #posPanel .pos-total{background:var(--portal-soft);border:1px solid var(--portal-line);color:var(--portal-accent);border-radius:12px;padding:clamp(14px,3vh,32px) 8px;gap:7px}
-#app[data-page=pos] #posPanel .pos-presets button{border-color:var(--portal-line);color:var(--portal-accent);font-weight:700}
-#app[data-page=pos] #posPanel .pos-keys button{box-shadow:0 2px 2px #2915410b}
 #app[data-page=pos] #posPanel .pos-keys button:active{background:var(--portal-soft)}
 #app[data-page=pos] #posPanel .pos-pay button{padding-inline:6px;font-size:16px;font-weight:650}
 #app[data-page=pos] #posPanel .pos-pay button:disabled{background:var(--portal-bg);color:var(--portal-muted);border:1px solid var(--portal-line);opacity:1}

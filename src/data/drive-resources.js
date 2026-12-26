@@ -5,7 +5,7 @@ const {Readable,addAbortSignal}=require('node:stream');
 const {MAX_PDF_BYTES}=require('./pdf-thumbnail');
 const {canRenderPoster}=require('../video/video-poster');
 const {open}=require('node:fs/promises');
-const {UserRefreshClient}=require('google-auth-library');
+const {createGoogleOwnerClient,OWNER_EMAIL}=require('./google-auth');
 const {MEMBER_UPLOAD_BYTES,LEADERSHIP_UPLOAD_BYTES,checkUploadSize}=require('./resource-upload');
 const {isVideo,PREVIEW_ASSET_PREFIX,previewAssetName,previewAssetSource}=require('../video/video-tickets');
 const {serveVideo}=require('../../video-worker/index.mjs');
@@ -93,34 +93,27 @@ function safeFile(file){
 }
 function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:providedRequest,previewCache,pdfThumbnail,videoPoster}={}){
  const validFolder=validId(folderId);
- let connected=null;
+ const ownerClient=createGoogleOwnerClient({
+  credentialJson,timeoutMs:15000,
+  // Drive's about endpoint validates the owner using the Drive scope itself;
+  // a service account cannot own new files in this regular My Drive folder.
+  verifyIdentity:async client=>{
+   const identity=await client.request({url:'https://www.googleapis.com/drive/v3/about',
+    params:{fields:'user(emailAddress)'},timeout:10000,retry:false});
+   if(identity.data?.user?.emailAddress!==OWNER_EMAIL)throw Error('Wrong Google account');
+  }
+ });
  const posterFailures=new Map();
  const enabled=()=>validFolder&&Boolean(credentialJson||providedRequest);
  async function request(options,notFound){
   if(!enabled())throw failure('Member resources are not connected yet.');
   try{
    if(providedRequest)return await providedRequest(options);
-   if(!connected){
-    const credentials=JSON.parse(credentialJson);
-    const owner=credentials?.type==='authorized_user'&&credentials.refresh_token&&credentials.client_id&&credentials.client_secret;
-    // A service account cannot own new files in this regular My Drive folder.
-    // Require user OAuth for portal uploads.
-    if(!owner)throw Error('Google Drive owner OAuth authorization required');
-    connected=(async()=>{
-     const client=new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token});
-     // Drive's about endpoint validates the owner using the Drive scope itself;
-     // the separate OAuth userinfo endpoint also needs an identity/email scope.
-     const identity=await client.request({url:'https://www.googleapis.com/drive/v3/about',
-      params:{fields:'user(emailAddress)'},timeout:10000,retry:false});
-     if(identity.data?.user?.emailAddress!=='themoralcoalition@gmail.com')throw Error('Wrong Google account');
-     return client;
-    })();
-   }
-   return await (await connected).request({...options,timeout:options.timeout??15000,retry:false});
+   return await ownerClient.request(options);
   }catch(error){
    if(notFound&&(error?.response?.status===404||error?.status===404))throw failure(notFound,404);
    if(providedRequest)throw error;
-   connected=null;
+   ownerClient.reset();
    throw driveConnectionFailure(error);
   }
  }
@@ -609,9 +602,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  }
  async function accessToken(){
   // The caller must verify the file's private folder before requesting a token.
-  if(!connected)throw failure('Google Drive is unavailable.');
+  if(!ownerClient.hasClient())throw failure('Google Drive is unavailable.');
   try{
-   const client=await connected;
+   const client=await ownerClient.getClient();
    const response=await client.getAccessToken();
    if(typeof response?.token!=='string'||!response.token)throw Error('No access token');
    return response.token;

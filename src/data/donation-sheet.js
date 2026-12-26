@@ -1,7 +1,7 @@
 'use strict';
 const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
-const {UserRefreshClient,JWT}=require('google-auth-library');
+const {createGoogleOwnerClient,OWNER_EMAIL}=require('./google-auth');
 // Fixed existing spreadsheet. No caller can select a different file or Google URL.
 const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
 const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
@@ -12,30 +12,19 @@ function sheetRange(sheet,range){
  return "'" + escapedTitle + "'!" + range;
 }
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
- let client;
+ const ownerClient=createGoogleOwnerClient({
+  credentialJson,timeoutMs:10000,
+  allowServiceAccountScopes:['https://www.googleapis.com/auth/spreadsheets'],
+  verifyIdentity:async connected=>{
+   const identity=await connected.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+   if(identity.data.email!==OWNER_EMAIL||identity.data.email_verified!==true)throw Error('Use the sheet owner account');
+  },
+  // Provider errors can contain credentials, request bodies and donor values.
+  onError:()=>failure('Donation log is unavailable. Ask an administrator to check its Google connection.')
+ });
  async function request(options){
   if(providedRequest)return providedRequest(options);
-  try{
-   if(!client){
-    const credentials=JSON.parse(credentialJson||'null');
-    const owner=credentials?.type==='authorized_user'&&typeof credentials.refresh_token==='string'&&typeof credentials.client_id==='string'&&typeof credentials.client_secret==='string';
-    const service=credentials?.type==='service_account'&&typeof credentials.client_email==='string'&&typeof credentials.private_key==='string';
-    if(!owner&&!service)throw Error('Missing Google authorization');
-    client=(async()=>{
-     const connected=owner?new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token}):new JWT({email:credentials.client_email,key:credentials.private_key,scopes:['https://www.googleapis.com/auth/spreadsheets']});
-     if(owner){
-      const identity=await connected.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
-      if(identity.data.email!=='themoralcoalition@gmail.com'||identity.data.email_verified!==true)throw Error('Use the sheet owner account');
-     }
-     return connected;
-    })();
-   }
-   return await (await client).request({...options,timeout:10000,retry:false});
-  }catch{
-   client=null;
-   // Provider errors can contain credentials, request bodies and donor values.
-   throw failure('Donation log is unavailable. Ask an administrator to check its Google connection.');
-  }
+  return ownerClient.request(options);
  }
  // Most cells on sparse pages are empty. Their revision is identical for this
  // signing key, so avoid hundreds of repeated HMACs without caching sheet data.

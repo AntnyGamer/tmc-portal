@@ -1,9 +1,121 @@
 'use strict';
 const express=require('express');
+const {randomBytes}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
+const {OWNER_EMAIL}=require('../data/google-auth');
 
 const origin='https://portal.themoralcoalition.org';
+const personalCommands=new Set(['profile','events','tasks','volunteer']);
+const integrationSchema=`
+ CREATE TABLE IF NOT EXISTS bot_integration_settings (
+  platform TEXT PRIMARY KEY CHECK(platform IN ('discord','whatsapp')),
+  enabled BOOLEAN NOT NULL DEFAULT TRUE
+ );
+`;
+async function integrationEnabled(db,platform){
+ const {rows:[row]}=await db.query('SELECT enabled FROM bot_integration_settings WHERE platform=$1',[platform]);
+ return row?.enabled!==false;
+}
+async function requireIntegrationEnabled(db,platform){
+ if(!await integrationEnabled(db,platform))throw problem('This bot is paused. Try again after an administrator enables it.',409);
+}
+async function lockBotAdminSession(db,user,{forShare=false}={}){
+ const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()'+(forShare?' FOR SHARE OF p,s':''),[user.personId,user.version,user.sid]);
+ if(!actor)throw problem('Administrator access required.',403);
+ return actor;
+}
+function registerBotIntegrations(app,{getPool,session,requireMember,requireAdmin,configured}){
+ const route='/api/admin/bot-integrations';
+ const status=async db=>{
+  const {rows}=await db.query('SELECT platform,enabled FROM bot_integration_settings');
+  const saved=new Map(rows.map(row=>[row.platform,row.enabled]));
+  return Object.fromEntries(['discord','whatsapp'].map(platform=>[platform,{configured:configured[platform]===true,enabled:configured[platform]===true&&saved.get(platform)!==false}]));
+ };
+ app.get(route,session,requireMember,requireAdmin,async(req,res)=>res.json(await status(getPool())));
+ app.patch(route,express.json({limit:'2kb'}),session,requireMember,requireAdmin,async(req,res)=>{
+  const {platform,enabled}=req.body||{};
+  if(!['discord','whatsapp'].includes(platform)||typeof enabled!=='boolean')throw problem('Invalid bot setting.');
+  res.json(await withTransaction(getPool(),async db=>{
+   await lockBotAdminSession(db,req.user,{forShare:true});
+   if(configured[platform]!==true)throw problem('This bot is not configured.',409);
+   await db.query('INSERT INTO bot_integration_settings(platform,enabled) VALUES($1,$2) ON CONFLICT(platform) DO UPDATE SET enabled=EXCLUDED.enabled',[platform,enabled]);
+   return status(db);
+  }));
+ });
+}
+function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
+ // Fixed internal identifiers only; never interpolate caller input.
+ async function linkedPerson(db,scopeValue,senderKey){
+  if(!senderKey)return null;
+  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
+ }
+ async function unlinkSender(db,scopeValue,senderKey){
+  return withTransaction(db,async tx=>{
+   const {rows:[link]}=await tx.query(`SELECT person_id FROM ${linksTable} WHERE ${scopeColumn}=$1 AND sender_key=$2`,[scopeValue,senderKey]);
+   if(!link)return !!(await tx.query(`DELETE FROM ${challengesTable} WHERE ${scopeColumn}=$1 AND sender_key=$2`,[scopeValue,senderKey])).rowCount;
+   await tx.query('SELECT id FROM people WHERE id=$1 FOR UPDATE',[link.person_id]);
+   await tx.query(`DELETE FROM ${challengesTable} WHERE person_id=$1`,[link.person_id]);
+   return !!(await tx.query(`DELETE FROM ${linksTable} WHERE person_id=$1 AND ${scopeColumn}=$2 AND sender_key=$3`,[link.person_id,scopeValue,senderKey])).rowCount;
+  });
+ }
+ async function linkChallenge(db,scopeValue,challengeDigest,senderKey,senderHint){
+  const {rows}=await db.query(`UPDATE ${challengesTable} c SET sender_key=$1,sender_hint=$4 FROM people p,portal_sessions s WHERE c.digest=$2 AND c.${scopeColumn}=$3 AND c.sender_key IS NULL AND c.expires_at>NOW() AND p.id=c.person_id AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=c.credential_version AND s.id=c.session_id AND s.person_id=p.id AND s.expires_at>NOW() RETURNING c.person_id`,[senderKey,challengeDigest,scopeValue,senderHint]);
+  return rows.length;
+ }
+ function registerAccountRoutes(app,{path,getPool,session,requireMember,getContext,hashChallenge,beforeWrite,statusExtras,offlineStatus,unavailableError,alreadyLinkedMessage,confirmMissingMessage,duplicateMessage}){
+  app.get(path,session,requireMember,async(req,res)=>{
+   const ctx=await getContext();
+   if(!ctx)return res.json(offlineStatus?await offlineStatus(getPool(),req.user):{available:false,linked:false});
+   const {rows:[row]}=await getPool().query(`SELECT EXISTS(SELECT 1 FROM ${linksTable} l WHERE l.person_id=$1 AND l.${scopeColumn}=$2 AND l.credential_version=$3) AS linked,c.sender_key IS NOT NULL AS confirmed,c.expires_at,c.sender_hint FROM (SELECT 1) seed LEFT JOIN ${challengesTable} c ON c.person_id=$1 AND c.session_id=$4 AND c.${scopeColumn}=$2 AND c.credential_version=$3 AND c.expires_at>NOW()`,[req.user.personId,ctx.scope,req.user.version,req.user.sid]);
+   const extras=statusExtras?await statusExtras(getPool(),ctx):{};
+   const active=extras.enabled!==false;
+   res.json({available:true,...extras,linked:row.linked,linking:!active||row.linked||!row.expires_at?null:row.confirmed?'confirm':'waiting',expiresAt:!active||row.linked?null:row.expires_at,senderHint:!active||row.linked?null:row.sender_hint});
+  });
+  app.post(path+'/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
+   const ctx=await getContext();
+   if(!ctx)throw unavailableError();
+   const challenge=randomBytes(8).toString('hex');
+   const expiresAt=await withTransaction(getPool(),async db=>{
+    if(beforeWrite)await beforeWrite(db,ctx,'start');
+    await lockBotMemberSession(db,req.user);
+    await db.query(`DELETE FROM ${linksTable} WHERE person_id=$1 AND (${scopeColumn}<>$2 OR credential_version<>$3)`,[req.user.personId,ctx.scope,req.user.version]);
+    if((await db.query(`SELECT 1 FROM ${linksTable} WHERE person_id=$1`,[req.user.personId])).rows.length)throw problem(alreadyLinkedMessage,409);
+    await db.query(`DELETE FROM ${challengesTable} WHERE person_id=$1 OR expires_at<=NOW()`,[req.user.personId]);
+    const {rows:[row]}=await db.query(`INSERT INTO ${challengesTable}(digest,person_id,session_id,credential_version,${scopeColumn},expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '10 minutes') RETURNING expires_at`,[hashChallenge(challenge),req.user.personId,req.user.sid,req.user.version,ctx.scope]);
+    return row.expires_at;
+   });
+   res.json({available:true,...(ctx.responseExtras||{}),challenge,expiresAt,phoneNumber:ctx.phoneNumber});
+  });
+  app.post(path+'/confirm',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
+   const ctx=await getContext();
+   if(!ctx)throw unavailableError();
+   try{
+    await withTransaction(getPool(),async db=>{
+     if(beforeWrite)await beforeWrite(db,ctx,'confirm');
+     await lockBotMemberSession(db,req.user);
+     const {rows:[challenge]}=await db.query(`DELETE FROM ${challengesTable} WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND ${scopeColumn}=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key`,[req.user.personId,req.user.sid,req.user.version,ctx.scope]);
+     if(!challenge)throw problem(confirmMissingMessage,400);
+     // Recover only obsolete links; never take a sender from another active, credential-valid account.
+     await db.query(`DELETE FROM ${linksTable} l USING people p WHERE l.person_id=p.id AND l.${scopeColumn}=$1 AND l.sender_key=$2 AND (NOT p.is_active OR p.password_hash IS NULL OR p.credential_version<>l.credential_version)`,[ctx.scope,challenge.sender_key]);
+     await db.query(`INSERT INTO ${linksTable}(person_id,${scopeColumn},sender_key,credential_version) VALUES($1,$2,$3,$4)`,[req.user.personId,ctx.scope,challenge.sender_key,req.user.version]);
+    });
+   }catch(error){if(error.code==='23505')throw problem(duplicateMessage,409);throw error;}
+   res.json({available:true,...(ctx.responseExtras||{}),linked:true,linking:null});
+  });
+  app.delete(path,session,requireMember,async(req,res)=>{
+   await withTransaction(getPool(),async db=>{
+    await lockBotMemberSession(db,req.user);
+    await db.query(`DELETE FROM ${challengesTable} WHERE person_id=$1`,[req.user.personId]);
+    await db.query(`DELETE FROM ${linksTable} WHERE person_id=$1`,[req.user.personId]);
+   });
+   const ctx=await getContext();
+   const extras=statusExtras?await statusExtras(getPool(),ctx):{};
+   res.json({available:!!ctx,...extras,linked:false,linking:null});
+  });
+ }
+ return {linkedPerson,unlinkSender,linkChallenge,registerAccountRoutes};
+}
 const commandDescriptions={
  link:'Connect your TMC account',unlink:'Disconnect your TMC account',profile:'View your membership information',
  events:'Upcoming TMC events',tasks:'Your assigned tasks',stats:'Organization statistics',recruit:'Membership application',
@@ -44,8 +156,7 @@ function registerCommandSettings(app,{platform,getPool,session,requireMember,req
   const {name,enabled}=req.body||{},names=platformCommands(platform);
   if(!names.includes(name)||requiredCommands.has(name)||typeof enabled!=='boolean')throw problem('Invalid bot command selection.');
   const disabled=await withTransaction(getPool(),async db=>{
-   const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR SHARE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
-   if(!actor)throw problem('Administrator access required.',403);
+   await lockBotAdminSession(db,req.user,{forShare:true});
    const {rows:[row]}=await db.query("INSERT INTO bot_command_settings(platform,disabled) VALUES($1,CASE WHEN $3 THEN '{}'::text[] ELSE ARRAY[$2]::text[] END) ON CONFLICT(platform) DO UPDATE SET disabled=CASE WHEN $3 THEN array_remove(bot_command_settings.disabled,$2) WHEN $2=ANY(bot_command_settings.disabled) THEN bot_command_settings.disabled ELSE array_append(bot_command_settings.disabled,$2) END RETURNING disabled",[platform,name,enabled]);
    return row.disabled;
   });
@@ -186,4 +297,4 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
-module.exports={lockBotMemberSession,commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};
+module.exports={PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationSchema,integrationEnabled,requireIntegrationEnabled,registerBotIntegrations,lockBotAdminSession,lockBotMemberSession,createPhoneBotLinks,commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

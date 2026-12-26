@@ -1,16 +1,16 @@
 'use strict';
-const {createHmac,timingSafeEqual}=require('node:crypto');
+const {createHmac}=require('node:crypto');
+const {safeEqualText}=require('../process-utils');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {httpError}=require('../http-error');
-const {check,findSale,audit,extractPaymentRefs}=require('./pos-store');
+const {CARD_MIN_CENTS,check,findSale,audit,extractPaymentRefs}=require('./pos-store');
 
 const SQUARE_ID=/^[A-Za-z0-9_-]{8,192}$/;
 const LOCATION_ID=/^[A-Za-z0-9_-]{4,64}$/;
 const APP_ID=/^(sandbox-sq0idb-|sq0idp-|sq0ids-)[A-Za-z0-9_-]{8,120}$/;
 const API_VERSION=/^20\d\d-\d\d-\d\d$/;
 const DEFAULT_API_VERSION='2026-11-18';
-const CARD_MIN_CENTS=100;
 const CARD_SOURCES=new Set(['CARD','WALLET']);
 const RECOVERY_WINDOW_BEFORE_MS=2*60_000;
 const RECOVERY_WINDOW_AFTER_MS=24*60*60_000;
@@ -53,12 +53,6 @@ function squareConfig(env=process.env,signingKey=env.SESSION_KEY||''){
   appId,token,locationId,webhookKey,live,callbackUrl,notificationUrl,apiVersion,merchantId,signingKey,
   apiOrigin:live?'https://connect.squareup.com':'https://connect.squareupsandbox.com'
  };
-}
-
-function safeEqualText(a,b){
- if(typeof a!=='string'||typeof b!=='string')return false;
- const left=Buffer.from(a,'utf8'),right=Buffer.from(b,'utf8');
- return left.length===right.length&&timingSafeEqual(left,right);
 }
 
 function computeWebhookSignature(webhookKey,notificationUrl,rawBody){

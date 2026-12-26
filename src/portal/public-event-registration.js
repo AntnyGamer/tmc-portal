@@ -325,23 +325,20 @@ async function eventRegistrationDelivery(db,key,env,send){
   [item.id,claim,Math.max(60*2**item.attempts,error.retryAfter??0),[400,401,403,422].includes(error.providerStatus)]);
  }
 }
+const {startPollingWorker}=require('../process-utils');
 function startPublicEventDelivery(pool,key,env=process.env,send=sendEmail){
- if(!canRegister(env))return ()=>{};
- let active=false,cleanedAt=0;
- const timer=setInterval(async()=>{
-  if(active)return;
-  active=true;
-  try{
+ let cleanedAt=0;
+ return startPollingWorker({
+  enabled:canRegister(env),intervalMs:5000,initialDelayMs:5000,
+  errorLabel:'Event registration worker:',
+  task:async()=>{
    if(Date.now()-cleanedAt>3600_000){
     await pool.query("DELETE FROM hub_event_guest WHERE status='pending' AND expires_at<NOW()-INTERVAL '1 day'");
     cleanedAt=Date.now();
    }
    await eventRegistrationDelivery(pool,key,env,send);
-  }catch(error){console.error('Event registration worker:',error.code||error.name);}
-  finally{active=false;}
- },5000);
- timer.unref();
- return ()=>clearInterval(timer);
+  }
+ });
 }
 
 module.exports={schema,registerPublicEvents,startPublicEventDelivery,canRegister,confirmRegistration,makeToken,eventRegistrationDelivery};

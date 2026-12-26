@@ -4,17 +4,12 @@ process.env.SESSION_KEY='onboarding-isolated-cookie-signing-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
 const crypto=require('node:crypto');
 const pg=require('pg');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,patchPgPool,closeServer}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const hashPassword=password=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(password,salt,64).toString('hex');};
 let database;
-pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
- const r=await database.query(sql,params);return {...r,rowCount:r.affectedRows||r.rows.length};
-};
-pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app,initializeDatabase}=require('../server');
+patchPgPool(()=>database);
+const {app,encodePassword,initializeDatabase}=require('../server');
 const {generateKeys}=require('../src/notifications/push-alerts');
 
 test('admins invite, members self-activate, and inactive accounts lose access without losing work',async()=>{
@@ -31,7 +26,7 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
  const activate=(code,area='other')=>request('/api/activate','POST',{entry_type:area,name:'New Volunteer',code,password:'NEW_MEMBER_PASSWORD'});
  try{
   await initializeDatabase();
-  const adminHash=hashPassword('ADMIN_PASSWORD');
+  const adminHash=await encodePassword('ADMIN_PASSWORD');
   await database.query(`INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash)
    VALUES('Test Admin','President',ARRAY['President'],TRUE,'leadership',$1),
    ('New Volunteer','Volunteer','{}',FALSE,'other',NULL)`,[adminHash]);
@@ -122,13 +117,13 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
   }
   const limited=await activate('123456');
   assert.equal(limited.status,429,'The sixth activation guess is blocked after five attempts');
- }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+ }finally{await closeServer(server);await database.close();}
 });
 
 test('push enrollment keeps the five-device limit and rechecks revoked sessions',async t=>{
  database=await PGlite.create();
  const server=app.listen(0);
- t.after(async()=>{await new Promise(resolve=>server.close(resolve));await database.close();});
+ t.after(async()=>{await closeServer(server);await database.close();});
  const originalQuery=pg.Pool.prototype.query,originalConnect=pg.Pool.prototype.connect;
  const keys=generateKeys();
  const previousKeys=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
@@ -143,7 +138,7 @@ test('push enrollment keeps the five-device limit and rechecks revoked sessions'
  });
  await initializeDatabase();
  await database.query("INSERT INTO people(name,rank,roles,password_hash) VALUES('Device Member','Secretary',ARRAY['Secretary'],$1)",
-  [hashPassword('DEVICE_MEMBER_PASSWORD')]);
+  [await encodePassword('DEVICE_MEMBER_PASSWORD')]);
  const base='http://127.0.0.1:'+server.address().port;
  const request=(url,body,cookie)=>fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
  const login=await request('/api/member',{entry_type:'leadership',name:'Device Member',password:'DEVICE_MEMBER_PASSWORD'});

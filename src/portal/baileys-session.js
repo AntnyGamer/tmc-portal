@@ -306,10 +306,10 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    await release();status='needs_pairing';lastError='Unable to restore the connection. Disconnect and pair again.';
   }
  }
- async function assertActor(actor){
+ const {lockBotAdminSession}=require('./bot-commands');
+async function assertActor(actor){
   if(!actor?.sid||!actor.personId)throw problem('Please sign in again.',401);
-  const {rows}=await getPool().query('SELECT 1 FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()',[actor.personId,actor.version,actor.sid]);
-  if(!rows.length)throw problem('Administrator access required.',403);
+  await lockBotAdminSession(getPool(),actor);
  }
  const manager={
   start(){if(!available)return;stopped=false;void lock(async()=>{await initDb();config=await readConfig();if(config.enabled)await connect(false);}).catch(()=>fail('Could not load connection settings.'));},

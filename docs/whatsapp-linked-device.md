@@ -1,6 +1,6 @@
 # WhatsApp linked-device bot
 
-The linked-device connection uses [Baileys 7.3.0](https://baileys.wiki/release-notes/v7-3-0) (an unofficial WhatsApp Web library), the existing Node portal and PostgreSQL. It is separate from the official Meta Cloud API connection. It does not require another server or buy messaging credits. The official test-only Cloud API connection and its attempted-reply budget are unchanged.
+The linked-device connection uses [Baileys 7.3.1](https://baileys.wiki/release-notes/v7-3-0) (an unofficial WhatsApp Web library), the existing Node portal and PostgreSQL. It is separate from the official Meta Cloud API connection. It does not require another server or buy messaging credits. The official test-only Cloud API connection and its attempted-reply budget are unchanged.
 
 ## Setup
 

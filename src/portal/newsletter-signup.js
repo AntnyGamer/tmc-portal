@@ -121,24 +121,20 @@ async function sendVerification(db,key,env,send){
    [item.id,seconds,[400,401,403,422].includes(error.providerStatus)]);
  }
 }
+const {startPollingWorker}=require('../process-utils');
 function startNewsletterVerification(pool,key,env=process.env,send=sendEmail){
- if(!newsletterSignupEnabled(env))return ()=>{};
- let active=false;
  let cleanedAt=0;
- const timer=setInterval(async()=>{
-  if(active)return;
-  active=true;
-  try{
+ return startPollingWorker({
+  enabled:newsletterSignupEnabled(env),intervalMs:5000,initialDelayMs:5000,
+  errorLabel:'Newsletter verification worker:',
+  task:async()=>{
    if(Date.now()-cleanedAt>3600_000){
     await pool.query("DELETE FROM newsletter_verification WHERE expires_at<NOW()-INTERVAL '1 day'");
     cleanedAt=Date.now();
    }
    await sendVerification(pool,key,env,send);
-  }catch(error){console.error('Newsletter verification worker:',error.code||error.name);}
-  finally{active=false;}
- },5000);
- timer.unref();
- return ()=>clearInterval(timer);
+  }
+ });
 }
 
 module.exports={schema,newsletterSignupEnabled,checkNewsletterQueue,registerNewsletterSignup,startNewsletterVerification,requestSignup,verifySignup,sendVerification};

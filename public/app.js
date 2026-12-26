@@ -261,6 +261,15 @@ const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFor
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
 const numberFormatter=new Intl.NumberFormat();
 const formatNumber=value=>numberFormatter.format(Number(value));
+function downloadBlob(blob,filename,revokeMs=5000){
+ const url=URL.createObjectURL(blob),link=document.createElement('a');
+ link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),revokeMs);
+}
+async function copyText(value){
+ try{await navigator.clipboard.writeText(value);return true;}
+ catch{return false;}
+}
 const timeFormatters=Object.freeze({
  '12h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:true}),
  '24h':new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',hour12:false})
@@ -1454,8 +1463,8 @@ $('copyActivation').addEventListener('click',async()=>{
  const code=$('activationIssuedCode').textContent,version=sessionVersion,revision=personEditorRevision;
  if(!canDo('members')||!authenticated()||!$('personDialog').open||!code)return;
  const current=()=>version===sessionVersion&&revision===personEditorRevision&&canDo('members')&&$('personDialog').open&&$('activationIssuedCode').textContent===code;
- try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(code);if(current())notice('Activation code copied. Share it privately.');}
- catch{if(current())window.prompt('Copy this one-time activation code',code);}
+ if(await copyText(code)){if(current())notice('Activation code copied. Share it privately.');}
+ else if(current())window.prompt('Copy this one-time activation code',code);
 });
 $('personActiveToggle').addEventListener('click',async()=>{
  const id=$('personId').value,profile=state.people.find(p=>same(p.id,id)),button=$('personActiveToggle');
@@ -2674,10 +2683,7 @@ $('reportExportForm').addEventListener('submit',async event=>{
  try{
   const blob=await api('/api/admin/reports.csv?'+query.toString(),{csv:true,headers:{Accept:'text/csv'}});
   if(version!==sessionVersion||!canDo('reports'))return;
-  const url=URL.createObjectURL(blob),link=document.createElement('a');
-  try{
-   link.href=url;link.download='tmc-'+type+'.csv';document.body.append(link);link.click();
-  }finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  downloadBlob(blob,'tmc-'+type+'.csv',1000);
   message.textContent='Download started.';
  }catch(error){
   if(version===sessionVersion)message.textContent=error.message;
@@ -3043,8 +3049,7 @@ $('baileysAdminPairForm').addEventListener('submit',event=>{
 $('baileysAdminCopy').addEventListener('click',async()=>{
  const view=baileysAdminView,code=$('baileysAdminCode').textContent.replace('-','');
  if(!view||!currentBaileysView(view)||!code||$('baileysAdminPairing').hidden)return;
- try{await navigator.clipboard.writeText(code);}
- catch{if(currentBaileysView(view))$('baileysAdminError').textContent='Copy the displayed code manually.';}
+ if(!await copyText(code)&&currentBaileysView(view))$('baileysAdminError').textContent='Copy the displayed code manually.';
 });
 $('baileysAdminDisable').addEventListener('click',()=>void requestBaileysAdmin('disable'));
 $('baileysAdminForget').addEventListener('click',()=>{

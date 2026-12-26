@@ -224,20 +224,16 @@ async function deliverAutomation(pool,env,send){
  }
  return true;
 }
+const {startPollingWorker}=require('../process-utils');
 function startAutomations(pool,env=process.env,send=sendEmail,fetcher=fetch){
- if(!productionMain(env))return ()=>{};
- let active=false,stopped=false;
- const timer=setInterval(async()=>{
-  if(active||stopped)return;
-  active=true;
-  try{
+ return startPollingWorker({
+  enabled:productionMain(env),intervalMs:60_000,initialDelayMs:60_000,
+  errorLabel:'Website automation worker:',
+  task:async isStopped=>{
    await scanAutomationRules(pool,env,fetcher);
-   for(let i=0;i<5&&!stopped;i++)if(!await deliverAutomation(pool,env,send))break;
-  }catch(error){console.error('Website automation worker:',error.code||error.name);}
-  finally{active=false;}
- },60_000);
- timer.unref();
- return ()=>{stopped=true;clearInterval(timer);};
+   for(let i=0;i<5&&!isStopped();i++)if(!await deliverAutomation(pool,env,send))break;
+  }
+ });
 }
 
 module.exports={schema,registerAutomations,startAutomations,scanAutomationRules,deliverAutomation};

@@ -1992,9 +1992,7 @@
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
    const text=feed?feed.value:code==='copy-link'?data.link:data.code;
    const token=revision,version=sessionVersion;
-   if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}
-   }
+   if (await copyText(text)) { if(fresh(token,version))status('Copied.'); return; }
    if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
    else window.prompt('Copy this text',text);

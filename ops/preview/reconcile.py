@@ -21,7 +21,6 @@ ENV_FILE = CONFIG / 'preview.env'
 PUBLIC_IP = CONFIG / 'public-ip'
 BASE_URL = 'https://preview.themoralcoalition.org'
 PREVIEW_HOST = 'preview.themoralcoalition.org'
-PG_BIN = '/usr/lib/postgresql/18/bin'
 MAX_ARCHIVE = 100 * 1024 * 1024
 MAX_EXTRACTED = 400 * 1024 * 1024
 MAX_ENTRIES = 100_000

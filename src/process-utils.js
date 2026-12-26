@@ -1,8 +1,32 @@
 'use strict';
+const {timingSafeEqual}=require('node:crypto');
 const {accessSync,constants}=require('node:fs');
 const {lstat,readdir,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {delimiter,isAbsolute,join}=require('node:path');
+
+function safeEqualText(a,b){
+ if(typeof a!=='string'||typeof b!=='string')return false;
+ const left=Buffer.from(a,'utf8'),right=Buffer.from(b,'utf8');
+ return left.length===right.length&&timingSafeEqual(left,right);
+}
+function startPollingWorker({intervalMs,initialDelayMs=0,task,errorLabel,enabled=true}){
+ if(!enabled)return ()=>{};
+ let stopped=false,running=false,timer=null;
+ async function tick(){
+  if(stopped||running)return;
+  running=true;
+  try{await task(()=>stopped);}
+  catch(error){if(errorLabel)console.error(errorLabel,error.code||error.name);}
+  finally{
+   running=false;
+   if(!stopped){timer=setTimeout(tick,intervalMs);timer.unref?.();}
+  }
+ }
+ timer=setTimeout(tick,initialDelayMs);
+ timer.unref?.();
+ return ()=>{stopped=true;clearTimeout(timer);};
+}
 
 function executable(name){
  return (process.env.PATH||'').split(delimiter).some(dir=>{
@@ -46,4 +70,4 @@ async function reapPidDirectories({base=tmpdir(),pattern,isAlive=processAlive,re
   await rm(dir,{recursive:true,force:true}).catch(error=>console.error(errorLabel,error.code||error.name));
  }
 }
-module.exports={executable,processAlive,collectStdout,collectJpeg,reapPidDirectories};
+module.exports={safeEqualText,startPollingWorker,executable,processAlive,collectStdout,collectJpeg,reapPidDirectories};

@@ -3,28 +3,21 @@ process.env.TMC_OWNER_PERSON_ID='1';
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='isolated-portal-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const crypto=require('node:crypto');
-const pg=require('pg');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,patchPgPool,createJsonClient,closeServer}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const encoded=password=>{const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(password,salt,64).toString('hex');};
 let database;
-pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
- const r=await database.query(sql,params);return {...r,rowCount:r.affectedRows||r.rows.length};
-};
-pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
-const {app,initializeDatabase}=require('../server');
+patchPgPool(()=>database);
+const {app,encodePassword,initializeDatabase}=require('../server');
 
 test('Leadership and member sign-in, current schema and server isolation',async t=>{
  database=await PGlite.create();
- const personalHash=encoded('PERSONAL_TEST_PASSWORD');
+ const personalHash=await encodePassword('PERSONAL_TEST_PASSWORD');
  await initializeDatabase();
  await database.query("INSERT INTO people(name,rank,roles,password_hash,is_admin) VALUES('Owner','President',ARRAY['President','Treasurer'],$1,TRUE),('Leader','Secretary',ARRAY['Secretary'],$1,FALSE)",[personalHash]);
  const before=(await database.query('SELECT * FROM people ORDER BY id')).rows;
  const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
- async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
+ const request=createJsonClient(base);
  async function login(area,id,password='PERSONAL_TEST_PASSWORD'){const {rows:[{name}]}=await database.query('SELECT name FROM people WHERE id=$1',[id]);const r=await request('/api/member','POST',{entry_type:area,name,account_number:id,password});assert.equal(r.status,200);return r.cookie;}
  let admin,leader,other,otherTwo,otherId,otherTwoId,ownTask,leadTask,repeatTask;
  const taskBody=(person_id,title)=>({person_id,title,status:'current',notes:'Private '+title});
@@ -251,5 +244,5 @@ test('Leadership and member sign-in, current schema and server isolation',async 
    assert.equal((await database.query('SELECT COUNT(*)::int AS n FROM people WHERE id=$1',[id])).rows[0].n,1,
     'removing a label must not delete its account');
   });
- }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+ }finally{await closeServer(server);await database.close();}
 });

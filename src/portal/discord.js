@@ -3,7 +3,7 @@ const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
 const express=require('express');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
-const {integrationEnabled,requireIntegrationEnabled}=require('./bot-integration-controls');
+const {startPollingWorker}=require('../process-utils');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS discord_links (
@@ -35,11 +35,10 @@ const schema=`
   PRIMARY KEY(discord_id,day)
  );
 `;
-const origin='https://portal.themoralcoalition.org';
+const {PORTAL_ORIGIN:origin,personalCommands,integrationEnabled,requireIntegrationEnabled,lockBotAdminSession,commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
 const redirect=origin+'/settings';
 const {discordRequest,syncCommands,snowflake}=require('./discord-api');
 const {guildMetadata,guildRoles}=require('./discord-role-eligibility');
-const {commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
 const apiOrigin='https://discord.com/api/v10';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const commands=Object.entries(commandDescriptions).map(([name,description])=>({name,description,type:1}));
@@ -113,7 +112,7 @@ async function answerTrivia(db,id,customId,now){
  const result=await db.query('UPDATE discord_trivia SET correct=$4 WHERE discord_id=$1 AND day=$2 AND round_id=$3 AND correct IS NULL',[id,dayOf(now),match[1],right]);
  return content(!result.rowCount?'You\'ve already answered this question.':right?'Correct! You earned 1 point.':'Good try! The correct answer is '+answers[correct]+'.');
 }
-const personalCommands=new Set(['profile','events','tasks','volunteer']);
+// Shared personalCommands imported from bot-commands.
 async function command(db,i,now=new Date(),fetcher=fetch){
  const id=i.member.user.id,name=i.type===3?'trivia':i.data?.name;
  const availableNames=await enabledCommands(db,'discord');
@@ -253,8 +252,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   res.json({available:true,enabled:await integrationEnabled(getPool(),'discord'),linked:false});
  });
  app.post('/api/admin/discord/sync-commands',session,requireMember,requireAdmin,async(req,res)=>{
-  const {rows:[actor]}=await getPool().query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()',[req.user.personId,req.user.version,req.user.sid]);
-  if(!actor)throw problem('Administrator access required.',403);
+  await lockBotAdminSession(getPool(),req.user,{forShare:true});
   try{res.json(await syncDiscordCommands(config,request));}
   catch(error){console.error('Discord command synchronization failed:',error.status||error.name);throw problem('Unable to synchronize commands. Check the Discord setup and try again.',503);}
  });
@@ -285,8 +283,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   }
   await withTransaction(getPool(),async db=>{
    // The remote lookup may have taken time. Recheck authorization immediately before writing.
-   const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR SHARE OF p,s',[req.user.personId,req.user.version,req.user.sid]);
-   if(!actor)throw problem('Administrator access required.',403);
+   await lockBotAdminSession(db,req.user,{forShare:true});
    await db.query('INSERT INTO discord_settings(config) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET config=EXCLUDED.config',[JSON.stringify(next)]);
   });
   res.json({settings:next});
@@ -367,16 +364,12 @@ function startDiscord(db,config=configuration()){
  if(!config)return ()=>{};
  const request=discordRequest(config,fetch,{cooldowns});
  if(process.env.DISCORD_SYNC_COMMANDS_ON_START==='true')void integrationEnabled(db,'discord').then(enabled=>enabled?syncDiscordCommands(config,request):null).then(result=>{if(result)console.log('Discord commands:',result.changed?'synchronized':'up to date',result.count);}).catch(error=>console.error('Discord command synchronization failed:',error.status||error.name));
- let running=false,stopped=false;
- const run=async()=>{
-  if(running||stopped)return;
-  running=true;
-  try{await tick(db,request,config);}
-  catch(error){console.error('Discord synchronization failed:',error.status||error.code||error.name);}
-  finally{running=false;}
- };
- const timer=setInterval(run,60_000);timer.unref();
- void run();
- return ()=>{stopped=true;clearInterval(timer);};
+ return startPollingWorker({
+  intervalMs:60_000,
+  task:async()=>{
+   try{await tick(db,request,config);}
+   catch(error){console.error('Discord synchronization failed:',error.status||error.code||error.name);}
+  }
+ });
 }
 module.exports={schema,commands,registerDiscord,startDiscord,configuration};

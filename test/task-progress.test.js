@@ -2,26 +2,25 @@
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='task-progress-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
-const pg=require('pg');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,patchPgPool,createJsonClient,closeServer}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 let database,expireBeforeUpdate=null,revokeAfterValidation=false;
-pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){await database.exec(sql);return {rows:[],rowCount:0};}
- if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await database.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
- const result=await database.query(sql,params);
- if(revokeAfterValidation&&String(sql).startsWith('SELECT s.id,p.id::text')){revokeAfterValidation=false;await database.query('UPDATE people SET is_admin=FALSE,credential_version=credential_version+1 WHERE id=1');}
- return {...result,rowCount:result.affectedRows||result.rows.length};
-};
-pg.Pool.prototype.connect=async function(){return {query:this.query.bind(this),release(){}};};
+patchPgPool(()=>database,{
+ beforeQuery:async(db,sql)=>{
+  if(expireBeforeUpdate&&String(sql).startsWith('WITH before_update AS MATERIALIZED')){const id=expireBeforeUpdate;expireBeforeUpdate=null;await db.query("UPDATE tasks SET repeat_at=NOW()-INTERVAL '1 second' WHERE id=$1",[id]);}
+ },
+ afterQuery:async(db,sql)=>{
+  if(revokeAfterValidation&&String(sql).startsWith('SELECT s.id,p.id::text')){revokeAfterValidation=false;await db.query('UPDATE people SET is_admin=FALSE,credential_version=credential_version+1 WHERE id=1');}
+ }
+});
 const {app,encodePassword,initializeDatabase}=require('../server');
 const {queueDeadlineReminders}=require('../src/portal/task-notifications');
 const {advanceTaskCycles}=require('../src/portal/task-cycles');
 
 test('recurring tasks and owner progress work in PostgreSQL',async t=>{
  database=await PGlite.create();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
- async function request(url,method='GET',body,cookie){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
+ const request=createJsonClient(base);
  async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Task Admin':'Task Member',password});assert.equal(r.status,200);return r.cookie;}
  async function row(id){return (await database.query('SELECT * FROM tasks WHERE id=$1',[id])).rows[0];}
  let admin,member,id;
@@ -358,5 +357,5 @@ test('recurring tasks and owner progress work in PostgreSQL',async t=>{
    }
    assert.equal((await row(id)).title,before.title);assert.equal(Number((await database.query("SELECT COUNT(*) AS total FROM tasks WHERE title='Revoked admin assignment'")).rows[0].total),0);
   });
- }finally{await new Promise(resolve=>server.close(resolve));await database.close();}
+ }finally{await closeServer(server);await database.close();}
 });
