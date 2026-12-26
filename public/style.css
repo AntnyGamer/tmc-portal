@@ -1954,7 +1954,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #hubHome .schedule .hub-dashboard-row>span{color:var(--portal-accent);font-size:12px;font-weight:700}
 #hubHome .schedule .hub-dashboard-row::before{position:absolute;content:"";width:10px;height:10px;border-radius:50%;background:var(--portal-accent);left:4px;top:12px;box-shadow:0 0 0 3px var(--portal-soft)}
 #hubHome .schedule .hub-dashboard-row:has(+.hub-dashboard-row){background-image:linear-gradient(var(--portal-line),var(--portal-line));background-size:2px 100%;background-repeat:no-repeat;background-position:8px 17px}
-#hubHome .schedule .day-clear{font-size:14px;color:var(--portal-muted);margin:10px 0 6px}#hubHome .schedule .day-clear p{margin:0 0 4px}#app #hubHome .schedule .day-clear .text-btn{padding-inline:0}
+#hubHome .schedule .day-clear{font-size:14px;color:var(--portal-muted);margin:10px 0 6px}#hubHome .schedule .day-clear p{margin:0 0 4px}#hubHome .schedule .day-clear :is(p,.text-btn){display:flex;align-items:center;gap:8px}#hubHome .schedule .day-clear svg{flex:none;color:var(--portal-accent)}#app #hubHome .schedule .day-clear .text-btn{padding-inline:0;text-align:left}
 .schedule summary{font-size:13px;color:var(--portal-accent);cursor:pointer;padding:8px}
 #app #hubHome .hub-panel.next-event{background:#f3f0fb;border-color:#d1c8e2;overflow:hidden}
 #app #hubHome .next-event header{background:#e4def3;border-color:#d5cde5;margin-inline:calc(-1 * var(--section-pad));padding-inline:var(--section-pad)}
