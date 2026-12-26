@@ -284,7 +284,7 @@ function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.
 function signInControls(){
  return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','signInAccountNumber','signInFullName','clearSignInSearch'].map($)];
 }
-let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto',landingPage:'home'});
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
@@ -700,18 +700,17 @@ function lockStatus(message,retry=false){
 }
 function broadcastSession(type){sessionChannel?.postMessage({type});}
 async function lockPortal(){
- if(lockRequest)return lockRequest;
+ if(inFlight.lock)return inFlight.lock;
  lockPending=true;screen('locked');lockStatus('Signing out…');broadcastSession('locking');
- lockRequest=(async()=>{
+ return trackInFlight(inFlight,'lock',(async()=>{
   try{
    await api('/api/lock',{method:'POST'});
    lockPending=false;lockStatus('');broadcastSession('locked');
   }catch{
    lockStatus('Couldn’t finish signing out. Try again when you’re connected.',true);
    broadcastSession('lock-failed');
-  }finally{lockRequest=null;}
- })();
- return lockRequest;
+  }
+ })());
 }
 function apiJson(path,method,body,options){
  return api(path,{method,...(body===undefined?{}:{body:JSON.stringify(body)}),...options});
@@ -1770,16 +1769,13 @@ $('donationGrid').addEventListener('click',event=>{
 });
 $('donationEdit').addEventListener('submit',async event=>{
  event.preventDefault();if(!donations.cell||donations.saving||donations.loading||!authenticated())return;
- const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
- donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
- try{
-  const result=await apiJson('/api/donation-sheet','PATCH',{sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start});
-  if(version===sessionVersion&&revision===donations.revision){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
- }catch(error){
-  if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
- }finally{
-  if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
- }
+ const revision=donations.revision,page=donations.page,cell=donations.cell;
+ const current=makeGuard(()=>revision===donations.revision);
+ await runAction(busy=>{if(current()){donations.saving=busy;updateDonationControls();if(busy)$('donationMessage').textContent='Saving…';}},
+  error=>{if(current())$('donationMessage').textContent=error+' Refresh before trying again.';},async()=>{
+   const result=await apiJson('/api/donation-sheet','PATCH',{sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start});
+   if(current()){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
+  });
 
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
@@ -4142,9 +4138,9 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
  lockStatus(data.type==='locking'?'Signing out in another tab…':data.type==='lock-failed'?'Couldn’t finish signing out. Try again when you’re connected.':'',data.type==='lock-failed');
 };
 async function checkVisibleSession(){
- if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
+ if(!authenticated()||lockPending||inFlight.sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{
+ return trackInFlight(inFlight,'sessionCheck',(async()=>{
   try{
    await refreshSession();
    if(!authenticated())return;
@@ -4154,9 +4150,8 @@ async function checkVisibleSession(){
    if(version!==sessionVersion||!authenticated())return;
    if(error.status===401)screen('locked');
    else notice('Couldn’t refresh the portal. Retrying automatically.');
-  }finally{sessionCheck=null;}
- })();
- return sessionCheck;
+  }
+ })());
 }
 window.addEventListener('pagehide',()=>{reportPortalVisit();clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
@@ -4165,9 +4160,7 @@ $('retryPortal').addEventListener('click',restorePortal);
 $('retryOverview').addEventListener('click',async()=>{
  const button=$('retryOverview');
  if(!authenticated()||button.disabled)return;
- button.disabled=true;
- try{await reload();}catch(error){if(authenticated())notice(error.message);}
- finally{button.disabled=false;}
+ await runAction(busy=>{button.disabled=busy;},error=>{if(authenticated())notice(error);},()=>reload());
 });
 async function restorePortal(){
  if(lockPending)return;

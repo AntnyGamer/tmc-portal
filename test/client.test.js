@@ -1205,14 +1205,12 @@ test('an overdue-only view updates when a hidden deadline passes',async t=>{
  assert.doesNotMatch(p.$('leaders').textContent,/Soon overdue/);
  data=JSON.parse(JSON.stringify({people:p.client.state.people,tasks:p.client.state.tasks,ranks:p.client.state.ranks}));
  const originalNow=p.w.Date.now;
- try{
-  p.w.Date.now=()=>now+30_000;
-  await p.client.reload({background:true});
-  assert.doesNotMatch(p.$('leaders').textContent,/Soon overdue/);
-  p.w.Date.now=()=>now+120_000;
-  await p.client.reload({background:true});
-  assert.match(p.$('leaders').textContent,/Soon overdue/);
- }finally{p.w.Date.now=originalNow;}
+ mockClock(t,p,now+30_000);
+ await p.client.reload({background:true});
+ assert.doesNotMatch(p.$('leaders').textContent,/Soon overdue/);
+ mockClock(t,p,now+120_000);
+ await p.client.reload({background:true});
+ assert.match(p.$('leaders').textContent,/Soon overdue/);
 });
 
 test('overdue dates are highlighted and administrators can filter only their overdue assignments',async t=>{
@@ -1812,8 +1810,7 @@ test('preferred time zone places events on the correct calendar day and defaults
  const localMonth=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'numeric'}).formatToParts(now);
  const year=Number(localMonth.find(part=>part.type==='year').value),month=Number(localMonth.find(part=>part.type==='month').value);
  const starts=new Date(Date.UTC(year,month,1,1)).toISOString(),ends=new Date(Date.UTC(year,month,1,2)).toISOString();
- const item={id:'61',kind:'event',title:'Month boundary',description:'',audience:'all',mode:'in_person',
-  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:starts,ends_at:ends,deadline:null,capacity:null,taken:0,response:null,published:true,archived_at:null};
+ const item=makeEvent('61',{title:'Month boundary',description:'',location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:starts,ends_at:ends,deadline:null,response:null,archived_at:null});
  const p=await portal(t,url=>{
   if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'America/Los_Angeles'}});
   if(url.startsWith('/api/hub/events'))return json({items:[item],canManage:true});
@@ -1890,8 +1887,7 @@ test('calendar includes every occupied date, including events spanning months',a
 
 test('event details wait for saved time zone even when event response arrives first',async t=>{
  const {promise:pending,resolve:resolveSettings}=deferred();
- const item={id:'61',kind:'event',title:'Saved time zone',description:'',audience:'all',mode:'in_person',
-  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
+ const item=makeEvent('61',{title:'Saved time zone',description:'',location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',response:null});
  const p=await portal(t,url=>{
   if(url==='/api/settings')return pending;
   if(url==='/api/hub/events/61')return json({item,canManage:true});
@@ -1926,8 +1922,7 @@ test('reopening settings during a pending save waits for the committed values',a
 
 test('events opened during a time-zone preference save wait for the new preference',async t=>{
  let resolveSave,saved={appearance:'light',timeFormat:'24h',dateFormat:'iso',timeZone:'auto'};
- const item={id:'61',kind:'event',title:'Time zone change',description:'',audience:'all',mode:'in_person',
-  location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
+ const item=makeEvent('61',{title:'Time zone change',description:'',location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',response:null});
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings'){
    if(options?.method==='PATCH'){const next=parseBody(options);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
@@ -2039,9 +2034,7 @@ test('poll creation adds options up to the limit and submits only filled choices
 });
 
 test('expanded hybrid events offer a join link and management controls',async t=>{
- const item={id:'51',kind:'event',title:'Hybrid event',description:'',audience:'all',mode:'hybrid',
-  location:'Hall',meeting_url:'https://meet.example.com/event',time_zone:'America/New_York',
-  starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),capacity:null,taken:0,response:'going',published:true};
+ const item=makeEvent('51',{title:'Hybrid event',description:'',mode:'hybrid',location:'Hall',meeting_url:'https://meet.example.com/event',time_zone:'America/New_York',starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),response:'going'});
  const p=await portal(t,{
   'GET /api/hub/events':()=>({items:[item],canManage:true,publicCalendar:'/tmc-events.ics'}),
   'GET /api/hub/events/51':()=>({item,canManage:true})
@@ -2317,9 +2310,7 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  const firstRequest=delayedResponse();
  let responded=false;
  const attempts=[];
- const item={id:'42',kind:'event',title:'Member orientation',description:'TMC welcomes you.',mode:'remote',
-  starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
-  location:'',meeting_url:'https://meet.example/synthetic',time_zone:'UTC',capacity:2,taken:0};
+ const item=makeEvent('42',{title:'Member orientation',description:'TMC welcomes you.',mode:'remote',starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),location:'',meeting_url:'https://meet.example/synthetic',time_zone:'UTC',capacity:2});
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
   if(url==='/api/hub/events/42')return json({item:{...item,response:responded?'going':null},canManage:false});
@@ -2364,9 +2355,7 @@ test('member hub resolves a retained event deep link after sign-in and changes a
 });
 
 test('event editor preserves both occurrences of a repeated local time',async t=>{
- const item={id:'42',kind:'event',title:'Clock change',description:'Test DST',mode:'remote',
-  starts_at:'2026-11-01T05:30:00.000Z',ends_at:'2026-11-01T06:30:00.000Z',
-  location:'',meeting_url:'',time_zone:'America/New_York',capacity:null,taken:0};
+ const item=makeEvent('42',{title:'Clock change',description:'Test DST',mode:'remote',starts_at:'2026-11-01T05:30:00.000Z',ends_at:'2026-11-01T06:30:00.000Z',location:'',meeting_url:'',time_zone:'America/New_York'});
  const p=await portal(t,{
   'GET /api/hub/dashboard':()=>({events:[item],opportunities:[]}),
   'GET /api/hub/events/42':()=>({item,canManage:true})
@@ -5362,9 +5351,8 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
   if(url==='/api/hub/rules')return json({rules,revision:rev,version:'1',acknowledged:false});
   if(url==='/api/rules')return json({version:'1',acknowledged:false});
  },{withHub:true,withContent:true});
- p.activate();
- p.w.document.querySelector('.portal-sidebar [data-page-link="rules"]').click();await flush();
- const content=p.$('hubDialogContent'),form=content.querySelector('[data-hub-form="rules-edit"]');
+ const content=await openPage(p,'rules');
+ const form=content.querySelector('[data-hub-form="rules-edit"]');
  const rows=form.querySelector('[data-rule-rows]');
  const down=rows.firstElementChild.querySelector('[data-value="down"]');
  assert.ok(down.getAttribute('aria-label')?.trim()||down.textContent.trim());
@@ -5393,9 +5381,7 @@ test('offer editor supports title updates, removal confirmation and admin-only e
   }
   if(url==='/api/hub/offers')return json({items,revision});
  },{withHub:true});
- p.activate();
- p.w.document.querySelector('.portal-sidebar [data-page-link="offers"]').click();await flush();
- const content=p.$('hubDialogContent');
+ const content=await openPage(p,'offers');
  const form=content.querySelector('[data-hub-form="offer-edit"][data-item="recruitment"]');
  const panel=form.closest('details');
  assert.equal(panel.open,false);
@@ -5635,14 +5621,12 @@ test('deadline refresh keeps past Incomplete badges separate from live Overdue b
  const history=task.querySelector('details');
  history.open=true;history.dispatchEvent(new p.w.Event('toggle'));await flush();
  const originalNow=p.w.Date.now;
- try{
-  p.w.Date.now=()=>now+7200_000;p.client.refreshDeadlines();
-  assert.equal(task.querySelector('.task-copy > .overdue-label').textContent,'Overdue');
-  assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
-  p.w.Date.now=()=>now;p.client.refreshDeadlines();
-  assert.equal(task.querySelector('.task-copy > .overdue-label'),null);
-  assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
- }finally{p.w.Date.now=originalNow;}
+ mockClock(t,p,now+7200_000);p.client.refreshDeadlines();
+ assert.equal(task.querySelector('.task-copy > .overdue-label').textContent,'Overdue');
+ assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
+ mockClock(t,p,now);p.client.refreshDeadlines();
+ assert.equal(task.querySelector('.task-copy > .overdue-label'),null);
+ assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
 });
 
 test('first-time setup waits for preferences and saves turning off all alerts for a verified address',async t=>{
