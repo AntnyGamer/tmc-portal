@@ -437,8 +437,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-location-field {position:relative;min-width:0}
 .hub-location-suggestions {position:absolute;z-index:30;inset-inline:0;top:calc(100% + 3px);border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden;box-shadow:0 8px 22px #0002}
 .hub-event-actions {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:8px 0}
-.hub-event-actions>.hub-details {margin:0}
-.hub-form>[data-public-event-warning]{margin:0}
+.hub-event-actions>.hub-details,.hub-form>[data-public-event-warning]{margin:0}
 .hub-form>.hub-event-photo{margin-top:0;margin-bottom:0}
 .hub-form>.hub-event-photo+.hub-details{margin-top:0}
 .hub-event-photo-editor [data-photo-list]{margin-top:8px;min-width:0}
@@ -660,11 +659,9 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .header-actions{margin-left:auto;flex:none}
 #app .signed-in{display:none}
 #app .content{display:flex;flex-direction:column;max-width:1320px;width:100%;margin:0 auto;padding:26px var(--gutter) 48px;min-width:0;scroll-margin-top:74px}
-#app:not([data-page=home]) :is(#hubHome,#memberDashboard){display:none}
-#app:not([data-page=tasks]) #mainAssignmentsAnchor,#app:not([data-page=account]) #personalProfile,#app:not([data-page=more]) #portalMore{display:none}
+#app:not([data-page=home]) :is(#hubHome,#memberDashboard),#app:not([data-page=tasks]) #mainAssignmentsAnchor,#app:not([data-page=account]) #personalProfile,#app:not([data-page=more]) #portalMore{display:none}
 #app[data-page=tasks] #personalProfile:not(.hidden){display:contents}
-#app[data-page=tasks] #personalProfile>:not(#profileAssignments){display:none}
-#app[data-page=account] #profileAssignments{display:none}
+#app[data-page=tasks] #personalProfile>:not(#profileAssignments),#app[data-page=account] #profileAssignments{display:none}
 #app[data-page=home] #memberDashboard{display:block;margin:0 0 14px}
 #app[data-page=home] #memberDashboard .dashboard-heading{display:none}
 #app[data-page=home] #hubHome{margin:0;scroll-margin-top:104px}
@@ -1100,8 +1097,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #app .portal-panel .hub-tools button:not(.icon-control),#app .portal-panel .hub-tools a{min-height:var(--control-height)}
  .portal-more-grid{grid-template-columns:1fr;gap:0}
  .portal-more-grid .portal-nav-item{min-height:48px}
- #portalMore .mobile-nav-duplicate{display:none}
- #portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
+ #portalMore .mobile-nav-duplicate,#portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
  .notice{bottom:calc(82px + env(safe-area-inset-bottom,0px))}
 }
 
@@ -1789,8 +1785,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .portal-panel .dialog-heading{margin-bottom:14px;padding-bottom:10px}
  #app .portal-panel .dialog-heading h2{font-size:21px}
  #app .hub-home-grid{gap:16px}
- #app .settings-mobile-nav select{font-size:16px}
- #app .portal-panel :is(input,select,textarea):not([type=checkbox],[type=radio]){font-size:16px}
+ #app .settings-mobile-nav select,#app .portal-panel :is(input,select,textarea):not([type=checkbox],[type=radio]){font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
