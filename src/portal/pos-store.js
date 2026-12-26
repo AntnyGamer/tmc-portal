@@ -45,7 +45,7 @@ const schema=`
   sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
   retry_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
- CREATE OR REPLACE FUNCTION queue_pos_donation() RETURNS trigger LANGUAGE plpgsql AS $
+ CREATE OR REPLACE FUNCTION queue_pos_donation() RETURNS trigger LANGUAGE plpgsql AS $queue$
  BEGIN
   IF NOT NEW.sandbox AND NEW.kind='donation' AND NEW.paid_at IS NOT NULL AND NEW.status<>'void'
    AND (TG_OP='INSERT' OR OLD.paid_at IS NULL OR OLD.kind<>'donation') THEN
@@ -53,7 +53,7 @@ const schema=`
   END IF;
   RETURN NEW;
  END;
- $;
+ $queue$;
  DROP TRIGGER IF EXISTS pos_donation_queue ON pos_sales;
  CREATE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
  CREATE OR REPLACE VIEW pos_ledger AS

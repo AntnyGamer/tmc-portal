@@ -109,6 +109,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  async function syncDonation(sale){
   const {sheet}=await tab(0);
   const headers=['First Name','Last Name','Email','Phone #','Donation','Donation Date','Should Contact?','Register transaction ID','Payment method','Register status','Fundraiser'];
+  if(sheet.gridProperties.columnCount<11)throw failure('Donation log register columns are unavailable.');
   const rows=await cells(sheet,'A1:K'+sheet.gridProperties.rowCount);
   const value=(r,c)=>r?.values?.[c]?.userEnteredValue?.stringValue||'';
   if(headers.slice(0,7).some((h,i)=>value(rows[0],i)!==h))throw failure('Donation log headers changed.');
@@ -117,6 +118,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const matches=rows.map((r,i)=>value(r,7)===sale.id?i:-1).filter(i=>i>0);
   if(matches.length>1)throw failure('Duplicate register donation IDs.');
   const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
+  if(!matches.length&&!eligible)return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
   const date=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
   const serial=Math.round(Date.parse(date)/86400000)+25569;
