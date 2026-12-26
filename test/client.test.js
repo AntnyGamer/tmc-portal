@@ -5620,13 +5620,15 @@ test('deadline refresh keeps past Incomplete badges separate from live Overdue b
  const task=p.w.document.querySelector('#assignment-101');
  const history=task.querySelector('details');
  history.open=true;history.dispatchEvent(new p.w.Event('toggle'));await flush();
- const originalNow=p.w.Date.now;
+ const currentTask=()=>p.w.document.querySelector('#assignment-101');
+ const liveBadge=()=>currentTask().querySelector('.task-copy > .overdue-label');
+ const pastBadge=()=>currentTask().querySelector('.cycle-history .overdue-label');
  mockClock(t,p,now+7200_000);p.client.refreshDeadlines();
- assert.equal(task.querySelector('.task-copy > .overdue-label').textContent,'Overdue');
- assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
+ assert.equal(liveBadge()?.textContent,'Overdue');
+ assert.equal(pastBadge()?.textContent,'Incomplete');
  mockClock(t,p,now);p.client.refreshDeadlines();
- assert.equal(task.querySelector('.task-copy > .overdue-label'),null);
- assert.equal(history.querySelector('.overdue-label').textContent,'Incomplete');
+ assert.equal(liveBadge(),null);
+ assert.equal(pastBadge()?.textContent,'Incomplete');
 });
 
 test('first-time setup waits for preferences and saves turning off all alerts for a verified address',async t=>{
