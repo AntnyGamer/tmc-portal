@@ -94,6 +94,10 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
  if(changed&&['pos','financials','fundraisers'].includes(app.dataset.page)&&!['pos','financials','fundraisers'].includes(page))window.TMCPos?.close();
+ if(changed&&app.dataset.page==='tasks'&&state.overdueOnly){
+  state.overdueOnly=false;
+  render();
+ }
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
@@ -4072,12 +4076,12 @@ $('archivedTasks').addEventListener('click',async e=>{
 });
 function showMyTasks(upcoming=false){
  memberAssignmentFilter=null;
- state.mineOnly=true;state.upcomingOnly=upcoming;
+ state.mineOnly=true;state.overdueOnly=false;state.upcomingOnly=upcoming;
  $('peopleSearch').value='';
  render();
 }
 $('mineFilter').addEventListener('click',()=>{if(authenticated())showMyTasks();});
-$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin&&!canDo('assignments')))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.upcomingOnly=false;render();});
+$('teamFilter').addEventListener('click',()=>{if(!authenticated()||(state.gateType==='other'&&!state.admin&&!canDo('assignments')))return;if(memberAssignmentFilter!==null)$('peopleSearch').value='';memberAssignmentFilter=null;state.mineOnly=false;state.overdueOnly=false;state.upcomingOnly=false;render();});
 $('peopleSearch').addEventListener('input',()=>{
  if(!authenticated())return;
  memberAssignmentFilter=null;
