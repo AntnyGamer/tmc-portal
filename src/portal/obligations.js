@@ -11,7 +11,7 @@ function addMonths(date,months,day=Number(date.slice(-2))){
 // previous transitions in place so old summaries retain their boundaries.
 function fiscalPeriods(year,changes=process.env.TMC_FISCAL_CHANGES||''){
  const ends=['2026-12-31'];
- for(const day of changes.split(',').filter(Boolean)){
+ for(const day of changes.split(',').map(s=>s.trim()).filter(Boolean)){
   if(!/^20\d\d-\d\d-\d\d$/.test(day)||!Number.isFinite(Date.parse(day))||
      addMonths(day,0,31)!==day||day<=ends.at(-1))throw new RangeError('Invalid fiscal year change');
   while(addMonths(ends.at(-1),12,31)<day)ends.push(addMonths(ends.at(-1),12,31));
@@ -40,16 +40,16 @@ function calendar(today,alerts=[]){
   if(new Date(due)-new Date(today)<=60*86400000)
    items.push({source:'compliance:'+source,role,due,title,notes});
  }
- for(const [index,end] of fiscalPeriods(currentYear).entries()){
+ for(const end of fiscalPeriods(currentYear)){
   const period='period ending '+end;
-  add('990:'+index,'Treasurer',irsDeadline(end),'IRS annual return or notice · '+period,
+  add('990:'+end,'Treasurer',irsDeadline(end),'IRS annual return or notice · '+period,
    'Verify receipts, assets, applicable Form 990 series or 990-N, current IRS relief and extensions. File separately and retain acceptance before confirming.');
-  add('accounts:'+index,'Treasurer',addMonths(end,1,31),'Board financial summary · '+period,
+  add('accounts:'+end,'Treasurer',addMonths(end,1,31),'Board financial summary · '+period,
    'Internal target. Reconcile accounts, donor restrictions and supporting records. Present the annual summary to the Board and retain the record.');
   const signal=alerts.find(item=>item.end===end);
-  if(signal?.excess)add('threshold:'+index,'Treasurer',signal.excess,'Check NJ registration deadline · '+period,
+  if(signal?.excess)add('threshold:'+end,'Treasurer',signal.excess,'Check NJ registration deadline · '+period,
    'Register gifts alone exceeded $10,000 before fees. Check all qualifying nationwide contributions, including noncash gifts, and actual crossing date now. If relying on the small-charity exemption, verify registration within 30 days of crossing. The date shown is an estimate from the register only.');
-  add('charities:'+index,'Treasurer',signal?.near||end,'NJ charitable registration review · '+period,
+  add('charities:'+end,'Treasurer',signal?.near||end,'NJ charitable registration review · '+period,
    'Check before soliciting or hiring fundraisers. Verify exemptions, compensation and nationwide gross contributions including noncash gifts. Check the $10,000 threshold and any NJ renewal deadline. Retain the determination and schedule any required filing separately.');
  }
  for(let year=2027;year<=currentYear;year++){

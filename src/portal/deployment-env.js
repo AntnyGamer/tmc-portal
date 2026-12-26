@@ -10,6 +10,9 @@ const liveDeployment=(env=process.env)=>productionMain(env)&&env.NODE_ENV==='pro
 // Keep the preview editor's dedicated Unix socket and local simulation paths.
 function isolateIntegrations(env){
  if(liveDeployment(env))return;
+ if(productionMain(env)&&env.NODE_ENV==='production'&&env.TMC_DEPLOYMENT_PREVIEW===undefined){
+  console.warn('TMC_DEPLOYMENT_PREVIEW is unset; disabling live integrations. Set TMC_DEPLOYMENT_PREVIEW=false explicitly for production.');
+ }
  for(const name of Object.keys(env)){
   if(/^(RESEND_|VAPID_|GOOGLE_|SQUARE_|WHATSAPP_|DISCORD_|TMC_GA4_|TMC_RESEND_)/.test(name))delete env[name];
  }

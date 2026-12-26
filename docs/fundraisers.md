@@ -31,7 +31,7 @@ The portal integrates with the **Square Point of Sale API** (iOS `square-commerc
 1. Create a Square application in the Square Developer Console and note the **Application ID**, **Access Token** and **Location ID**. Ensure the Access Token has read/write permissions for Payments, Orders and Refunds (`PAYMENTS_READ`, `PAYMENTS_WRITE`, `ORDERS_READ`, `MERCHANT_PROFILE_READ`).
 2. Under **Point of Sale API** settings in the Square Developer Console, register the exact HTTPS Web Callback URL matching `PUBLIC_BASE_URL` (default: `https://<portal-origin>/pos`).
 3. Create a Square webhook subscription pointing to `https://<portal-origin>/api/pos/square-webhook` subscribed to `payment.created`, `payment.updated`, `refund.created`, `refund.updated` and `order.updated`. Copy the **Signature Key** into `SQUARE_WEBHOOK_SIGNATURE_KEY`.
-4. **Sandbox testing**: Square's mobile Point of Sale app does **not** support Sandbox app-switching. On production main with Sandbox credentials (`SQUARE_APPLICATION_ID=sandbox-sq0idb-...`, `SQUARE_POS_LIVE=false`), the Register runs **Complete test payment** through Square's Sandbox Payments API using `cnon:card-nonce-ok` so server verification, processing fees, refunds, cancellations and webhook signature checks can be tested end-to-end against Square's real Sandbox environment.
+4. **Sandbox testing**: Square's mobile Point of Sale app does **not** support Sandbox app-switching. With `NODE_ENV=production`, `TMC_DEPLOYMENT_BRANCH=main`, `TMC_DEPLOYMENT_PREVIEW=false`, Sandbox credentials (`SQUARE_APPLICATION_ID=sandbox-sq0idb-...`), and `SQUARE_POS_LIVE=false`, the Register runs **Complete test payment** through Square's Sandbox Payments API using `cnon:card-nonce-ok` so server verification, processing fees, refunds, cancellations and webhook signature checks can be tested end-to-end against Square's real Sandbox environment.
 5. **Production activation**: Live payments require **all** of: `SQUARE_POS_LIVE=true`, `NODE_ENV=production`, `TMC_DEPLOYMENT_BRANCH=main`, `TMC_DEPLOYMENT_PREVIEW=false`, an HTTPS `PUBLIC_BASE_URL`, and non-sandbox Square credentials. Live card mode is hidden unless complete configuration is present. Keep all tokens server-side and never commit secrets.
 6. Optional overrides: `SQUARE_POS_CALLBACK_URL`, `SQUARE_WEBHOOK_NOTIFICATION_URL`, `SQUARE_API_VERSION` (defaults to `2026-11-18`) and `SQUARE_MERCHANT_ID`.
 
@@ -90,7 +90,8 @@ never verify a payment, rewrite the ledger or match a person by name.
 
 To authorize [gift acknowledgments](https://www.irs.gov/charities-non-profits/charitable-organizations/charitable-contributions-written-acknowledgments),
 configure the existing verified Resend sender and set
-`TMC_DONATION_ACKNOWLEDGMENTS=true` in production. The donor must request an
+`TMC_DONATION_ACKNOWLEDGMENTS=true` alongside `NODE_ENV=production`,
+`TMC_DEPLOYMENT_BRANCH=main`, and `TMC_DEPLOYMENT_PREVIEW=false`. The donor must request an
 email, permit contact and receive no goods or services. Confirm those details
 at checkout. Purchases, practice payments, suppressed addresses and old gifts
 without a request are excluded. The worker waits ten minutes and requires

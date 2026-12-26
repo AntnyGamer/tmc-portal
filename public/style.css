@@ -1772,12 +1772,11 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 @media(max-width:850px){
  #app{padding-left:0;--section-pad:16px}
  .portal-sidebar{display:none}
- #app>.header{height:60px;padding:0 15px;padding-inline:12px;gap:4px}
+ #app>.header{height:60px;padding:0 12px;gap:4px}
  #app .header-actions{gap:4px}
  #app>.header>.portal-wordmark{display:block;width:99px;height:auto}
  :root[data-theme="dark"] .header>.portal-wordmark{filter:brightness(0) invert(1)}
  #app .portal-page-title{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
- #app .signed-in{display:none}
  #app .content{padding:15px 14px calc(94px + env(safe-area-inset-bottom,0px));scroll-margin-top:60px}
  .portal-mobile-nav{position:fixed;bottom:0;inset-inline:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:3px;padding:7px 7px calc(7px + env(safe-area-inset-bottom,0px));background:var(--portal-surface);border-top:1px solid var(--portal-line);z-index:35}
  .portal-mobile-nav .portal-nav-item{min-height:54px;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:5px 1px;font-size:10px;color:var(--portal-muted);text-align:center;line-height:1.1}

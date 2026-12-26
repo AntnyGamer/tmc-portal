@@ -72,7 +72,10 @@ function withEnv(t,vars){
    else process.env[key]=value;
   }
  });
- Object.assign(process.env,vars);
+ for(const [key,value] of Object.entries(vars)){
+  if(value===undefined)delete process.env[key];
+  else process.env[key]=value;
+ }
 }
 
 function mockResend(t,handler){

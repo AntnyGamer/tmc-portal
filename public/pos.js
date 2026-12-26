@@ -413,7 +413,7 @@
   const count=reviews.reduce((total,r)=>total+(r.unavailable?1:r.report?.count||0),0);
   const entries=reviews.map(({source,checked_at,unavailable,report})=>{
    const stamp=checked_at?' · '+dateTimeString(checked_at):'';
-   if(unavailable)return '<p>'+e(source)+' unavailable. Check the connection and column headers.</p>';
+   if(unavailable)return '<p>'+e(source)+' unavailable. '+(report?.configError?e(report.configError):'Check the connection and column headers.')+'</p>';
    const periods=Object.keys(report.periods).sort().reverse();
    const totals=periods.map(period=>'<details><summary>'+e(period)+'</summary>'+
     Object.entries(report.periods[period]).map(([label,value])=>'<div class="pos-line"><span>'+e(label)+'</span><strong>'+money(value)+'</strong></div>').join('')+'</details>').join('');

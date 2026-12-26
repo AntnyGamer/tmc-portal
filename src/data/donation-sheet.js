@@ -154,7 +154,10 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  async function donationRows(){
   const {sheet}=await tab(0);
   const [header,...rows]=await columns(BASE,sheet,'E1:F','H1:J',3);
-  if(header?.[0]!=='Donation'||header[1]!=='Donation Date'||header[3]&&header[3]!=='Register transaction ID')
+  if(header?.[0]!=='Donation'||header[1]!=='Donation Date'||
+     header[3]&&header[3]!=='Register transaction ID'||
+     header[4]&&header[4]!=='Payment method'||
+     header[5]&&header[5]!=='Register status')
    throw failure('Donation headers changed.');
   return rows;
  }

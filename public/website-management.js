@@ -1497,7 +1497,7 @@ function automationInputs(){
  onboarding.disabled=inputs.audience.value!=='member';
  if(onboarding.disabled&&inputs.predicate.value==='onboarding')inputs.predicate.value='always';
  const email=inputs.action.value.includes('email'),canEdit=canDo('automationEmail');
- for(const option of inputs.action.options)option.disabled=(!canEdit&&(email?option.value!==inputs.action.value:option.value.includes('email')))||(option.value==='task'&&!canDo('assignments'));
+ for(const option of inputs.action.options)option.disabled=(!canEdit&&(email?option.value!==inputs.action.value:option.value.includes('email')))||(option.value==='task'&&!canDo('assignments')&&!option.selected);
  for(const option of inputs.audience.options)if(option.value!=='member')option.disabled=email&&!canEdit&&!option.selected;
  inputs.name.readOnly=inputs.content.readOnly=email&&!canEdit;
  inputs.enabled.disabled=!automationId||email&&!automationEmail;

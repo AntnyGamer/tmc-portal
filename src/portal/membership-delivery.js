@@ -4,7 +4,6 @@ const {renderEmail}=require('../notifications/email-template');
 const {onboardingSteps}=require('./member-profile');
 const builtins=require('./builtin-automations');
 const socialLinks=require('./social-links');
-const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
 function applicationEmail(item,key,origin){
  switch(item.kind){
@@ -100,10 +99,11 @@ async function processMembershipDelivery(pool,{key,deliver=sendEmail}){
  }
 }
 
+const {liveDeployment}=require('./deployment-env');
 const {startPollingWorker}=require('../process-utils');
 function startMembershipDelivery(pool,key){
  return startPollingWorker({
-  enabled:process.env.NODE_ENV==='production'&&productionMain(),
+  enabled:liveDeployment(),
   intervalMs:30_000,initialDelayMs:5000,
   task:()=>processMembershipDelivery(pool,{key,deliver:emailAvailable()?sendEmail:null}),
   errorLabel:'Membership queue processing failed:'

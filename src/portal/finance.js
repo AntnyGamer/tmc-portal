@@ -3,6 +3,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const {emailAddress,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 const {fiscalPeriods}=require('./obligations');
+const {UUID_INSENSITIVE:uuid}=require('./member-hub-common');
 const {liveDeployment}=require('./deployment-env');
 
 const schema=`
@@ -53,7 +54,7 @@ function registerReport(sales){
  data.registration=[...periods.values()].filter(p=>p.near);
  for(const s of sales){
   const label=s.day+' · '+s.id;
-  if(s.kind==='donation'&&s.paid&&s.status==='paid'&&s.amount>=25000&&!s.ack_sent&&!s.ack_review)
+  if(s.kind==='donation'&&s.paid&&(s.status==='paid'||(s.status==='partial'&&s.amount-s.refunded>=25000))&&s.amount-s.refunded>=25000&&!s.ack_sent&&!s.ack_review)
    issue(label+' · Confirm written acknowledgment for gift of $250 or more');
   if(s.ack_review)issue(label+' · Check acknowledgment delivery');
   if(s.ack_sent&&(s.kind!=='donation'||s.refunded||s.status==='void'))issue(label+' · Review changed gift after acknowledgment');
@@ -78,7 +79,6 @@ function cents(value){
 function sheetDate(serial){
  return Number.isInteger(serial)&&serial>=36526&&serial<73051?new Date((serial-25569)*86400000).toISOString().slice(0,10):null;
 }
-const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const checkout=/^TMC-[A-HJ-NP-Z2-9]{8}$/i;
 
 // Compare only the register-owned projection. A manual log entry without
@@ -86,20 +86,20 @@ const checkout=/^TMC-[A-HJ-NP-Z2-9]{8}$/i;
 function donationReport(sales,rows){
  const {data,issue,add}=report(),seen=new Map();
  for(const [,,,id] of rows)if(id){
-  const key=String(id).toLowerCase();
-  seen.set(key,(seen.get(key)||0)+1);
+  const key=String(id).trim().toLowerCase();
+  if(key)seen.set(key,(seen.get(key)||0)+1);
  }
- const byId=new Map(sales.map(s=>[s.id,s]));
+ const byId=new Map(sales.map(s=>[s.id.toLowerCase(),s]));
  for(const [index,[amount,date,,id,method,status]] of rows.entries()){
   const label='Donation log row '+(index+2);
-  if(!id){
+  if(!id||!String(id).trim()){
    if(!amount&&!date&&!method&&!status)continue;
    if(method||status)issue(label+' · Missing register ID');
    else if(!cents(amount)||!sheetDate(date))issue(label+' · Check amount or date');
    else add(sheetDate(date),'Gifts without register IDs (unverified)',cents(amount));
    continue;
   }
-  const key=String(id).toLowerCase(),s=byId.get(key);
+  const key=String(id).trim().toLowerCase(),s=byId.get(key);
   if(!s?.paid||seen.get(key)>1){issue(label+' · '+(seen.get(key)>1?'Duplicate':'Unknown or unpaid')+' register ID');continue;}
   const gift=s.kind==='donation'&&s.status!=='void'&&s.paid;
   if(amount===undefined||amount===''||cents(amount)!==(gift?s.amount-s.refunded:0)||sheetDate(date)!==s.gift_day||
@@ -121,33 +121,44 @@ function ledgerReport(sales,rows){
  const {data,issue,add}=report();
  const references=new Map(),matches=new Map();
  for(const sale of sales)for(const ref of [sale.id,sale.payment_ref])if(ref)references.set(ref.toLowerCase(),sale);
- const entries=rows.map(([serial,account,type,incoming,outgoing,reference],index)=>{
-  const key=String(reference??'').trim().toLowerCase();
-  const sale=references.get(key);
-  if(sale)matches.set(sale.id,(matches.get(sale.id)||0)+1);
-  return {day:sheetDate(serial),account,type,key,sale,credit:cents(incoming),debit:cents(outgoing),row:index+9,
-   empty:![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!=='')};
- });
  const categories=new Map([
   ['Donation','Donations'],['Purchase','Purchases'],['Fundraising','Fundraising'],['Other income','Other income'],
   ['Restricted donation','Restricted donations'],['Expense','Expenses'],['Reimbursement','Reimbursements'],
   ['Fee','Fees'],['Refund','Refunds'],['Transfer','Transfers']
  ]);
- for(const {day,account,type,key,sale,credit,debit,row,empty} of entries){
+ const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
+ const entries=rows.map(([serial,account,type,incoming,outgoing,reference],index)=>{
+  const key=String(reference??'').trim().toLowerCase();
+  const sale=references.get(key);
+  const credit=cents(incoming),debit=cents(outgoing),day=sheetDate(serial);
+  const empty=![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!=='');
+  const valid=!empty&&day&&account&&categories.has(type)&&credit!==null&&debit!==null&&!!credit!==!!debit;
+  // Count reference collisions only across valid incoming revenue rows so Refund/Fee or invalid rows do not hide a deposit.
+  if(sale&&valid&&incomeTypes.has(type)&&credit)matches.set(sale.id,(matches.get(sale.id)||0)+1);
+  return {day,account,type,key,sale,credit,debit,row:index+9,empty,valid};
+ });
+ for(const {day,account,type,key,sale,credit,debit,row,empty,valid} of entries){
   if(empty)continue;
   const label='Transactions row '+row;
-  if(!day||!account||!categories.has(type)||credit===null||debit===null||!!credit===!!debit){
+  if(!valid){
    issue(label+' · Check date, account, type or amounts');continue;
   }
-  if(sale&&matches.get(sale.id)>1){issue(label+' · Repeated payment reference, excluded');continue;}
+  const isIncome=incomeTypes.has(type)&&credit>0;
+  if(sale&&isIncome&&matches.get(sale.id)>1){issue(label+' · Repeated payment reference, excluded');continue;}
   if(!key)issue(label+' · Missing receipt or reference');
   else if(!sale&&(uuid.test(key)||checkout.test(key)))issue(label+' · Unknown register reference');
   if(sale){
-   const expected=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
-   if(!sale.paid||sale.status==='void'||sale.refunded||sale.status==='refund_pending'||credit!==sale.amount||type!==expected||day!==sale.day)
-    issue(label+' · Check register date, amount, type or payment state');
-   else data.linked++;
-  }else if(['Donation','Purchase','Restricted donation','Fundraising'].includes(type))
+   if(type==='Refund'){
+    if(!sale.paid||!debit||debit>sale.refunded)issue(label+' · Check register refund amount or payment state');
+   }else if(type==='Fee'){
+    if(!sale.paid||!debit||(sale.fee!==null&&debit>sale.fee))issue(label+' · Check register fee amount or payment state');
+   }else{
+    const expected=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
+    if(!sale.paid||sale.status==='void'||credit!==sale.amount||type!==expected||day!==sale.day)
+     issue(label+' · Check register date, amount, type or payment state');
+    else data.linked++;
+   }
+  }else if(incomeTypes.has(type))
    issue(label+' · No unique register link, review independently');
   const accountGroup=account==='Nonprofit checking'?'Checking':account==='Cash'?'Cash':'Other accounts';
   add(day,accountGroup+' · '+categories.get(type)+(credit?' in':' out'),credit||debit);
@@ -166,7 +177,12 @@ async function refreshFinance(db,sheet,env=process.env){
  async function save(source,load){
   let result;
   try{result=await load();}
-  catch{
+  catch(error){
+   if(error instanceof RangeError){
+    await db.query(`INSERT INTO pos_financial_review(source,unavailable,report) VALUES($1,true,$2)
+     ON CONFLICT(source) DO UPDATE SET unavailable=true,report=EXCLUDED.report`,[source,{configError:'Check fiscal year settings.'}]);
+    return;
+   }
    await db.query(`INSERT INTO pos_financial_review(source,unavailable) VALUES($1,true)
     ON CONFLICT(source) DO UPDATE SET unavailable=true`,[source]);
    return;
@@ -175,8 +191,10 @@ async function refreshFinance(db,sheet,env=process.env){
    ON CONFLICT(source) DO UPDATE SET report=EXCLUDED.report,checked_at=NOW(),unavailable=false`,[source,result]);
  }
  await save('Register',()=>registerReport(sales));
- if(env.GOOGLE_SHEETS_CREDENTIALS_JSON)await save('Donation log',async()=>donationReport(sales,await sheet.donationRows()));
- if(env.TMC_FINANCIAL_LEDGER_ID)await save('Current ledger',async()=>ledgerReport(sales,await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID)));
+ if(env.GOOGLE_SHEETS_CREDENTIALS_JSON){
+  await save('Donation log',async()=>donationReport(sales,await sheet.donationRows()));
+  if(env.TMC_FINANCIAL_LEDGER_ID)await save('Current ledger',async()=>ledgerReport(sales,await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID)));
+ }
 }
 
 const acknowledgmentsEnabled=env=>liveDeployment(env)&&env.TMC_DONATION_ACKNOWLEDGMENTS==='true'&&Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM);

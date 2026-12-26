@@ -324,7 +324,7 @@ test('disabled rule edits persist and a job from an older revision cannot send a
   VALUES($1,'Original','application_submitted','portal','admins','First message',0)`,[id]);
  const app=express();
  app.use(express.json());
- workflows.registerAutomations(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
+ workflows.registerAutomations(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),permissionWrite:()=>(_user,work)=>withTransaction(pool,work),env});
  const base=await withServer(t,app);
  const change=await fetch(base+path+'automations',{
   method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},
@@ -340,6 +340,24 @@ test('disabled rule edits persist and a job from an older revision cannot send a
  await workflows.deliverAutomation(pool,env,()=>assert.fail('Stale automation must remain silent'));
  assert.equal((await db.query('SELECT state FROM website_automation_job')).rows[0].state,'skipped');
  assert.equal((await db.query('SELECT * FROM hub_notices')).rows.length,0);
+});
+
+test('automations editor without automationEmail cannot alter trigger, delay, predicate or enable an email rule',async t=>{
+ const {db,pool}=await fixture(t);
+ const id=randomUUID();
+ await db.exec("INSERT INTO people(id,name,is_admin,password_hash,portal_type,extra_permissions) VALUES(2,'Editor',FALSE,'fixture','leadership',ARRAY['automations'])");
+ await db.query(`INSERT INTO website_automation_rule(id,name,event,action,audience,content,delay_minutes,predicate)
+  VALUES($1,'Email rule','application_submitted','portal_email','admins','Notice text',60,'always')`,[id]);
+ const app=express();app.use(express.json());
+ const editor={personId:'2',level:'member',gateType:'leadership',extraPermissions:['automations']};
+ const editorAccess=[(req,_res,next)=>{req.user=editor;next();}];
+ workflows.registerAutomations(app,{pool,access:editorAccess,adminWrite:(_u,work)=>withTransaction(pool,async db=>work(db,editor)),permissionWrite:()=>(_u,work)=>withTransaction(pool,async db=>work(db,editor)),env:{...env,TMC_AUTOMATION_EMAIL_ENABLED:'true'}});
+ const base=await withServer(t,app);
+ for(const patch of [{event:'account_activated'},{delayMinutes:0},{predicate:'overdue'},{enabled:true}]){
+  const res=await fetch(base+path+'automations',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({id,name:'Email rule',event:'application_submitted',action:'portal_email',audience:'admins',content:'Notice text',delayMinutes:60,predicate:'always',enabled:false,...patch})});
+  assert.equal(res.status,403,JSON.stringify(patch));
+ }
 });
 
 test('website automation email treats an uncertain attempt as reviewable after sender credentials change',async t=>{

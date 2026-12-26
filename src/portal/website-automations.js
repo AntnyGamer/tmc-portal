@@ -98,15 +98,16 @@ function registerAutomations(app,{pool,access,adminWrite,permissionWrite,env=pro
    if(action==='task'&&!allowed(actor,'assignments'))throw bad('Assignment permission required.',403);
    if(!['always','overdue','onboarding'].includes(predicate)||
       (predicate==='onboarding'&&audience!=='member'))throw bad('Choose an applicable condition.');
-   if(!allowed(actor,'automationEmail')){
-    const previous=id&&(await db.query("SELECT name,content,audience,action FROM website_automation_rule WHERE id=$1 AND action IN ('email','portal_email') FOR UPDATE",[id])).rows[0];
-    if((sendsEmail(action)||previous)&&(!previous||previous.audience!==audience||previous.action!==action||previous.name!==name||previous.content!==content))
-     throw bad('Email editing permission required.',403);
-   }
    if(!bounded(name,1,100)||!bounded(content,1,1000)||!Object.hasOwn(labels,event)||
       !['portal','email','portal_email','task'].includes(action)||!['admins','member',...roles].includes(audience)||
       (audience==='member'&&(!memberEvents.includes(event)||sendsEmail(action)))||
       !Number.isSafeInteger(delayMinutes)||delayMinutes<0||delayMinutes>43200)throw bad('Complete the automation settings within their limits.');
+   if(!allowed(actor,'automationEmail')){
+    const previous=id&&(await db.query("SELECT name,content,audience,action,event,delay_minutes,predicate,enabled_at IS NOT NULL AS enabled FROM website_automation_rule WHERE id=$1 AND action IN ('email','portal_email') FOR UPDATE",[id])).rows[0];
+    const nextEnabled=input.enabled===true;
+    if((sendsEmail(action)||previous)&&(!previous||previous.audience!==audience||previous.action!==action||previous.name!==name.trim()||previous.content!==content.trim()||previous.event!==event||previous.delay_minutes!==delayMinutes||previous.predicate!==predicate||previous.enabled!==nextEnabled))
+     throw bad('Email editing permission required.',403);
+   }
    if(input.enabled===true&&sendsEmail(action)&&!emailAllowed(env))throw bad('Automated email is disabled for this environment.',503);
    if(!id&&(await db.query('SELECT count(*)::int AS count FROM website_automation_rule')).rows[0].count>=40)throw bad('Edit an existing automation to stay within the 40-rule limit.',409);
    if(id){
@@ -174,7 +175,7 @@ async function deliverAutomation(pool,env,send){
  const finish=state=>pool.query(`UPDATE website_automation_job SET state=$3,finished_at=NOW(),claim_until=NULL WHERE id=$1 AND claim=$2`,[job.id,claim,state]);
  try{
   const {rows:[current]}=await pool.query(`SELECT r.predicate,r.audience,p.email_address,p.email_announcements_enabled,
-   EXISTS(SELECT 1 FROM newsletter_consent n WHERE n.email=p.email_address AND n.status='suppressed') AS suppressed
+   EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=lower(p.email_address) AND n.status='suppressed') AS suppressed
    FROM website_automation_rule r JOIN people p ON p.id=$2 AND ${activeAccountSql('p')}
    WHERE r.id=$1 AND r.enabled_at IS NOT NULL AND r.revision=$3 AND r.enabled_at<=$4 AND (r.audience='member' OR (r.audience='admins' AND p.is_admin) OR (p.portal_type='leadership' AND r.audience=ANY(p.roles)))`,
   [job.rule,job.recipient,job.rule_revision,job.created_at]);
@@ -190,7 +191,7 @@ async function deliverAutomation(pool,env,send){
    // For an administrative notice, the event's subject can differ from the recipient.
    if(!rows.length){
     const actor=job.subject_ref?.split(':')[0];
-    const {rows:inactive}=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND is_active AND
+    const {rows:inactive}=await pool.query(`SELECT 1 FROM people WHERE id=$1 AND ${activeAccountSql()} AND
       id::text||':'||extract(epoch from portal_activity_at)::text=$2 AND portal_activity_at<=NOW()-INTERVAL '7 days'`,[actor,job.subject_ref]);
     if(!inactive.length){await finish(job.first_attempt?'attention':'skipped');return true;}
    }
@@ -215,7 +216,7 @@ async function deliverAutomation(pool,env,send){
      const authorized=await db.query(`SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=r.authorized_by
       WHERE r.id=$1 AND ${activeAccountSql('p')} AND ${permissionSql('assignments','p')} AND ${permissionSql('automations','p')} FOR SHARE OF p`,[job.rule]);
      if(!authorized.rowCount){
-      await db.query("UPDATE website_automation_job SET state='attention',finished_at=NOW(),claim_until=NULL WHERE id=$1",[job.id]);
+      await db.query("UPDATE website_automation_job SET state='attention',finished_at=NOW(),claim_until=NULL WHERE id=$1 AND claim=$2",[job.id,claim]);
       return;
      }
      const {rows:[{due}]}=await db.query("SELECT ((NOW() AT TIME ZONE 'America/New_York')::date+7)::text AS due");

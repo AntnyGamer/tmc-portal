@@ -1,6 +1,6 @@
 'use strict';
 const {liveDeployment,isolateIntegrations,releaseCommit,isPreview}=require('./src/portal/deployment-env');
-if(require.main===module||process.env.NODE_ENV!=='test')isolateIntegrations(process.env);
+if(require.main===module||(process.env.NODE_ENV!=='test'&&!process.env.NODE_TEST_CONTEXT))isolateIntegrations(process.env);
 const finance=require('./src/portal/finance');
 const responsibilities=require('./src/portal/responsibilities');
 const express = require('express');
@@ -99,7 +99,7 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
  await initDb();
  return pool;
 }});
-const discordConfig=isPreview()?null:discordConfiguration(),whatsappConfig=isPreview()?null:whatsappConfiguration();
+const discordConfig=liveDeployment()?discordConfiguration():null,whatsappConfig=liveDeployment()?whatsappConfiguration():null;
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
 registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
 // Signature verification must receive the exact bytes, before JSON parsing.
@@ -1317,7 +1317,7 @@ function parseTask(b,existing={}){
  const months=b?.repeat_months===undefined?existing.repeat_months??null:b.repeat_months;
  if(months!==null&&(![1,3,12].includes(months)||!dueDate||dueAt||repeatDays||goalCount||dueDate>'9998-12-31'))
   return {error:'Calendar repeats need a due date without a time, goal or day interval.'};
- const document=b?.document_url===undefined?existing.document_url??null:b.document_url;
+ const document=b?.document_url===undefined?existing.document_url??null:(typeof b.document_url==='string'&&!b.document_url.trim()?null:b.document_url);
  if(document!==null&&(typeof document!=='string'||document.length>400||
     !/^https:\/\/(?:drive\.google\.com\/(?:file\/d|drive\/folders)|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d)\/[a-zA-Z0-9_-]{10,150}(?:\/(?:view|edit)?(?:[?#][^\s]*)?|[?#][^\s]*)?$/.test(document)))
   return {error:'Use a Google Drive file, folder, Docs, Sheets or Slides link.'};
@@ -1511,8 +1511,12 @@ app.delete('/api/tasks/:id',session,requireMember,requirePermission('assignments
  const result=await permissionWrite('assignments')(req.user,async client=>{
   const r=await client.query(`UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL
    AND NOT (status='completed' AND EXISTS(SELECT 1 FROM portal_task_origins WHERE task_id=$1 AND source LIKE 'compliance:%')) RETURNING title`,[id,req.user.personId]);
-  if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
-  return r.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Task not found.'}};
+  if(r.rowCount){
+   await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
+   return {status:200,body:{ok:true}};
+  }
+  const retained=await client.query("SELECT 1 FROM tasks t JOIN portal_task_origins o ON o.task_id=t.id WHERE t.id=$1 AND t.deleted_at IS NULL AND t.status='completed' AND o.source LIKE 'compliance:%'",[id]);
+  return retained.rowCount?{status:409,body:{error:'Completed compliance records cannot be deleted.'}}:{status:404,body:{error:'Task not found.'}};
  });res.status(result.status).json(result.body);
 });
 app.get('/api/trash',session,requireMember,requirePermission('assignments'),async(req,res)=>{

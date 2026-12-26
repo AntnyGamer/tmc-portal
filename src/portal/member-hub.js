@@ -59,7 +59,8 @@ function registerMemberHub(app, dependencies) {
  app.get('/api/hub/notices', ...member, async (req,res) => {
   const before = req.query.before === undefined ? null : requiredId(req.query.before,safeId);
   const {rows} = await pool.query(`SELECT n.id::text,n.kind,n.reason,n.created_at,n.read_at,
-   CASE WHEN n.kind='integration' THEN n.target_id END AS integration_name,COALESCE(j.content,CASE WHEN n.reason='weekly' THEN
+   CASE WHEN n.kind='integration' THEN n.target_id END AS integration_name,COALESCE(j.content,CASE WHEN n.reason='weekly' AND
+    (($4 AND NULLIF(n.summary->>'tasks','') IS NOT NULL) OR ($5 AND NULLIF(n.summary->>'events','') IS NOT NULL)) THEN
     concat_ws(' · ','Weekly review',CASE WHEN $4 THEN NULLIF(n.summary->>'tasks','') END,
      CASE WHEN $5 THEN NULLIF(n.summary->>'events','') END) END) AS automation_message
    FROM hub_notices n LEFT JOIN website_automation_job j ON n.kind='automation' AND n.target_id=j.id::text AND j.recipient=n.person_id

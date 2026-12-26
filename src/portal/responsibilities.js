@@ -20,7 +20,7 @@ const eligible=`${incomplete} AND t.blocked_at IS NULL AND t.response_status='ac
 // Never send member details across portal boundaries to a non-administrator.
 const supervisor=`SELECT p.id FROM people p
  WHERE NOT 'President'=ANY(owner.roles) AND p.id<>owner.id AND ${activeAccountSql('p')} AND p.portal_type='leadership'
- AND (p.extra_permissions IS NULL OR ${permissionSql('assignments','p')})
+ AND ${permissionSql('assignments','p')}
  AND (owner.portal_type='leadership' OR (p.is_admin AND ${permissionSql('members','p')}))
  AND (p.roles && ARRAY['President','Vice President']::text[]
    OR ('Treasurer'=ANY(p.roles) AND 'Donations Manager'=ANY(owner.roles))
@@ -210,7 +210,7 @@ async function overview(db,user){
   if(counts.length)result.push({message:'Assignments · '+counts.join(' · ')});
   const {rows:vacant}=await db.query(`SELECT DISTINCT audience FROM website_automation_rule r
    WHERE action='task' AND enabled_at IS NOT NULL AND audience NOT IN ('admins','member')
-    AND NOT EXISTS(SELECT 1 FROM people p WHERE ${activeAccountSql('p')} AND r.audience=ANY(p.roles))`);
+    AND NOT EXISTS(SELECT 1 FROM people p WHERE ${activeAccountSql('p')} AND p.portal_type='leadership' AND r.audience=ANY(p.roles))`);
   for(const rule of vacant)result.push({message:rule.audience+' needed for automatic assignments'});
   if(stats.compliance)for(const item of await obligations(db,stats.today)){
    if(item.problem){result.push({message:item.problem});continue;}
