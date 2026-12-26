@@ -668,6 +668,9 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  p.client.openPerson(owner);
  assert.equal(panel.classList.contains('hidden'),true);
  p.client.state.owner=false;p.client.openPerson(leader);
+ assert.equal(panel.classList.contains('hidden'),false);
+ assert.equal(admin.disabled,true);
+ p.client.state.permissionLabels=null;p.client.openPerson(leader);
  assert.equal(panel.classList.contains('hidden'),true);
 });
 
