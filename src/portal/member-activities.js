@@ -227,7 +227,7 @@ async function lockedEditableActivity(db, actor, id, kind) {
  return item;
 }
 
-async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false, calendar = false, review = false} = {}) {
+async function listActivities(db, user, kind, {focus = null, start = null, end = null, archived = false, limit = 100, summary = false, calendar = false, review = false, newestFirst = false} = {}) {
  const manages = canManage(user, kind === 'event' ? 'events' : 'opportunities');
  const fields = calendar ? 'a.id::text,a.title,a.location,a.starts_at,a.ends_at,a.updated_at,a.revision,a.archived_at,a.published' :
   summary ? 'a.id::text,a.title,a.mode,a.starts_at,a.deadline,a.event_tag,p.response'+
@@ -253,8 +253,10 @@ async function listActivities(db, user, kind, {focus = null, start = null, end =
      COALESCE(a.starts_at,a.deadline)<COALESCE($7::timestamptz,'infinity')))
   ORDER BY CASE WHEN $10 AND a.review_status='pending' THEN 0 ELSE 1 END,
    CASE WHEN $10 AND a.review_status='pending' THEN a.created_at END ASC,
-   CASE WHEN $10 THEN a.created_at END DESC,COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
- [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit, review]);
+   CASE WHEN $10 THEN a.created_at END DESC,
+   CASE WHEN $11::boolean THEN COALESCE(a.starts_at,a.deadline) END DESC NULLS LAST,
+   COALESCE(a.starts_at,a.deadline),a.id LIMIT $9`,
+ [user.personId, kind, manages, user.gateType, focus, start, end, archived, limit, review, newestFirst]);
  return rows;
 }
 
@@ -296,7 +298,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const options = {
     start: start === undefined ? (past === '1' ? new Date(Date.now()-366*86400000) : new Date()) : isoDate(start, 'start date'),
     end: end === undefined ? (past === '1' ? new Date() : null) : isoDate(end, 'end date'),
-    archived: archived === '1'
+    archived: archived === '1',
+    newestFirst: kind === 'event' && past === '1'
    };
    if (start && end && start >= end) throw problem('The date range is invalid.');
    res.json({items:await listActivities(pool,req.user,kind,options),canManage:canManage(req.user,area),
