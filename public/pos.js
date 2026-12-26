@@ -54,6 +54,8 @@
    if(current===epoch&&$('posError')){
     $('posError').textContent=err.message;
     $('posError').focus();
+    const body=panel.querySelector('.pos-body');
+    if(!info&&body)body.innerHTML=button('reload','Retry');
    }
   }finally{
    if(current===epoch){busy=false;panel.removeAttribute('aria-busy');}
