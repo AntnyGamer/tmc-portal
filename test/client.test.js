@@ -871,7 +871,8 @@ test('an older donation refresh cannot unlock a newer save',async t=>{
   p.$('donationGrid').querySelector('[data-cell]').click();
   p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  };
- save();saves[0](json({ok:true}));await turn();await turn();
+ save();saves[0](json({ok:true,page:page(0)}));await turn();await turn();
+ p.$('donationRefresh').click();await turn();
  p.$('donationTab').value='7';p.$('donationTab').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
  save();
