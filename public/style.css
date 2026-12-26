@@ -1808,13 +1808,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .portal-panel .hub-roster-list{border-radius:8px}
 #app .portal-panel .hub-roster-row{padding:11px 13px}
 #app .portal-panel .hub-roster-search input{border-width:1px;background:var(--portal-surface)}
-.roster-options{font-size:14px;min-width:0}
-.roster-options summary{display:flex;align-items:center;list-style:none;cursor:pointer;min-height:var(--control-height);padding-inline:6px;font-weight:650;color:var(--portal-accent)}
-.roster-options summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 6px 0 12px}
-.roster-options[open] summary::after{transform:rotate(225deg);margin-top:4px}
-.roster-options[open]{flex-basis:100%;order:3}
-.roster-options .resources-toolbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:8px;max-width:520px}
-#app .roster-options select{min-width:0;width:100%}
 .website-section-picker{display:none}
 #app #websiteManagementPanel #overview .hub-tool-grid{gap:0;grid-template-columns:1fr}
 #app #websiteManagementPanel #overview .hub-tool-card{padding:14px 0;border:none;border-bottom:1px solid var(--portal-line);border-radius:0;background:transparent}
@@ -2105,3 +2098,10 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app[data-page=fundraisers] #posPanel .pos-filters{grid-template-columns:1fr}
  #app[data-page=fundraisers] #posPanel .pos-line h3{min-width:110px}
 }
+
+.roster-options{display:flex;align-items:center;gap:8px;flex:none}
+.roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+.roster-option svg{width:16px;height:16px;flex:none}
+#app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0}
+.roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:2px}
+.roster-option:has(select[name=rosterSort]:not(:has(option[value=name]:checked))),.roster-option:has(select[name=rosterParticipation]:not(:has(option[value=all]:checked))){color:var(--portal-accent);border-color:currentColor}
