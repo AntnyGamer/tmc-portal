@@ -1021,8 +1021,22 @@
      return;
     }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
-    case 'scan-emails':case 'reconcile-square':case 'retry-sync':
-     await post(action==='scan-emails'?'transfer-events/scan':action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
+    case 'reconcile-square':{
+     const control=panel.querySelector('[data-pos="reconcile-square"]');
+     if(control){control.disabled=true;control.textContent='Reconciling…';}
+     try{
+      const result=await post('reconcile-square',{});
+      if(current!==epoch)return;
+      await reloadFinancials(current);
+      if(current!==epoch)return;
+      const status=document.createElement('p');status.setAttribute('role','status');
+      status.textContent=`Square: ${result.checked} checked, ${result.updated} updated, ${result.errors} failed.`;
+      panel.querySelector('[data-pos="reconcile-square"]')?.parentElement.after(status);
+     }finally{if(control?.isConnected){control.disabled=false;control.textContent='Reconcile Square';}}
+     return;
+    }
+    case 'scan-emails':case 'retry-sync':
+     await post(action==='scan-emails'?'transfer-events/scan':'donation-sync/retry',{});
      return reloadFinancials(current);
    }
   });
