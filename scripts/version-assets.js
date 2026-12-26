@@ -25,7 +25,7 @@ for(const module of ['content-features','member-hub','website-management','pos']
 }
 for(const [page,html] of markup)fs.writeFileSync(path.join(publicDir,page),html);
 
-// Keep the release timestamp stable across process restarts and free-tier wakeups.
+// Keep the release timestamp stable across process restarts.
 const commit=releaseCommit();
 if(/^[a-f0-9]{40}$/i.test(commit)){
  fs.writeFileSync(path.join(publicDir,'..','.portal-release.json'),JSON.stringify({commit,builtAt:new Date().toISOString()}));
