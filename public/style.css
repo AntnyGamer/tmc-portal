@@ -1289,10 +1289,12 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .portal-more-group{margin-top:22px}
 .portal-more-group h3{font-size:13px;color:var(--portal-muted);margin:0 0 8px;font-weight:650}
 :is(.portal-nav-group,.portal-more-group):not(:has(.portal-nav-item:not([hidden]))){display:none}
-.hub-social-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:10px}
-.hub-social-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;text-decoration:none;color:inherit}
+.hub-social-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:14px}
+.hub-social-link{display:flex;align-items:center;gap:16px;padding:22px;min-height:110px;text-decoration:none;color:inherit}
 #app .hub-social-link:is(:hover,:focus-visible){background:var(--portal-soft);border-color:var(--portal-accent)}
 .hub-social-link svg{flex-shrink:0;color:var(--portal-accent)}
+.hub-social-link>div{flex:1;min-width:0}.hub-social-link .hub-social-icon{width:32px;height:32px}.hub-social-link strong{font-size:16px}
+@media(max-width:600px){.hub-social-link{padding:16px;min-height:82px;gap:12px}.hub-social-link .hub-social-icon{width:26px;height:26px}}
 .hub-social-link strong,.hub-social-link span{display:block;overflow-wrap:anywhere}
 .hub-social-link span{margin-top:4px;font-size:12px}
 .hub-diagnostic{margin-top:14px;padding:0 clamp(12px,2vw,18px) 4px}
@@ -1842,7 +1844,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .settings-nav{position:sticky;top:86px}
  #app[data-page=home] #portalWorkspace,#app[data-page=settings] #portalWorkspace{max-width:1240px}
  #app[data-page=home] #portalWorkspace{scroll-margin-top:112px}
- #app:is([data-page=announcements],[data-page=diagnostics],[data-page=notifications],[data-page=rules],[data-page=engagement],[data-page=profile],[data-page=onboarding],[data-page=socials]) #portalWorkspace{max-width:990px}
+ #app:is([data-page=announcements],[data-page=diagnostics],[data-page=notifications],[data-page=rules],[data-page=engagement],[data-page=profile],[data-page=onboarding]) #portalWorkspace{max-width:990px}
 }
 @media(max-width:850px){
  #app #websiteManagementPanel .website-tabs{display:none}
