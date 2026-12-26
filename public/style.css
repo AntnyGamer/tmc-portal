@@ -1786,6 +1786,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  .portal-mobile-nav{position:fixed;bottom:0;inset-inline:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:3px;padding:7px 7px calc(7px + env(safe-area-inset-bottom,0px));background:var(--portal-surface);border-top:1px solid var(--portal-line);z-index:35}
  .portal-mobile-nav .portal-nav-item{min-height:54px;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:5px 1px;font-size:10px;color:var(--portal-muted);text-align:center;line-height:1.1}
  .portal-mobile-nav .portal-nav-item svg{width:21px;height:21px}
+ .portal-mobile-nav [data-page-link=more] svg{stroke-width:4}
  .portal-mobile-nav .portal-nav-item[aria-current=page]{background:var(--portal-soft);color:var(--portal-accent);font-weight:750}
  #app[data-page=home] #memberDashboard{margin:0 0 16px}
  #app .hub-home-grid{grid-template-columns:1fr;gap:16px}
