@@ -1231,7 +1231,6 @@
     <div class="onboarding-actions"><button type="button" class="primary" data-portal-install>Add to Home Screen</button></div><button type="button" class="icon-control install-promo-corner" data-dismiss-install aria-label="Remind me in a week" title="Remind me in a week"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button>
    </aside>
     ${details('Participation preferences',preferences)}
-   <p class="hub-setup-reminder muted">Your dashboard reminds you to finish the checklist during your first 30 days, until you complete it.</p>
    ${button('dismiss',settings.onboarding_dismissed?'Show setup reminder':'Hide setup reminder',
     '',settings.onboarding_dismissed?'no':'yes','text-btn hub-setup-dismiss')}`;
  }
@@ -1322,11 +1321,11 @@
   return `<section class="hub-entry hub-invite" aria-labelledby="hubInviteHeading"><h3 id="hubInviteHeading">Invite someone to The Moral Coalition</h3>
    <div class="hub-invite-grid">
     <div class="hub-invite-methods">
-     <div class="hub-invite-link"><h4>Invite link</h4><p class="muted">Invite new applicants using your personal referral link.</p>${button('copy-link','Copy invite link','','','primary')}</div>
+     <div class="hub-invite-link"><h4>Invite link</h4>${button('copy-link','Copy invite link','','','primary')}</div>
      <div class="hub-invite-code"><h4>Referral code</h4><div class="hub-referral-code"><output class="hub-code" aria-label="Referral code">${esc(data.code)}</output>${iconButton('copy-referral','Copy code','copy')}</div>
       <p class="muted">New members can enter this code when activating their portal account.</p></div>
     </div>
-    <div class="hub-invite-qr"><h4>Invite QR code</h4><p class="muted">Scan to open your invite link.</p>${referralQR(data.qr)}</div>
+    <div class="hub-invite-qr"><h4>Invite QR code</h4>${referralQR(data.qr)}</div>
    </div></section>
    <h3>Campaigns</h3>${data.canManage?details('Create a campaign',campaignForm()):''}${campaignList||empty('No recruitment campaigns to show.')}
    <h3>${data.canManage?'Referral review':'Your referrals'}</h3>${referrals||empty('No referrals recorded yet.')}`;

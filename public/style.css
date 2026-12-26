@@ -512,7 +512,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  display:flex;align-items:center;justify-content:center;text-align:center;min-height:44px;padding:6px 0;color:var(--hub-accent);
  font-size:13px;font-weight:650;text-decoration:underline;text-underline-offset:3px;
 }
-.hub-setup-reminder {margin:14px 0 5px;font-size:12px;line-height:1.5}
 .hub-setup-dismiss {min-height:var(--control-height)}
 .hub-month-nav {display:flex;gap:8px;justify-content:space-between;align-items:center}
 .hub-month-nav h3 {text-align:center}
@@ -1732,7 +1731,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
 
 /* Shared workspaces and page navigation */
-#app .portal-panel :is(.muted,.announcement-meta,.hub-setup-reminder){color:var(--portal-muted)}
+#app .portal-panel :is(.muted,.announcement-meta){color:var(--portal-muted)}
 #app .portal-panel .muted.error{color:var(--status-neg)}
 #app .portal-panel .donation-toolbar{flex-wrap:wrap;gap:8px}
 #app .portal-panel .donation-grid{border:1px solid var(--portal-line)}
