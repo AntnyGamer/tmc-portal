@@ -2,6 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {
+ delayedResponse,parseBody,pressKey,withRole,openUpdates,openNotificationSetup,makeNotice,makeFile,
  portal,json,flush,typeSignInName,submit,type,choose,isHidden,click,openPage,openEvents,openSettings,openResources,
  makeEvent,makeTask,makeRosterItem,setupPushMocks,setupPhotoMocks,mockClock,deferred
 }=require('./helpers/client-harness');
@@ -42,14 +43,14 @@ test('service status appears only after three rejected password attempts and cle
 });
 
 test('pending sign-in prevents account switching and restores controls after rejection',async t=>{
- let finish;
- const p=await portal(t,url=>url==='/api/member'?new Promise(resolve=>{finish=resolve;}):undefined);
+ const signIn=delayedResponse();
+ const p=await portal(t,url=>url==='/api/member'?signIn.wait():undefined);
  await click(p,p.$('login').querySelector('[data-entry-type="other"]'));
  typeSignInName(p,'One');p.$('memberPassword').value='wrong password';
  submit(p,'memberForm');
  await flush(1);
  for(const id of ['signInFullName','clearSignInSearch','memberPassword','identityBack','signInAccountNumber'])assert.equal(p.$(id).disabled,true,id);
- finish(json({error:'Incorrect personal password.'},401));await flush();
+ signIn.respond(json({error:'Incorrect personal password.'},401));await flush();
  for(const id of ['signInFullName','clearSignInSearch','memberPassword','identityBack','signInAccountNumber'])assert.equal(p.$(id).disabled,false,id);
  assert.equal(p.w.document.activeElement,p.$('memberPassword'));
  assert.equal(p.$('memberPassword').value,'');
@@ -57,7 +58,7 @@ test('pending sign-in prevents account switching and restores controls after rej
  submit(p,'memberForm');
  await flush(1);
  p.client.screen('locked');
- finish(json({error:'Incorrect personal password.'},401));await flush();
+ signIn.respond(json({error:'Incorrect personal password.'},401));await flush();
  assert.equal(p.$('memberError').textContent,'');
  assert.equal(p.$('signInFullName').disabled,false);
  assert.ok(isHidden(p.$('signInServiceStatus')));
@@ -132,7 +133,7 @@ test('guided tour opens real pages, tracks controls after loading, and resumes a
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings')return json({preferences:{},portalTour:'tasks'});
   if(url==='/api/settings/tour'){
-   const {step}=JSON.parse(options.body);
+   const {step}=parseBody(options);
    if(failSave){failSave=false;return json({error:'Offline'},503);}
    return json({step});
   }
@@ -178,7 +179,7 @@ test('the tour sends the newest progress after a slow save and restores an unsyn
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings')return json({preferences:{},portalTour:'welcome'});
   if(url==='/api/settings/tour'){
-   const {step}=JSON.parse(options.body);
+   const {step}=parseBody(options);
    requested.push(step);
    if(requested.length===1)return new Promise(resolve=>{release=()=>resolve(json({step}));});
    if(failLatest){failLatest=false;return json({error:'Offline'},503);}
@@ -206,13 +207,13 @@ test('assignment tabs support arrow keys and keep one keyboard stop',async t=>{
  p.$('shortcutTasks').click();
  const current=p.$('currentAssignmentsTab'),future=p.$('futureAssignmentsTab');
  current.focus();
- current.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+ pressKey(p,current,'ArrowRight');
  assert.equal(p.w.document.activeElement,future);
  assert.equal(p.client.state.view,'future');
  assert.equal(current.tabIndex,-1);
  assert.equal(future.tabIndex,0);
  assert.equal(p.$('leaders').getAttribute('aria-labelledby'),future.id);
- future.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
+ pressKey(p,future,'Home');
  assert.equal(p.w.document.activeElement,current);
  assert.equal(p.client.state.view,'current');
  const help=p.$('leaders').querySelector('.task-help');
@@ -234,15 +235,16 @@ test('dashboard install recommendation works before a native prompt and after a 
  button.click();
  assert.equal(p.$('installHomeDialog').open,true);
  p.$('installHomeDialog').close();
- let nativePromptCount=0,finish;
+ const promptChoice=delayedResponse();
+ let nativePromptCount=0;
  const event=new p.w.Event('beforeinstallprompt',{cancelable:true});
  event.prompt=()=>{nativePromptCount++;};
- event.userChoice=new Promise(resolve=>{finish=resolve;});
+ event.userChoice=promptChoice.wait();
  p.w.dispatchEvent(event);
  button.click();button.click();
  assert.equal(nativePromptCount,1);
  assert.equal(button.disabled,true);
- finish({outcome:'dismissed'});
+ promptChoice.respond({outcome:'dismissed'});
  await flush(1);
  assert.equal(button.disabled,false);
  assert.equal(promo.hidden,false);
@@ -270,7 +272,7 @@ test('the final tour step offers installation and can still finish after opening
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings')return json({preferences:{},portalTour:'install'});
   if(url==='/api/settings/tour'){
-   const {step}=JSON.parse(options.body);saved.push(step);return json({step});
+   const {step}=parseBody(options);saved.push(step);return json({step});
   }
  });
  p.activate();
@@ -307,16 +309,15 @@ test('notification setup saves email and device push choices after a user click'
    return json({configured:true,email:'',enabled:false,pending:''});
   if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'});
   if(url==='/api/email-preferences'&&options?.method==='POST'){
-   postEmail=JSON.parse(options.body);
+   postEmail=parseBody(options);
    return json({ok:true,pending:postEmail.email,verified:false});
   }
   if(url==='/api/push/subscription'&&options?.method==='POST'){
-   postPush=JSON.parse(options.body);return json({subscribed:true});
+   postPush=parseBody(options);return json({subscribed:true});
   }
  });
  setupPushMocks(p,registration,async()=>{requestsForPermission++;return 'granted';});
- p.activate();p.client.state.needsEmailPrompt=true;
- await p.client.reload();await flush();
+ await openNotificationSetup(p);
  assert.equal(requestsForPermission,0,'showing the first-time popup never asks for permission');
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
   assert.equal(p.$(id).checked,true);
@@ -359,7 +360,7 @@ test('person editor splits and recombines the full name',async t=>{
  let submitted=null;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/people/1'&&options?.method==='PATCH'){
-   submitted=JSON.parse(options.body);
+   submitted=parseBody(options);
    return json({ok:true});
   }
  });
@@ -380,7 +381,9 @@ test('person editor splits and recombines the full name',async t=>{
 
 
 test('push notifications require an explicit click and save preferences for this device',async t=>{
- let permissionRequests=0,saved=null,finishDisable,unsubscribed=0,holdStatus=false,finishStatus;
+ const disableResponse=delayedResponse();
+ const statusResponse=delayedResponse();
+ let permissionRequests=0,saved=null,unsubscribed=0,holdStatus=false;
  const endpoint='https://fcm.googleapis.com/fcm/send/test-device';
  const subscription={endpoint,unsubscribe:async()=>{unsubscribed++;return true;}};
  const registration={pushManager:{
@@ -390,11 +393,11 @@ test('push notifications require an explicit click and save preferences for this
  const p=await portal(t,(url,options)=>{
   if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'}); 
   if(url==='/api/push/subscription'&&options?.method==='POST'){
-   saved=JSON.parse(options.body);return json({subscribed:true});
+   saved=parseBody(options);return json({subscribed:true});
   }
-  if(url==='/api/push/subscription'&&options?.method==='DELETE')return new Promise(resolve=>{finishDisable=resolve;});
+  if(url==='/api/push/subscription'&&options?.method==='DELETE')return disableResponse.wait();
   if(url==='/api/push/status'){
-   if(holdStatus)return new Promise(resolve=>{finishStatus=resolve;});
+   if(holdStatus)return statusResponse.wait();
    return json({configured:true,subscribed:!!saved,tasksEnabled:true,announcementsEnabled:false});
   }
   if(url==='/api/hub/onboarding/notifications')return json({steps:['notifications']});
@@ -416,22 +419,22 @@ test('push notifications require an explicit click and save preferences for this
  assert.ok(p.requests.some(request=>request.url==='/api/hub/onboarding/notifications'&&request.options.method==='PATCH'));
  p.$('pushDialog').close();holdStatus=true;
  await click(p,'pushSettingsButton');
- assert.equal(typeof finishStatus,'function');
+ assert.ok(statusResponse.pending);
  p.$('pushDialog').close();holdStatus=false;
  await click(p,'pushSettingsButton');
  p.$('pushAnnouncements').checked=true;
- finishStatus(json({configured:true,subscribed:true,tasksEnabled:false,announcementsEnabled:false}));await flush();
+ statusResponse.respond(json({configured:true,subscribed:true,tasksEnabled:false,announcementsEnabled:false}));await flush();
  assert.equal(p.$('pushTasks').checked,true);
  assert.equal(p.$('pushAnnouncements').checked,true);
  await click(p,'pushDisable',1);
  assert.equal(p.$('pushEnable').disabled,true);
  assert.equal(p.$('pushDisable').disabled,true);
- assert.equal(typeof finishDisable,'function');
+ assert.ok(disableResponse.pending);
  p.$('pushEnable').click();assert.equal(permissionRequests,1);
  p.client.screen('locked');p.activate();
  await click(p,'pushSettingsButton');
  assert.equal(p.$('pushDisable').disabled,false);
- finishDisable(json({ok:true}));await flush(1);
+ disableResponse.respond(json({ok:true}));await flush(1);
  assert.equal(unsubscribed,0);
  assert.equal(p.$('pushEnable').disabled,false);
 });
@@ -455,10 +458,10 @@ test('push repair replaces mismatched or missing registrations only after an exp
   if(url==='/api/push')return json({configured:true,publicKey});
   if(url==='/api/push/status')return json({configured:true,subscribed,needsRepair,tasksEnabled:true,announcementsEnabled:true,hubEnabled:true});
   if(url==='/api/push/subscription'&&options?.method==='DELETE'){
-   removed.push(JSON.parse(options.body).endpoint);subscribed=false;return json({ok:true});
+   removed.push(parseBody(options).endpoint);subscribed=false;return json({ok:true});
   }
   if(url==='/api/push/subscription'&&options?.method==='POST'){
-   saved.push(JSON.parse(options.body));subscribed=true;needsRepair=false;return json({subscribed:true});
+   saved.push(parseBody(options));subscribed=true;needsRepair=false;return json({subscribed:true});
   }
  });
  setupPushMocks(p,registration);
@@ -555,7 +558,7 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  const access={owner:true,permissionLabels:{assignments:'Manage assignments',activities:'Manage events and opportunities'}};
  const writes=[];
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/people/2'){writes.push(JSON.parse(options.body));return json({ok:true});}
+  if(url==='/api/people/2'){writes.push(parseBody(options));return json({ok:true});}
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:owner.name,gateType:'leadership',...access});
   if(url==='/api/overview?active=1')return json({people:[owner,leader],tasks:[],ranks:['President','Secretary']});
  });
@@ -681,7 +684,7 @@ test('the person editor saves member type and participation for the selected log
  const requests=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/people'||url==='/api/people/2'){
-   requests.push({url,body:JSON.parse(options.body)});
+   requests.push({url,body:parseBody(options)});
    return json({ok:true});
   }
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
@@ -755,9 +758,10 @@ test('donation navigation keeps its tab during a save and retries the requested 
  const page=(sheetId,start)=>({sheetId,sheets,start,end:start+24,totalRows:75,columns:['A'],rows:[
   {number:start,cells:[{address:'A'+start,value:'Tab '+sheetId,display:'Tab '+sheetId,revision:'a'.repeat(64)}]}
  ]});
- let finishSave,failed=false;
+ const saveResponse=delayedResponse();
+ let failed=false;
  const p=await portal(t,url=>{
-  if(url==='/api/donation-sheet')return new Promise(resolve=>{finishSave=resolve;});
+  if(url==='/api/donation-sheet')return saveResponse.wait();
   if(!url.startsWith('/api/donation-sheet?'))return;
   const params=new URL(url,'https://portal.example').searchParams;
   const sheetId=Number(params.get('sheetId')),start=Number(params.get('start'));
@@ -769,7 +773,7 @@ test('donation navigation keeps its tab during a save and retries the requested 
  p.$('donationValue').value='Test edit';
  submit(p,'donationEdit');
  for(const id of ['donationTab','donationRefresh','donationPrevious','donationNext','donationValue'])assert.equal(p.$(id).disabled,true,id);
- finishSave(json({error:'Try again.'},503));await flush();
+ saveResponse.respond(json({error:'Try again.'},503));await flush();
  assert.equal(p.$('donationValue').value,'Test edit');
  assert.equal(p.$('donationValue').disabled,false);
  assert.equal(p.$('donationTab').disabled,false);
@@ -819,8 +823,9 @@ test('an older donation refresh cannot unlock a newer save',async t=>{
 });
 
 test('a late sheet read cannot repopulate locked content',async t=>{
- let finish;const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?new Promise(resolve=>{finish=resolve;}):undefined);
- p.activate();await click(p,'donationLog',1);await p.client.lockPortal();finish(json({rows:[{number:1,cells:[{display:'Private'}]}],columns:['A'],sheets:[]}));await flush();
+ const sheetLoad=delayedResponse();
+ const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?sheetLoad.wait():undefined);
+ p.activate();await click(p,'donationLog',1);await p.client.lockPortal();sheetLoad.respond(json({rows:[{number:1,cells:[{display:'Private'}]}],columns:['A'],sheets:[]}));await flush();
  assert.equal(p.$('donationGrid').textContent,'');assert.equal(p.$('donationMessage').textContent,'');
 });
 
@@ -845,11 +850,11 @@ test('Lock clears private data and forms even when server logout fails, and retr
 });
 
 test('a late overview response cannot repopulate a locked page',async t=>{
- let resolveOverview;
- const p=await portal(t,url=>{if(url==='/api/overview?active=1')return new Promise(resolve=>{resolveOverview=resolve;});});
+ const overviewResponse=delayedResponse();
+ const p=await portal(t,url=>{if(url==='/api/overview?active=1')return overviewResponse.wait();});
  p.activate();const pending=p.client.reload();const rejected=assert.rejects(pending,/Session changed/);
  await flush(1);await p.client.lockPortal();
- resolveOverview(json({people:[{id:'1',name:'Should not return'}],tasks:[{id:'999',title:'Stale private task'}],ranks:[]}));
+ overviewResponse.respond(json({people:[{id:'1',name:'Should not return'}],tasks:[{id:'999',title:'Stale private task'}],ranks:[]}));
  await rejected;assert.equal(p.client.state.tasks.length,0);assert.equal(p.$('leaders').textContent,'');
 });
 
@@ -928,15 +933,15 @@ test('a temporary overview failure preserves an authenticated session and retrie
 });
 
 test('dashboard shows loading rather than an empty people list before its first response',async t=>{
- let finish;
- const pending=new Promise(resolve=>{finish=resolve;});
+ const overviewReply=delayedResponse();
+ const pending=overviewReply.wait();
  const p=await portal(t,url=>{
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin'});
   if(url==='/api/overview?active=1')return pending;
  });
  assert.equal(p.client.state.stage,'admin');
  assert.match(p.$('leaders').textContent,/Loading tasks/);
- finish(json({people:[],tasks:[],ranks:[]}));
+ overviewReply.respond(json({people:[],tasks:[],ranks:[]}));
  await flush();
  assert.match(p.$('leaders').textContent,/No people added yet/);
 });
@@ -1139,9 +1144,9 @@ test('notification text is escaped, new completions are announced, and read stat
 });
 
 test('a notification response arriving after Lock cannot restore private text',async t=>{
- let finish;
- const p=await portal(t,url=>url==='/api/notifications'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();
- const pending=p.client.refreshNotifications();await flush(1);await p.client.lockPortal();finish(json({notifications:[{id:'1',actor_id:'2',actor_name:'Private member',task_title:'Private task',created_at:'2026-11-14T17:00:00Z'}],unread_count:1}));await pending;
+ const notificationLoad=delayedResponse();
+ const p=await portal(t,url=>url==='/api/notifications'?notificationLoad.wait():undefined);p.activate();
+ const pending=p.client.refreshNotifications();await flush(1);await p.client.lockPortal();notificationLoad.respond(json({notifications:[{id:'1',actor_id:'2',actor_name:'Private member',task_title:'Private task',created_at:'2026-11-14T17:00:00Z'}],unread_count:1}));await pending;
  assert.equal(p.$('notificationsList').textContent,'');assert.equal(p.$('notificationBadge').textContent,'');
 });
 
@@ -1180,14 +1185,15 @@ test('completion notices refresh the task list without another page load',async 
 });
 
 test('marking notifications read wins over an older unread response',async t=>{
- let slow=false,finish,read=false;const item={id:'1',actor_id:'2',actor_name:'Member',task_title:'Task',created_at:'2026-11-14T17:00:00Z',read_at:null};
- const p=await portal(t,url=>{if(url==='/api/notifications/read'){read=true;slow=false;return json({ok:true});}if(url==='/api/notifications'){if(slow)return new Promise(resolve=>{finish=resolve;});return json({notifications:[{...item,read_at:read?'2026-11-14T18:00:00Z':null}],unread_count:read?0:1});}});p.activate();await p.client.refreshNotifications();slow=true;
+ const refresh=delayedResponse();
+ let slow=false,read=false;const item={id:'1',actor_id:'2',actor_name:'Member',task_title:'Task',created_at:'2026-11-14T17:00:00Z',read_at:null};
+ const p=await portal(t,url=>{if(url==='/api/notifications/read'){read=true;slow=false;return json({ok:true});}if(url==='/api/notifications'){if(slow)return refresh.wait();return json({notifications:[{...item,read_at:read?'2026-11-14T18:00:00Z':null}],unread_count:read?0:1});}});p.activate();await p.client.refreshNotifications();slow=true;
  const stale=p.client.refreshNotifications();await flush(1);await click(p,'markNotificationsRead');assert.equal(isHidden(p.$('notificationBadge')),true);
- finish(json({notifications:[item],unread_count:1}));await stale;assert.equal(isHidden(p.$('notificationBadge')),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
+ refresh.respond(json({notifications:[item],unread_count:1}));await stale;assert.equal(isHidden(p.$('notificationBadge')),true);assert.equal(p.$('notificationsList').querySelector('.unread'),null);
 });
 
 test('closing notifications returns keyboard focus to the bell',async t=>{
- const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
+ const p=await portal(t);p.activate();p.client.toggleNotifications(true);p.$('closeNotifications').focus();pressKey(p,p.w.document,'Escape',false);assert.equal(p.w.document.activeElement,p.$('notificationsButton'));assert.equal(p.$('notificationsButton').getAttribute('aria-expanded'),'false');
 });
 
 test('an overdue-only view updates when a hidden deadline passes',async t=>{
@@ -1351,7 +1357,7 @@ test('account menu opens, dismisses and signs out',async t=>{
  p.w.document.body.click();
  assert.equal(isHidden(menu),true);
  button.click();
- p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ pressKey(p,p.w.document,'Escape',false);
  assert.equal(isHidden(menu),true);
  assert.equal(button.getAttribute('aria-expanded'),'false');
  button.click();await click(p,'exitButton');
@@ -1450,16 +1456,17 @@ test('a new cycle reloads expanded history rather than reusing the old cycle cac
 });
 
 test('repeat Done clicks remain blocked through a render and can retry after a failed request',async t=>{
- let finish;const p=await portal(t,url=>url==='/api/tasks/101/complete'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();const first=p.$('leaders').querySelector('[data-action="complete"]');first.click();await click(p,first,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
+ const completion=delayedResponse();
+ const p=await portal(t,url=>url==='/api/tasks/101/complete'?completion.wait():undefined);p.activate();const first=p.$('leaders').querySelector('[data-action="complete"]');first.click();await click(p,first,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
  p.client.render();const replaced=p.$('leaders').querySelector('[data-action="complete"]');assert.equal(replaced.disabled,true);replaced.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true}));await flush(1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,1);
- finish(json({error:'Try again.'},503));await flush();assert.equal(replaced.disabled,false);await click(p,replaced,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);finish(json({error:'Try again.'},503));await flush(1);
+ completion.respond(json({error:'Try again.'},503));await flush();assert.equal(replaced.disabled,false);await click(p,replaced,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/complete').length,2);completion.respond(json({error:'Try again.'},503));await flush(1);
 });
 
 test('assignment responses and issue controls can retry after a failed save',async t=>{
  const pending=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/tasks/101/response'||url==='/api/tasks/101/blocked'){
-   return new Promise(resolve=>pending.push({body:JSON.parse(options.body),resolve}));
+   return new Promise(resolve=>pending.push({body:parseBody(options),resolve}));
   }
  });
  p.activate();
@@ -1506,22 +1513,22 @@ test('assignment responses and issue controls can retry after a failed save',asy
 
 test('Undo can retry from a completion toast and after the archive rerenders',async t=>{
  const task={id:'101',person_id:'1',title:'Recently completed',status:'completed',completed_at:new Date().toISOString()};
- let finish;
+ const undoReply=delayedResponse();
  const p=await portal(t,url=>{
   if(url==='/api/tasks/101/complete')return json({ok:true});
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
   if(url==='/api/archive')return json({tasks:[task],nextCursor:null});
-  if(url==='/api/tasks/101/undo')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/tasks/101/undo')return undoReply.wait();
  });
  p.activate();
  await click(p,p.$('assignment-101').querySelector('[data-action="complete"]'));
  const toast=()=>p.$('notice').querySelector('[data-undo-id]');
  toast().click();
- finish(json({error:'Try again.'},503));await flush();
+ undoReply.respond(json({error:'Try again.'},503));await flush();
  assert.equal(toast()?.disabled,false);
  toast().click();
  assert.equal(p.requests.filter(r=>r.url==='/api/tasks/101/undo').length,2);
- finish(json({error:'Try again.'},503));await flush();
+ undoReply.respond(json({error:'Try again.'},503));await flush();
 
  p.$('archiveToggle').open=true;
  await p.client.loadArchive();
@@ -1529,13 +1536,13 @@ test('Undo can retry from a completion toast and after the archive rerenders',as
  undo().click();
  p.client.render();
  assert.equal(undo().disabled,true);
- finish(json({error:'Try again.'},503));await flush();
+ undoReply.respond(json({error:'Try again.'},503));await flush();
  assert.equal(undo().disabled,false);
  const undoRequests=()=>p.requests.filter(r=>r.url==='/api/tasks/101/undo').length;
  const beforeRetry=undoRequests();
  undo().click();
  assert.equal(undoRequests(),beforeRetry+1);
- finish(json({error:'Undo expired.'},409));await flush(1);
+ undoReply.respond(json({error:'Undo expired.'},409));await flush(1);
 });
 
 test('notifications show at most 15 and retain the feed after failed refreshes',async t=>{
@@ -1553,7 +1560,7 @@ test('notifications show at most 15 and retain the feed after failed refreshes',
 });
 
 test('older notifications load in pages without duplicate cards and survive background refreshes',async t=>{
- const item=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Task '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
+ const item=id=>makeNotice(id,'Task '+id);
  let newest=31,read=false;
  const p=await portal(t,url=>{
   const list=items=>items.map(value=>({...value,read_at:read?'2026-11-16T13:00:00Z':value.read_at}));
@@ -1580,8 +1587,7 @@ test('older notifications load in pages without duplicate cards and survive back
 });
 
 test('read status in loaded history follows another session marking all notifications read',async t=>{
- const item=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,
-  created_at:'2026-11-16T12:00:00Z',read_at:null});
+ const item=makeNotice;
  let unread=17;
  const p=await portal(t,url=>{
   if(url==='/api/notifications')return json({
@@ -1598,24 +1604,31 @@ test('read status in loaded history follows another session marking all notifica
   'cached older items must not contradict the server unread count');
 });
 
-test('new notifications cannot drop history during an in-flight older page',async t=>{
- const notification=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
- let newest=30,finishOlder;
- const p=await portal(t,url=>{
-  if(url==='/api/notifications')return json({
-   notifications:Array.from({length:15},(_,i)=>notification(newest-i)),
-   next_cursor:String(newest-14),unread_count:30
-  });
-  if(url==='/api/notifications?before=16')
-   return new Promise(resolve=>{finishOlder=resolve;});
+function noticePage(newest){
+ const notifications=Array.from({length:15},(_,i)=>makeNotice(newest-i));
+ if(newest===15)return {notifications,next_cursor:null};
+ return {notifications,next_cursor:String(newest-14),unread_count:30};
+}
+async function openHistory(t,newest,hold){
+ const p=await portal(t,{
+  'GET /api/notifications':()=>noticePage(newest()),
+  'GET /api/notifications?before=16':hold?hold.wait:noticePage(15)
  });
- p.activate();await p.client.refreshNotifications();
- await click(p,'loadNotificationsMore',1);
- assert.equal(typeof finishOlder,'function');
+ p.activate();
+ await p.client.refreshNotifications();
+ await click(p,'loadNotificationsMore',hold?1:2);
+ if(hold)assert.ok(hold.pending);
+ return p;
+}
+
+test('new notifications cannot drop history during an in-flight older page',async t=>{
+ let newest=30;
+ const older=delayedResponse();
+ const p=await openHistory(t,()=>newest,older);
  newest=31;await p.client.refreshNotifications();
  assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,16,
   'polling must preserve the former oldest item while history is loading');
- finishOlder(json({notifications:Array.from({length:15},(_,i)=>notification(15-i)),next_cursor:null}));
+ older.respond(json(noticePage(15)));
  await flush();
  const ids=[...p.client.notifications.items].map(item=>Number(item.id));
  assert.equal(ids.length,31,'all original and incoming messages remain present');
@@ -1623,18 +1636,8 @@ test('new notifications cannot drop history during an in-flight older page',asyn
 });
 
 test('a completely new newest page restarts history instead of silently skipping messages',async t=>{
- const message=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
  let newest=30;
- const p=await portal(t,url=>{
-  if(url==='/api/notifications')return json({
-   notifications:Array.from({length:15},(_,i)=>message(newest-i)),
-   next_cursor:String(newest-14),unread_count:30
-  });
-  if(url==='/api/notifications?before=16')return json({
-   notifications:Array.from({length:15},(_,i)=>message(15-i)),next_cursor:null
-  });
- });
- p.activate();await p.client.refreshNotifications();await click(p,'loadNotificationsMore');
+ const p=await openHistory(t,()=>newest);
  assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,30);
  newest=50;await p.client.refreshNotifications();
  assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,15);
@@ -1643,23 +1646,18 @@ test('a completely new newest page restarts history instead of silently skipping
 });
 
 test('stale older-page request cannot append across an entirely replaced newest page',async t=>{
- const message=id=>({id:String(id),actor_id:'2',actor_name:'Member',task_title:'Note '+id,created_at:'2026-11-16T12:00:00Z',read_at:null});
- let newest=30,resolveOld;
- const p=await portal(t,url=>{
-  if(url==='/api/notifications')return json({notifications:Array.from({length:15},(_,i)=>message(newest-i)),
-   next_cursor:String(newest-14),unread_count:30});
-  if(url==='/api/notifications?before=16')return new Promise(resolve=>{resolveOld=resolve;});
- });
- p.activate();await p.client.refreshNotifications();await click(p,'loadNotificationsMore',1);
+ let newest=30;
+ const older=delayedResponse();
+ const p=await openHistory(t,()=>newest,older);
  newest=50;await p.client.refreshNotifications();
- resolveOld(json({notifications:Array.from({length:15},(_,i)=>message(15-i)),next_cursor:null}));
+ older.respond(json(noticePage(15)));
  await flush();
  assert.equal(p.$('notificationsList').querySelectorAll('.notification-item').length,15);
  assert.equal(p.$('loadNotificationsMore').disabled,false);
 });
 
 test('older notifications support retry without losing already loaded messages',async t=>{
- const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Latest note',created_at:'2026-11-16T12:00:00Z',read_at:null};
+ const item=makeNotice(8,'Latest note');
  let error=true;
  const p=await portal(t,url=>{
   if(url==='/api/notifications')return json({notifications:[item],next_cursor:'8',unread_count:1});
@@ -1677,15 +1675,15 @@ test('older notifications support retry without losing already loaded messages',
 });
 
 test('late older-notification responses cannot reappear after Lock',async t=>{
- const item={id:'8',actor_id:'2',actor_name:'Member',task_title:'Private latest',created_at:'2026-11-16T12:00:00Z',read_at:null};
- let finish;
+ const item=makeNotice(8,'Private latest');
+ const olderPage=delayedResponse();
  const p=await portal(t,url=>url==='/api/notifications'?json({notifications:[item],next_cursor:'8',unread_count:1}):
-  url==='/api/notifications?before=8'?new Promise(resolve=>{finish=resolve;}):undefined);
+  url==='/api/notifications?before=8'?olderPage.wait():undefined);
  p.activate();await p.client.refreshNotifications();
  await click(p,'loadNotificationsMore',1);
- assert.equal(typeof finish,'function');
+ assert.ok(olderPage.pending);
  p.client.screen('locked');
- finish(json({notifications:[{...item,id:'7',task_title:'Private older'}],next_cursor:null}));
+ olderPage.respond(json({notifications:[{...item,id:'7',task_title:'Private older'}],next_cursor:null}));
  await flush();
  assert.equal(p.$('notificationsList').textContent,'');
  assert.equal(isHidden(p.$('notificationsFooter')),true);
@@ -1693,8 +1691,9 @@ test('late older-notification responses cannot reappear after Lock',async t=>{
 });
 
 test('Restore cannot be submitted twice while the first restore is pending',async t=>{
- let finish;const p=await portal(t,url=>url==='/api/tasks/201'?new Promise(resolve=>{finish=resolve;}):undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await flush(1);const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
- button.click();await click(p,button,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);finish(json({error:'Try again'},503));await flush();assert.equal(button.disabled,false);
+ const taskUpdate=delayedResponse();
+ const p=await portal(t,url=>url==='/api/tasks/201'?taskUpdate.wait():undefined);p.activate();Object.assign(p.client.archive,{loaded:true,nextCursor:null,tasks:[{id:'201',person_id:'1',title:'Archived task',status:'completed'}]});p.$('archiveToggle').open=true;await new Promise(resolve=>p.w.setTimeout(resolve,0));await flush(1);const button=p.$('archivedTasks').querySelector('[data-action="restore"]');assert.ok(button);
+ button.click();await click(p,button,1);assert.equal(p.requests.filter(r=>r.url==='/api/tasks/201').length,1);assert.equal(button.disabled,true);taskUpdate.respond(json({error:'Try again'},503));await flush();assert.equal(button.disabled,false);
 });
 
 test('Settings is in the account menu and contains email and administrator backup actions',async t=>{
@@ -1735,7 +1734,7 @@ test('Discord settings exposes assignable privileged roles in a leadership discl
  let saved;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/admin/discord'){
-   if(options?.method==='PATCH'){saved=JSON.parse(options.body);return json({settings:saved});}
+   if(options?.method==='PATCH'){saved=parseBody(options);return json({settings:saved});}
    return json({online:true,linked:1,disconnecting:0,settings,channels:[],roles:[
     {id:privileged,name:'Administrator',eligible:true,reason:''},
     {id:member,name:'Member',eligible:true,reason:''},
@@ -1766,7 +1765,7 @@ test('personal display settings change dark mode, time and date rendering and re
  let saved={appearance:'light',timeFormat:'12h',dateFormat:'short'};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings'&&options?.method==='PATCH'){
-   saved=JSON.parse(options.body);
+   saved=parseBody(options);
    return json({preferences:saved});
   }
   if(url==='/api/settings')return json({preferences:saved});
@@ -1791,7 +1790,7 @@ test('system appearance follows OS changes and preferred zone converts instants,
  const media={matches:true,addEventListener(type,fn){if(type==='change')listener=fn;}};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings'){
-   if(options?.method==='PATCH')saved=JSON.parse(options.body);
+   if(options?.method==='PATCH')saved=parseBody(options);
    return json({preferences:saved});
   }
  },{matchMedia:query=>query.includes('prefers-color-scheme')?media:{matches:false}});
@@ -1890,8 +1889,7 @@ test('calendar includes every occupied date, including events spanning months',a
 });
 
 test('event details wait for saved time zone even when event response arrives first',async t=>{
- let resolveSettings;
- const pending=new Promise(resolve=>{resolveSettings=resolve;});
+ const {promise:pending,resolve:resolveSettings}=deferred();
  const item={id:'61',kind:'event',title:'Saved time zone',description:'',audience:'all',mode:'in_person',
   location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
  const p=await portal(t,url=>{
@@ -1910,7 +1908,7 @@ test('reopening settings during a pending save waits for the committed values',a
  let resolveSave,saved={appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto'};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings'){
-   if(options?.method==='PATCH'){const next=JSON.parse(options.body);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
+   if(options?.method==='PATCH'){const next=parseBody(options);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
    return json({preferences:saved});
   }
  });
@@ -1932,7 +1930,7 @@ test('events opened during a time-zone preference save wait for the new preferen
   location:'Hall',meeting_url:'',time_zone:'UTC',starts_at:'2026-11-30T01:30:00Z',ends_at:'2026-11-30T02:30:00Z',capacity:null,taken:0,response:null,published:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings'){
-   if(options?.method==='PATCH'){const next=JSON.parse(options.body);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
+   if(options?.method==='PATCH'){const next=parseBody(options);return new Promise(resolve=>{resolveSave=()=>{saved=next;resolve(json({preferences:saved}));};});}
    return json({preferences:saved});
   }
   if(url==='/api/hub/events')return json({items:[item],canManage:true});
@@ -1985,9 +1983,9 @@ test('poll and feedback management controls stay collapsed until needed without 
   if(url==='/api/hub/engagement')return json({polls:[poll],suggestions:[suggestion],canManage:manages});
   if(url==='/api/hub/polls/15/responses')return json({items:[{name:'Synthetic Member',option_index:0}]});
   if(url==='/api/hub/polls/15/vote'&&options?.method==='POST'){
-   assert.deepEqual(JSON.parse(options.body),{option:1});poll.option_index=1;return json({ok:true});
+   assert.deepEqual(parseBody(options),{option:1});poll.option_index=1;return json({ok:true});
   }
-  if(url==='/api/hub/suggestions/16'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{status:'planned'});moderated=true;return json({ok:true});}
+  if(url==='/api/hub/suggestions/16'&&options?.method==='PATCH'){assert.deepEqual(parseBody(options),{status:'planned'});moderated=true;return json({ok:true});}
  },{withHub:true});
  await openPage(p,'engagement');
  const c=p.$('hubDialogContent'),vote=c.querySelector('form[data-hub-form="vote"]'),responses=c.querySelector('[data-hub="poll-responses"]');
@@ -2019,7 +2017,7 @@ test('poll creation adds options up to the limit and submits only filled choices
  const writes=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/engagement')return json({polls:[],suggestions:[],canManage:true});
-  if(url==='/api/hub/polls'&&options?.method==='POST'){writes.push(JSON.parse(options.body));return json({item:{id:'16'}},201);}
+  if(url==='/api/hub/polls'&&options?.method==='POST'){writes.push(parseBody(options));return json({item:{id:'16'}},201);}
  },{withHub:true});
  await openPage(p,'engagement');
  const content=p.$('hubDialogContent'),form=content.querySelector('form[data-hub-form="poll"]');
@@ -2071,7 +2069,7 @@ test('expanded hybrid events offer a join link and management controls',async t=
 test('self-service password form validates confirmation and clears credentials on sign out',async t=>{
  const writes=[];let resolveChange;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/account/password'){writes.push(JSON.parse(options.body));if(writes.length===1)return json({error:'Incorrect personal password.'},403);return new Promise(resolve=>{resolveChange=()=>resolve(json({ok:true}));});}
+  if(url==='/api/account/password'){writes.push(parseBody(options));if(writes.length===1)return json({error:'Incorrect personal password.'},403);return new Promise(resolve=>{resolveChange=()=>resolve(json({ok:true}));});}
  });
  await openSettings(p);
  p.$('changePasswordButton').click();
@@ -2093,7 +2091,7 @@ test('deactivation requires user confirmation and locks the portal on success',a
  const requests=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
-  if(url==='/api/account/deactivate'){requests.push(JSON.parse(options.body));return json({ok:true});}
+  if(url==='/api/account/deactivate'){requests.push(parseBody(options));return json({ok:true});}
  });
  await openSettings(p);
  p.$('deactivateAccount').click();
@@ -2112,7 +2110,7 @@ test('deactivation requires user confirmation and locks the portal on success',a
 test('announcements collapse older notices and keep expansion and focused rows on refresh',async t=>{
  let items=Array.from({length:12},(_,i)=>({id:String(12-i),title:'Notice '+(12-i),body:'Body',audience:'all',requires_ack:false,pinned:false,is_read:false,is_acknowledged:false,created_at:'2026-11-16T14:00:00Z'}));
  const p=await portal(t,url=>url.startsWith('/api/announcements')?json({items}):url==='/api/rules'?json({acknowledged:true}):undefined,{withContent:true});
- p.activate();await click(p,'shortcutUpdates');
+ await openUpdates(p);
  const list=p.$('announcementsList'),older=()=>p.$('olderAnnouncements');
  assert.equal(list.querySelectorAll(':scope > .announcement-row').length,5);
  assert.equal(older().open,false);
@@ -2317,7 +2315,8 @@ test('assignment notices open completed tasks in their archive and handle inacce
 });
 
 test('member hub resolves a retained event deep link after sign-in and changes an RSVP',async t=>{
- let responded=false,failFirst;
+ const firstRequest=delayedResponse();
+ let responded=false;
  const attempts=[];
  const item={id:'42',kind:'event',title:'Member orientation',description:'TMC welcomes you.',mode:'remote',
   starts_at:new Date(Date.now()+86400000).toISOString(),ends_at:new Date(Date.now()+90000000).toISOString(),
@@ -2326,8 +2325,8 @@ test('member hub resolves a retained event deep link after sign-in and changes a
   if(url==='/api/hub/dashboard')return json({events:[item],opportunities:[]});
   if(url==='/api/hub/events/42')return json({item:{...item,response:responded?'going':null},canManage:false});
   if(url==='/api/hub/events/42/response'&&options?.method==='POST'){
-   attempts.push(JSON.parse(options.body).response);
-   if(attempts.length===1)return new Promise(resolve=>{failFirst=resolve;});
+   attempts.push(parseBody(options).response);
+   if(attempts.length===1)return firstRequest.wait();
    responded=true;return json({response:'going'});
   }
  },{withHub:true});
@@ -2350,7 +2349,7 @@ test('member hub resolves a retained event deep link after sign-in and changes a
  reply('maybe').click();await flush(1);
  assert.deepEqual(attempts,['going']);
  going().focus();
- failFirst(json({error:'Couldn’t save your RSVP. Try again.'},503));await flush();
+ firstRequest.respond(json({error:'Couldn’t save your RSVP. Try again.'},503));await flush();
  assert.match(p.$('hubDialogContent').querySelector('.hub-rsvp-feedback').textContent,/Try again/);
  assert.equal(reply('maybe').hasAttribute('aria-disabled'),false);
  assert.equal(p.w.document.activeElement,going());
@@ -2483,7 +2482,7 @@ test('Getting started saves checklist progress independently of participation pr
   if(url==='/api/hub/profile')return json({profile:{onboarding_steps:[],onboarding_dismissed:false,participation:null,
    interests:'',skills:'',recognition_enabled:false}});
   if(url==='/api/hub/onboarding/rules'&&options?.method==='PATCH'){
-   saved.push(JSON.parse(options.body));return json({steps:['rules']});
+   saved.push(parseBody(options));return json({steps:['rules']});
   }
   if(url==='/api/hub/onboarding/resources'&&options?.method==='PATCH')return json({error:'Try again.'},503);
  },{withHub:true});
@@ -2512,7 +2511,7 @@ test('setup reminder and participation preferences save in place without reopeni
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],onboarding:!dismissed,onboardingCompleted:0});
   if(url==='/api/hub/profile'&&options?.method==='PATCH'){
-   const body=JSON.parse(options.body);saved.push(body);
+   const body=parseBody(options);saved.push(body);
    if(Object.hasOwn(body,'onboarding_dismissed'))dismissed=body.onboarding_dismissed;
    return json({ok:true});
   }
@@ -2685,7 +2684,7 @@ test('email preferences can enable announcement-only delivery and default it off
   if(url==='/api/email-preferences'&&(!options?.method||options?.method==='GET'))
    return json({configured:true,email:'member@example.org',enabled:true,announcementsEnabled:false,pending:''});
   if(url==='/api/email-preferences'&&options?.method==='POST'){
-   saved=JSON.parse(options.body);
+   saved=parseBody(options);
    return json({ok:true,verified:true,enabled:saved.enabled,announcementsEnabled:saved.announcementsEnabled});
   }
  });
@@ -2722,9 +2721,7 @@ test('first-time setup opens a skippable four-option notification form',async t=
   if(url==='/api/push')return json({configured:false,publicKey:null});
   if(url==='/api/email-preferences/skip'&&options?.method==='POST'){skipped++;return json({ok:true});}
  });
- p.activate();
- p.client.state.needsEmailPrompt=true;
- await p.client.reload();await flush();
+ await openNotificationSetup(p);
  assert.equal(p.$('notificationSetupDialog').open,true);
  assert.equal(p.$('emailDialog').open,false);
  for(const id of ['setupTasksEmail','setupTasksPush','setupAnnouncementsEmail','setupAnnouncementsPush'])
@@ -2745,7 +2742,7 @@ test('email confirmation closes the prompt and shows a 24-hour reminder instead'
   if(url==='/api/email-preferences'&&(!options?.method||options?.method==='GET'))return json(prefs);
   if(url==='/api/email-preferences'&&options?.method==='POST'){
    calls++;
-   const email=JSON.parse(options.body).email;
+   const email=parseBody(options).email;
    Object.assign(prefs,{pending:email,resendAfter:new Date(Date.now()+5*60_000).toISOString(),expiresAt:new Date(Date.now()+24*60*60_000).toISOString()});
    return json({ok:true,verified:false,...prefs});
   }
@@ -2793,7 +2790,7 @@ test('task responses default to Accepted and update without expanding controls',
  const posts=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[makeTask('101','Private task',{response_status:'need_help'})],ranks:['President']});
-  if(url==='/api/tasks/101/response'){posts.push(JSON.parse(options.body));return json({ok:true,response_status:'need_help'});}
+  if(url==='/api/tasks/101/response'){posts.push(parseBody(options));return json({ok:true,response_status:'need_help'});}
  });
  p.activate();p.client.render();
  let select=p.$('leaders').querySelector('select[data-response-for="101"]');
@@ -2881,7 +2878,7 @@ test('a completed announcement save does not reset or unlock a newer editor',asy
    return new Promise(resolve=>saves.push(resolve));
   }
  },{withContent:true});
- p.activate();await click(p,'shortcutUpdates');
+ await openUpdates(p);
  p.$('announcementsNew').click();
  p.$('announcementTitle').value='First draft';p.$('announcementBody').value='First message';
  submit(p,'announcementsForm');
@@ -2911,7 +2908,7 @@ test('a confirmed announcement read survives stale refreshes and edits',async t=
    return json({ok:true});
   }
  },{withContent:true});
- p.activate();await click(p,'shortcutUpdates');
+ await openUpdates(p);
  const mark=()=>p.$('announcementsList').querySelector('[data-ann-action="read"]');
  mark().focus();
  mark().click();await flush();
@@ -2935,13 +2932,13 @@ test('an edited announcement must be reviewed before acknowledging its new revis
   if(url==='/api/announcements')return json({items:[{id:'7',title:'Announcement',body:'Revision '+revision,
    revision,audience:'all',requires_ack:true,is_read:true,is_acknowledged:acknowledged,created_at:'2026-11-15T12:00:00Z'}]});
   if(url==='/api/announcements/7/acknowledge'){
-   const body=JSON.parse(options.body);
+   const body=parseBody(options);
    posts.push(body.revision);
    if(body.revision!==revision)return json({error:'Review the updated announcement.'},409);
    acknowledged=true;return json({ok:true});
   }
  },{withContent:true});
- p.activate();await click(p,'shortcutUpdates');
+ await openUpdates(p);
  const ack=()=>p.$('announcementsList').querySelector('[data-ann-action="ack"]');
  revision=2;
  ack().click();await flush();
@@ -3094,8 +3091,7 @@ test('background refresh recalculates dashboard time windows',async t=>{
 });
 
 test('dashboard gets a complete file count independently of the resource folder listing',async t=>{
- let finishResources;
- const pending=new Promise(resolve=>{finishResources=resolve;});
+ const {promise:pending,resolve:finishResources}=deferred();
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return pending;
   if(url==='/api/resources/recent-count?scope=member')return json({configured:true,count:43});
@@ -3122,8 +3118,7 @@ test('member video uploads use the server limit and refresh shared resources',as
   return json({configured:true,canManage:false,files:[],upload:{maxBytes:limit,videoOnly:true}});
  });
  p.activate();
- Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other'});
- p.client.screen('member');
+ withRole(p,'member',{gateType:'other'});
  await click(p,'shortcutResources');
  assert.equal(isHidden(p.$('resourcesUploadPanel')),false);
  assert.equal(p.$('resourcesUploadPanel').open,false);p.$('resourcesUploadPanel').open=true;
@@ -3193,7 +3188,7 @@ test('member folders remain accessible without file or management actions',async
   if(url==='/api/resources?scope=member')return json(root);
   if(url==='/api/resources?scope=member&folder='+folder)return json({configured:true,canManage:false,files:[]});
  });
- p.activate();Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other'});p.client.screen('member');
+ p.activate();withRole(p,'member',{gateType:'other'});
  await click(p,'shortcutResources');
  const card=p.$('resourcesList').querySelector('article');
  assert.ok(card);assert.equal(card.querySelectorAll('button[data-resource-action],a[download],[data-hub="favorite"]').length,0);
@@ -3498,7 +3493,7 @@ test('switching acknowledgment reports cannot display a stale response',async t=
   if(url==='/api/announcements')return json({items:['10','11','12'].map(id=>({id,title:'Announcement '+id,body:'Text',audience:'all',requires_ack:true,pinned:false,is_read:true,is_acknowledged:false,created_at:'2026-11-15T12:00:00Z'}))});
   if(url==='/api/resources?scope=member')return json({configured:false,files:[]});
  },{withContent:true});
- p.activate();await click(p,'shortcutUpdates');
+ await openUpdates(p);
  const report=id=>p.$('announcement-'+id).querySelector('[data-ann-action=report]').click();
  report('10');report('11');
  assert.equal(responses.length,2);
@@ -3552,8 +3547,7 @@ test('reopened resource history discards stale responses from the closed dialog'
 test('image resources load a private preview even when Drive lists no thumbnail',async t=>{
  const id='1saPzq4v1GdKX6T23bYT';
  const p=await portal(t,url=>url==='/api/resources?scope=member'?
-  json({configured:true,files:[{id,name:'Coalition graphic.png',mimeType:'image/png',
-   size:1250000,hasThumbnail:false}]}):undefined);
+  json({configured:true,files:[makeFile(id,'Coalition graphic.png','image/png',{size:1250000,hasThumbnail:false})]}):undefined);
  await openResources(p);
  const thumbnail=p.$('resourcesList').querySelector('img.resource-thumbnail');
  assert.ok(thumbnail,'Image files should request a preview regardless of Drive hasThumbnail flag');
@@ -3568,7 +3562,7 @@ test('image resources load a private preview even when Drive lists no thumbnail'
 test('PDF resources without Google thumbnail metadata render actual first-page previews',async t=>{
  const id='1saPzq4v1GdKX6T23bYT';
  const p=await portal(t,url=>url==='/api/resources?scope=member'?json({configured:true,files:[
-  {id,name:'Member brochure.pdf',mimeType:'application/pdf',hasThumbnail:false,size:200000}
+  makeFile(id,'Member brochure.pdf','application/pdf',{hasThumbnail:false,size:200000})
  ]}):undefined);
  await openResources(p);
  const card=p.$('resourcesList').querySelector('.resource-row');
@@ -3610,7 +3604,7 @@ test('failed thumbnails retry images directly and render PDF first pages instead
 });
 
 test('large private videos use separate playback and direct-download URLs',async t=>{
- const id='1saPzq4v1GdKX6T23bYT',files=[{id,name:'Meeting.mp4',mimeType:'video/mp4',size:1073741824,hasThumbnail:true}];
+ const id='1saPzq4v1GdKX6T23bYT',files=[makeFile(id,'Meeting.mp4','video/mp4',{size:1073741824,hasThumbnail:true})];
  const ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
  const watchUrl='https://video.example.workers.dev/video/'+id+'?mode=watch&ticket=watch-test';
  const downloadUrl='https://video.example.workers.dev/video/'+id+'?mode=download&ticket=download-test';
@@ -3656,7 +3650,7 @@ test('a video with audio-only metadata switches to the compatible copy and keeps
  const original='https://video.example/video/original',compatible='https://video.example/video/compatible';
  const downloadUrl='https://video.example/video/original-download';
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3,hasThumbnail:false}]});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[makeFile(id,'Recording.mp4','video/mp4',{size:1024**3,hasThumbnail:false})]});
   if(url.startsWith(ticketPath)||url===preparePath){
    if(url===preparePath)assert.equal(options?.method,'POST');
    return json({watchUrl:url===preparePath?compatible:original,downloadUrl,expiresAt:Date.now()+60000});
@@ -3684,7 +3678,7 @@ test('a high-bitrate video shows preparation without loading or playing the orig
  const playback='https://video.example/playback',downloadUrl='https://video.example/download';
  const pending=deferred();
  const p=await portal(t,url=>{
-  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'4K recording.mp4',mimeType:'video/mp4',size:46000000}]});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[makeFile(id,'4K recording.mp4','video/mp4',{size:46000000})]});
   if(url.startsWith(base+'/video-ticket?scope=member'))return json({watchUrl:original,downloadUrl,expiresAt:Date.now()+60000,prepareFirst:true});
   if(url===base+'/video-compatible?scope=member')return pending.promise;
  });
@@ -3706,7 +3700,7 @@ test('a failed Worker video automatically retries the signed-in portal stream',a
  const watchUrl='https://video.example/video/original';
  const directWatchUrl='/api/resources/'+id+'/video-stream?scope=member&mode=watch';
  const p=await portal(t,url=>{
-  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:128}]});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[makeFile(id,'Recording.mp4','video/mp4',{size:128})]});
   if(url.startsWith(ticketPath))return json({watchUrl,directWatchUrl,downloadUrl:'https://video.example/download',expiresAt:Date.now()+60000});
  });
  await openResources(p);
@@ -3750,10 +3744,11 @@ test('resource name and size sorts use every page and preserve search and cards'
 
 test('resources paginate beyond 100 items, deduplicate and retry failed pages',async t=>{
  const files=Array.from({length:100},(_,i)=>({id:'resource_file_'+i,name:'Guide '+i,mimeType:'application/pdf',hasThumbnail:true}));
- let resolveMore,attempts=0;
+ const nextPageResponse=delayedResponse();
+ let attempts=0;
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')return json({configured:true,files:[...files,files[0]],nextPageToken:'page-two'});
-  if(url==='/api/resources?scope=member&pageToken=page-two')return new Promise(resolve=>{resolveMore=resolve;});
+  if(url==='/api/resources?scope=member&pageToken=page-two')return nextPageResponse.wait();
   if(url==='/api/resources?scope=member&pageToken=page-three')return ++attempts===1?json({error:'Try again'},503):json({configured:true,files:[],nextPageToken:null});
  });
  await openResources(p);
@@ -3763,7 +3758,7 @@ test('resources paginate beyond 100 items, deduplicate and retry failed pages',a
  p.$('resourcesSearch').value='Final file';p.$('resourcesSearch').dispatchEvent(new p.w.Event('input'));
  p.$('resourcesMore').click();await click(p,'resourcesMore',1);
  assert.equal(p.requests.filter(r=>r.url.includes('pageToken=page-two')).length,1);
- resolveMore(json({configured:true,files:[files[0],{id:'last_file_12345',name:'Final file',mimeType:'video/mp4',size:1073741824}],nextPageToken:'page-three'}));
+ nextPageResponse.respond(json({configured:true,files:[files[0],{id:'last_file_12345',name:'Final file',mimeType:'video/mp4',size:1073741824}],nextPageToken:'page-three'}));
  await flush();
  assert.equal(p.$('resourcesList').querySelectorAll('.resource-row').length,101);
  const visible=p.$('resourcesList').querySelectorAll('.resource-row:not([hidden])');
@@ -3797,9 +3792,10 @@ test('a pending resource page cannot appear in a different folder or after logou
 
 test('late resource changes do not replace another folder or show its errors there',async t=>{
  const folder='nested_folder_12345',file='root_file_12345',nested='nested_file_12345';
- let finish,folderReads=0;
+ const resourceUpdate=delayedResponse();
+ let folderReads=0;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/resources/'+file+'?scope=member'&&options?.method==='PATCH')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/resources/'+file+'?scope=member'&&options?.method==='PATCH')return resourceUpdate.wait();
   if(url==='/api/resources?scope=member')return json({configured:true,files:[
    {id:folder,name:'Folder',mimeType:'application/vnd.google-apps.folder'},
    {id:file,name:'Root document',mimeType:'text/plain'}
@@ -3816,7 +3812,7 @@ test('late resource changes do not replace another folder or show its errors the
   p.$('resource-'+folder).querySelector('[data-resource-open]').click();await flush();
   const card=p.$('resource-'+nested),reads=folderReads;
   assert.ok(card);
-  finish(response);await flush();
+  resourceUpdate.respond(response);await flush();
   assert.equal(p.$('resourcesMessage').textContent,'');
   assert.equal(folderReads,reads);
   assert.equal(p.$('resource-'+nested),card);
@@ -3852,7 +3848,7 @@ test('expired video previews renew seeks and download buttons request fresh link
  const id='1saPzq4v1GdKX6T23bYT',ticketPath='/api/resources/'+id+'/video-ticket?scope=member';
  let tickets=0,downloaded=null;
  const p=await portal(t,url=>{
-  if(url==='/api/resources?scope=member')return json({configured:true,files:[{id,name:'Recording.mp4',mimeType:'video/mp4',size:1024**3}],canManage:false});
+  if(url==='/api/resources?scope=member')return json({configured:true,files:[makeFile(id,'Recording.mp4','video/mp4',{size:1024**3})],canManage:false});
   if(url.startsWith(ticketPath)){
    tickets++;
    return json({
@@ -3888,7 +3884,7 @@ test('small videos retain the original download route when no Worker is configur
  const id='1saPzq4v1GdKX6T23bYT';
  const p=await portal(t,url=>{
   if(url==='/api/resources?scope=member')
-   return json({configured:true,files:[{id,name:'Short.mp4',mimeType:'video/mp4',size:10*1024*1024}],canManage:false});
+   return json({configured:true,files:[makeFile(id,'Short.mp4','video/mp4',{size:10*1024*1024})],canManage:false});
   if(url.startsWith('/api/resources/'+id+'/video-ticket?scope=member'))
    return json({error:'Video streaming is not configured yet.'},503);
  });
@@ -3972,25 +3968,26 @@ test('delayed notification opening cannot override newer portal navigation',asyn
 });
 
 test('new deep links invalidate delayed notification navigation before resources finish loading',async t=>{
- let finishNotice,finishResource;
+ const noticeResponse=delayedResponse();
+ const resourceResponse=delayedResponse();
  const resourceId='resource-file-12345';
  const p=await portal(t,url=>{
   if(url==='/api/session')return json({stage:'admin',admin:true,personId:'1',personName:'Synthetic Admin',gateType:'leadership'});
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President']}],tasks:[],ranks:['President']});
-  if(url==='/api/notifications/8/open')return new Promise(resolve=>{finishNotice=resolve;});
-  if(url==='/api/hub/resources/'+resourceId+'/location?scope=member')return new Promise(resolve=>{finishResource=resolve;});
+  if(url==='/api/notifications/8/open')return noticeResponse.wait();
+  if(url==='/api/hub/resources/'+resourceId+'/location?scope=member')return resourceResponse.wait();
  },{withHub:true});
  await flush();
  const jump=hash=>{p.w.history.pushState(null,'','/'+hash);p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));};
  jump('#notice-8');await flush(1);
- assert.equal(typeof finishNotice,'function');
+ assert.ok(noticeResponse.pending);
  jump('#resource-'+resourceId);await flush(1);
- assert.equal(typeof finishResource,'function');
- finishNotice(json({id:'101',status:'current',personId:'1'}));await flush();
+ assert.ok(resourceResponse.pending);
+ noticeResponse.respond(json({id:'101',status:'current',personId:'1'}));await flush();
  assert.equal(p.w.location.hash,'#resource-'+resourceId);
  assert.notEqual(p.$('app').dataset.page,'tasks');
  p.w.document.querySelector('.portal-sidebar [data-page-link=home]').click();
- finishResource(json({path:[],file:{id:resourceId,name:'Delayed file'}}));await flush();
+ resourceResponse.respond(json({path:[],file:{id:resourceId,name:'Delayed file'}}));await flush();
  assert.equal(p.$('app').dataset.page,'home');assert.equal(p.w.location.hash,'');
  p.w.history.pushState(null,'','/more#event-not-a-number');p.w.dispatchEvent(new p.w.PopStateEvent('popstate'));
  assert.equal(p.$('app').dataset.page,'more');
@@ -4171,22 +4168,23 @@ test('volunteers cannot see or open membership card controls but members can',as
 });
 
 test('mark all read invalidates an in-flight membership notification list',async t=>{
- let marked=false,finishOld,loads=0;
+ const oldResponse=delayedResponse();
+ let marked=false,loads=0;
  const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/notifications')return json({notifications:[],unread_count:marked?0:1,hub_unread:marked?0:1});
   if(url==='/api/hub/notices'){
    loads++;
-   if(!marked)return new Promise(resolve=>{finishOld=resolve;});
+   if(!marked)return oldResponse.wait();
    return json({items:[{...item,read_at:'2026-11-26T18:00:00Z'}],nextCursor:null});
   }
   if(url==='/api/notifications/read'&&options?.method==='POST'){marked=true;return json({ok:true});}
  },{withHub:true});
  p.activate();await p.client.refreshNotifications();
  await click(p,'notificationsButton');
- assert.equal(typeof finishOld,'function');
+ assert.ok(oldResponse.pending);
  await click(p,'markNotificationsRead');
- finishOld(json({items:[item],nextCursor:null}));await flush();
+ oldResponse.respond(json({items:[item],nextCursor:null}));await flush();
  assert.equal(loads,2,'marking everything read must trigger a fresh membership notification request');
  assert.ok(p.w.document.querySelector('.hub-extra-notices [data-item="8"]'));
  assert.equal(p.w.document.querySelector('.hub-extra-notices .unread'),null);
@@ -4194,13 +4192,14 @@ test('mark all read invalidates an in-flight membership notification list',async
 });
 
 test('opening a membership notification ignores an outdated unread snapshot',async t=>{
- let opened=false,count=1,loads=0,finishOld;
+ const oldResponse=delayedResponse();
+ let opened=false,count=1,loads=0;
  const item={id:'8',kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
   if(url==='/api/hub/notices'){
    loads++;
-   if(loads===2)return new Promise(resolve=>{finishOld=resolve;});
+   if(loads===2)return oldResponse.wait();
    return json({items:[{...item,read_at:opened?'2026-11-26T18:00:00Z':null}],nextCursor:null});
   }
   if(url==='/api/hub/notices/8/open'&&options?.method==='POST'){
@@ -4211,22 +4210,23 @@ test('opening a membership notification ignores an outdated unread snapshot',asy
  p.activate();await p.client.refreshNotifications();
  await click(p,'notificationsButton');
  count=2;await p.client.refreshNotifications();await flush(1);
- assert.equal(typeof finishOld,'function');
+ assert.ok(oldResponse.pending);
  p.w.document.querySelector('.hub-extra-notices [data-item="8"]').click();await flush();
  assert.equal(opened,true);
- finishOld(json({items:[item],nextCursor:null}));await flush();
+ oldResponse.respond(json({items:[item],nextCursor:null}));await flush();
  assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="8"]').classList.contains('unread'),false);
 });
 
 test('event creation works through the real form button and shows errors next to it',async t=>{
- let finish,attempts=0,posted;
+ const eventSave=delayedResponse();
+ let attempts=0,posted;
  const item={id:'42',kind:'event',title:'Synthetic event',description:'A test event',audience:'all',mode:'remote',
   starts_at:'2027-01-02T14:00:00Z',ends_at:null,location:'',meeting_url:'',
   time_zone:'UTC',capacity:null,taken:0,revision:1,published:true};
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/events'&&options?.method==='POST'){
-   attempts++;posted=JSON.parse(options.body);
-   if(attempts===1)return new Promise(resolve=>{finish=resolve;});
+   attempts++;posted=parseBody(options);
+   if(attempts===1)return eventSave.wait();
    return json({item:{id:'42'}},201);
   }
   if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
@@ -4280,7 +4280,7 @@ test('event creation works through the real form button and shows errors next to
  assert.equal(Object.hasOwn(posted,'ends_time'),false);
  assert.equal(posted.occurrence,'earlier');
  assert.equal(posted.published,true);
- finish(json({error:'The event must end after it starts.'},400));await flush();
+ eventSave.respond(json({error:'The event must end after it starts.'},400));await flush();
  assert.equal(submit.disabled,false);
  assert.equal(error.textContent,'The event must end after it starts.');
  assert.equal(editor.elements.title.value,item.title);
@@ -4301,12 +4301,11 @@ test('membership management moves from profile to the roster editor and saves re
   if(url==='/api/hub/profile')return json({person:{name:'Synthetic Director'},profile:{},history:[],canManage:true});
   if(url==='/api/hub/roster')return json({items:[item]});
   if(url==='/api/hub/members/2'){
-   if(options?.method==='PATCH'){writes.push(JSON.parse(options.body));Object.assign(item,writes.at(-1));return json({ok:true});}
+   if(options?.method==='PATCH'){writes.push(parseBody(options));Object.assign(item,writes.at(-1));return json({ok:true});}
    return json(item);
   }
  },{withHub:true});
- p.activate();Object.assign(p.client.state,{stage:'member',admin:false,gateType:'leadership',personId:'1',people:[{id:'1',name:'Synthetic Director',roles:['Membership Director']}]});
- p.client.screen('member');
+ p.activate();withRole(p,'member',{gateType:'leadership',personId:'1',people:[{id:'1',name:'Synthetic Director',roles:['Membership Director']}]});
  p.w.document.querySelector('[data-hub="profile"]').click();await flush();
  assert.equal(p.$('hubDialogContent').querySelector('[data-hub="roster-edit"]'),null);
  p.w.document.querySelector('[data-page-link="roster"]').click();await flush();
@@ -4321,10 +4320,9 @@ test('membership management moves from profile to the roster editor and saves re
  assert.equal(p.$('personRecognition').value,'Private note');
  p.$('personRecognition').value='Updated note';p.$('personMemberSince').value='2026-01-01';
  submit(p,'personForm');
- for(let i=0;i<6;i++)await flush(1);
+ await t.waitFor(()=>assert.match(p.$('hubDialogContent').querySelector('time').getAttribute('datetime'),/2026-01-01/));
  assert.deepEqual(writes,[{member_since:'2026-01-01',recognition_note:'Updated note'}]);
  assert.equal(p.$('personDialog').open,false);
- assert.match(p.$('hubDialogContent').querySelector('time').getAttribute('datetime'),/2026-01-01/);
  assert.equal(p.requests.some(r=>r.url==='/api/people/2'),false);
  await click(p,p.$('hubDialogContent').querySelector('[data-hub=roster-edit]'));
  assert.equal(p.$('personRecognition').value,'Updated note');
@@ -4333,55 +4331,58 @@ test('membership management moves from profile to the roster editor and saves re
  assert.equal(p.$('personMemberSince').value,'');
 });
 test('roster member details ignore stale lookups and clear private notes on lock',async t=>{
- let finishOld,finishLocked,holdLocked=false;
+ const oldResponse=delayedResponse();
+ const lockedResponse=delayedResponse();
+ let holdLocked=false;
  const rows=[{id:'1',name:'Synthetic Admin',portal_type:'leadership'},{id:'2',name:'Synthetic Member',portal_type:'other'}];
  const p=await portal(t,(url)=>{
   if(url==='/api/hub/roster')return json({items:rows});
-  if(url==='/api/hub/members/1')return new Promise(resolve=>{finishOld=resolve;});
-  if(url==='/api/hub/members/2')return holdLocked?new Promise(resolve=>{finishLocked=resolve;}):json({id:'2',name:'Synthetic Member',recognition_note:'Current note'});
+  if(url==='/api/hub/members/1')return oldResponse.wait();
+  if(url==='/api/hub/members/2')return holdLocked?lockedResponse.wait():json({id:'2',name:'Synthetic Member',recognition_note:'Current note'});
  },{withHub:true});
  await openPage(p,'roster');
  const click=id=>p.$('hubDialogContent').querySelector('[data-hub="roster-edit"][data-item="'+id+'"]').click();
  click('1');await flush(1);click('2');await flush();
  assert.equal(p.$('personId').value,'2');assert.equal(p.$('personRecognition').value,'Current note');
- finishOld(json({id:'1',recognition_note:'Old note'}));await flush();
+ oldResponse.respond(json({id:'1',recognition_note:'Old note'}));await flush();
  assert.equal(p.$('personId').value,'2');assert.equal(p.$('personRecognition').value,'Current note');
- p.$('personDialog').close();holdLocked=true;click('2');await flush(1);assert.equal(typeof finishLocked,'function');
- await p.client.lockPortal();finishLocked(json({id:'2',recognition_note:'Late private note'}));await flush();
+ p.$('personDialog').close();holdLocked=true;click('2');await flush(1);assert.ok(lockedResponse.pending);
+ await p.client.lockPortal();lockedResponse.respond(json({id:'2',recognition_note:'Late private note'}));await flush();
  assert.equal(p.$('personRecognition').value,'');assert.equal(p.$('personDialog').open,false);
 });
 
 test('membership notification refresh does not miss a new count during an in-flight list',async t=>{
- let count=1,loads=0,finishOld;
+ const oldResponse=delayedResponse();
+ let count=1,loads=0;
  const item=id=>({id,kind:'event',reason:'reminder-1',created_at:'2026-11-26T17:00:00Z',read_at:null});
  const p=await portal(t,url=>{
   if(url==='/api/notifications')return json({notifications:[],unread_count:count,hub_unread:count});
   if(url==='/api/hub/notices'){
    loads++;
-   if(loads===1)return new Promise(resolve=>{finishOld=resolve;});
+   if(loads===1)return oldResponse.wait();
    return json({items:[item('9'),item('8')],nextCursor:null});
   }
  },{withHub:true});
  p.activate();await p.client.refreshNotifications();
  await click(p,'notificationsButton');
- assert.equal(typeof finishOld,'function');
+ assert.ok(oldResponse.pending);
  count=2;await p.client.refreshNotifications();await flush(1);
- finishOld(json({items:[item('8')],nextCursor:null}));await flush();
+ oldResponse.respond(json({items:[item('8')],nextCursor:null}));await flush();
  assert.equal(loads,2);
  assert.equal(p.w.document.querySelectorAll('.hub-extra-notices .unread').length,2);
  assert.equal(p.$('notificationBadge').textContent,'2');
 });
 test('a stale membership save cannot close a different person editor',async t=>{
- let finishSave;
+ const saveResponse=delayedResponse();
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/people/2'&&options?.method==='PATCH')return new Promise(resolve=>{finishSave=resolve;});
+  if(url==='/api/people/2'&&options?.method==='PATCH')return saveResponse.wait();
  },{withHub:true});
  p.activate();p.client.openPerson(p.client.state.people[1],{member_since:'2026-04-27',recognition_note:'Old note'});
  p.$('personRecognition').value='New note';
  submit(p,'personForm');await flush(1);
- assert.equal(typeof finishSave,'function');
+ assert.ok(saveResponse.pending);
  p.$('personDialog').close();p.client.openPerson(p.client.state.people[0],{member_since:'2026-01-01',recognition_note:'Other note'});
- finishSave(json({ok:true}));await flush();
+ saveResponse.respond(json({ok:true}));await flush();
  assert.equal(p.$('personDialog').open,true);assert.equal(p.$('personId').value,'1');assert.equal(p.$('personRecognition').value,'Other note');
 });
 
@@ -4390,7 +4391,7 @@ test('event time zone selector shows readable abbreviations, UTC and date-sensit
   starts_at:'2026-12-01T23:30:00Z',ends_at:'2026-12-02T00:30:00Z',time_zone:'America/New_York',capacity:null,taken:0,revision:1};
  let saved;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/events/42'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/42'&&options?.method==='PATCH'){saved=parseBody(options);return json({ok:true});}
   if(url==='/api/hub/events/42')return json({item,canManage:true});
  },{withHub:true});
  p.w.location.hash='#event-42';p.activate();await flush();
@@ -4443,7 +4444,7 @@ test('organizers can keep an Everyone event off the public calendar',async t=>{
   starts_at:'2027-01-02T14:00:00Z',ends_at:'2027-01-02T15:00:00Z',location:'Meeting hall',meeting_url:'',
   time_zone:'UTC',capacity:null,taken:0,revision:1,published:false};
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/events'&&options?.method==='POST'){posted=JSON.parse(options.body);return json({item:{id:'43'}},201);}
+  if(url==='/api/hub/events'&&options?.method==='POST'){posted=parseBody(options);return json({item:{id:'43'}},201);}
   if(url==='/api/hub/events')return json({items:[],canManage:true,publicCalendar:'/tmc-events.ics'});
   if(url==='/api/hub/events/43')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
  },{withHub:true});
@@ -4469,7 +4470,7 @@ test('event photo selection reads only shared resources and saves a compressed p
  let saved,listRequests=0,folderRequests=0,finishRoot;
  const id='examplephoto123';
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/events/73'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/73'&&options?.method==='PATCH'){saved=parseBody(options);return json({ok:true});}
   if(url==='/api/hub/events/73')return json({item,canManage:true});
   if(url==='/api/resources?scope=member'){
    if(++listRequests===1)return json({configured:false,files:[]});
@@ -4534,7 +4535,7 @@ test('recap photo previews, selection, inline count and removal',async t=>{
  let saved;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(!saved?{recap:item}:{})});
-  if(url==='/api/hub/events/83/recap'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/83/recap'&&options?.method==='PATCH'){saved=parseBody(options);return json({ok:true});}
   if(url==='/api/resources?scope=member')return json({configured:true,files:[{id:'eventfolder123',name:'Event photos',mimeType:'application/vnd.google-apps.folder'},{id:'examplephoto123',name:'Photo.png',mimeType:'image/png'},{id:'anotherphoto123',name:'Second.png',mimeType:'image/png'}]});
   if(url==='/api/resources?scope=member&folder=eventfolder123')return json({configured:true,files:[{id:'examplephoto123',name:'Photo.png',mimeType:'image/png'}]});
   if(/^\/api\/resources\/(examplephoto123|anotherphoto123)\/file\?scope=member$/.test(url))return new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}});
@@ -4581,12 +4582,13 @@ test('recap photo previews, selection, inline count and removal',async t=>{
 
 test('registration and attendance can be opened, closed and reopened without restoring stale responses',async t=>{
  const item=makeEvent('84');
- let reads=0,finishOld;
+ const oldResponse=delayedResponse();
+ let reads=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/events/84')return json({item,canManage:true});
   if(url==='/api/hub/events/84/participants/1'&&options?.method==='PATCH')return json({ok:true});
   if(url.startsWith('/api/hub/events/84/registration')){
-   if(++reads===3)return new Promise(resolve=>{finishOld=resolve;});
+   if(++reads===3)return oldResponse.wait();
    return json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
     items:[{member_id:'1',name:'Test member',status:'going',...(reads===4?{attended_at:'2027-01-02T14:30:00Z'}:{})}]});
   }
@@ -4607,7 +4609,7 @@ test('registration and attendance can be opened, closed and reopened without res
  close();await flush(1);
  await click(p,control);
  assert.equal(reads,4);assert.match(panel.textContent,/Remove attendance/);
- finishOld(json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
+ oldResponse.respond(json({settings:{editable:false,attendance:true,issues:[],timeZone:'UTC'},next:null,
   items:[{member_id:'1',name:'Stale member',status:'going'}]}));
  await flush();
  assert.match(panel.textContent,/Remove attendance/);assert.doesNotMatch(panel.textContent,/Stale member/);
@@ -4619,7 +4621,7 @@ test('event recap prompt closes when the manager snoozes it',async t=>{
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],...(snoozed?{}:{recap:item})});
   if(url==='/api/hub/events/81/recap'&&options?.method==='PATCH'){
-   assert.deepEqual(JSON.parse(options.body),{snooze:true});snoozed=true;return json({ok:true});
+   assert.deepEqual(parseBody(options),{snooze:true});snoozed=true;return json({ok:true});
   }
  },{withHub:true});
  p.activate();await flush();
@@ -4636,7 +4638,7 @@ test('saving an event recap refreshes the event list and prevents duplicate requ
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/events'||url==='/api/hub/events?past=1&archived=1'){reads++;return json({items:[item],canManage:true});}
   if(url==='/api/hub/events/82/recap'&&options?.method==='PATCH'){
-   writes++;const body=JSON.parse(options.body);assert.equal(body.revision,item.revision);
+   writes++;const body=parseBody(options);assert.equal(body.revision,item.revision);
    item.recap_description=body.description;item.revision++;
    return json({ok:true});
   }
@@ -4689,7 +4691,7 @@ test('the later repeated DST time remains selectable only when the clock repeats
   capacity:null,taken:0,revision:1,published:true};
  let saved;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/events/52'&&options?.method==='PATCH'){saved=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/events/52'&&options?.method==='PATCH'){saved=parseBody(options);return json({ok:true});}
   if(url==='/api/hub/events/52')return json({item,canManage:true,publicCalendar:'/tmc-events.ics'});
  },{withHub:true});
  p.w.location.hash='#event-52';p.activate();await flush();
@@ -4790,11 +4792,11 @@ test('event location editor suggests saved locations and supports keyboard selec
  await lookup.promise;await flush(1);
  const options=p.$('hubLocationSuggestions').querySelectorAll('[role=option]');
  assert.equal(options.length,2);
- for(const key of ['ArrowDown','ArrowDown','ArrowUp'])location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ for(const key of ['ArrowDown','ArrowDown','ArrowUp'])pressKey(p,location,key);
  assert.equal(options[0].getAttribute('aria-selected'),'true');
  assert.equal(options[1].getAttribute('aria-selected'),'false');
  assert.equal(location.getAttribute('aria-activedescendant'),options[0].id);
- location.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ pressKey(p,location,'Enter');
  assert.equal(location.value,'Meeting hall');
  assert.equal(location.getAttribute('aria-expanded'),'false');
 });
@@ -4813,13 +4815,14 @@ test('volunteer opportunity location accepts typing without event autocomplete o
 });
 
 test('ordinary accounts can submit opportunities and only managers see review controls',async t=>{
- let manages=false,reviewed=false,edited=false,expired=false,finishReview;
+ const reviewResponse=delayedResponse();
+ let manages=false,reviewed=false,edited=false,expired=false;
  const item={id:'42',kind:'opportunity',title:'Help the community',description:'Pack supplies.',mode:'remote',
   audience:'all',time_zone:'UTC',deadline:null,capacity:null,
   review_status:'pending',creator_name:'Synthetic Member',revision:1,approval_required:true,make_assignment:true};
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/opportunities'&&options?.method==='POST'){assert.equal(JSON.parse(options.body).deadline,'');return json({item:{id:item.id,review_status:'pending'}},201);}
-  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(JSON.parse(options.body),{decision:'approved',revision:1});reviewed=true;return new Promise(resolve=>{finishReview=resolve;});}
+  if(url==='/api/hub/opportunities'&&options?.method==='POST'){assert.equal(parseBody(options).deadline,'');return json({item:{id:item.id,review_status:'pending'}},201);}
+  if(url==='/api/hub/opportunities/42/review'&&options?.method==='PATCH'){assert.deepEqual(parseBody(options),{decision:'approved',revision:1});reviewed=true;return reviewResponse.wait();}
   if(url==='/api/hub/opportunities/42'&&options?.method==='PATCH'){edited=true;return json({ok:true});}
   if(url==='/api/hub/opportunities')return json({items:[],submissions:[reviewed?{...item,id:'43',title:'Another submission'}:item],canManage:manages});
   if(url==='/api/hub/opportunities/42')return json({item:expired?{...item,deadline:'2000-01-01T00:00:00Z'}:item,canManage:manages});
@@ -4857,7 +4860,7 @@ test('ordinary accounts can submit opportunities and only managers see review co
  await click(p,content.querySelector('[data-hub="review-opportunity"][data-value="approved"]'),1);
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').disabled,true);
  assert.equal(content.querySelector('form[data-hub-form="activity"] button[type="submit"]').disabled,true);
- finishReview(json({ok:true}));await flush();
+ reviewResponse.respond(json({ok:true}));await flush();
  assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);
 });
 
@@ -4913,7 +4916,7 @@ test('application review is admin-only, escapes application text and clears it o
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:pending?1:0});
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:pending?[{id,minor:true,name:'Test Applicant',reason:'<img src=x onerror=alert(1)>',consent:'Terms/Privacy test',submitted:'2026-11-30T01:08:25Z'}]:[],nextCursor:null});
-  if(url==='/api/hub/portal-applications/'+id&&options?.method==='POST'){assert.deepEqual(JSON.parse(options.body),{decision:'approve'});pending=false;return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+id&&options?.method==='POST'){assert.deepEqual(parseBody(options),{decision:'approve'});pending=false;return json({ok:true});}
  },{withHub:true});
  p.activate();await flush();
  const badge=p.$('hubPendingApplications'),card=badge.closest('button');
@@ -4942,8 +4945,7 @@ test('application review is admin-only, escapes application text and clears it o
  assert.equal(badge.textContent,'1');
  p.client.screen('locked');assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  assert.equal(content.textContent,'');
- Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Ordinary member'});
- p.client.screen('member');
+ withRole(p,'member',{personId:'2',personName:'Ordinary member'});
  await flush();
  assert.equal(nav.hidden,true);assert.equal(card.hidden,true);assert.equal(badge.hidden,true);assert.equal(badge.textContent,'');
  const previous=p.requests.filter(r=>r.url==='/api/hub/portal-applications').length;
@@ -4953,11 +4955,12 @@ test('application review is admin-only, escapes application text and clears it o
 
 test('application decisions and pagination cannot overlap and failed decisions restore controls',async t=>{
  const id='11111111-1111-4111-8111-111111111111';
- let finish,decisions=0;
+ const decision=delayedResponse();
+ let decisions=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/dashboard')return json({events:[],opportunities:[],pendingApplicationCount:11});
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextCursor:id});
-  if(url==='/api/hub/portal-applications/'+id&&options?.method==='POST'){decisions++;return new Promise(resolve=>{finish=resolve;});}
+  if(url==='/api/hub/portal-applications/'+id&&options?.method==='POST'){decisions++;return decision.wait();}
  },{withHub:true});
  p.activate();await flush();
  p.w.document.querySelector('[data-page-link="applications"]').click();await flush();
@@ -4967,7 +4970,7 @@ test('application decisions and pagination cannot overlap and failed decisions r
  reject.click();more.click();await click(p,refresh,1);
  assert.equal(decisions,1);
  assert.equal(p.requests.filter(r=>r.url.includes('portal-applications?')).length,0);
- finish(json({error:'Try again.'},503));await flush();
+ decision.respond(json({error:'Try again.'},503));await flush();
  assert.match(p.$('hubStatus').textContent,/Try again/);
  for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,false);
 });
@@ -4993,10 +4996,10 @@ test('refreshing membership applications and a competing decision also refresh t
 });
 
 test('a failed application request shows errors only in the view that started it',async t=>{
- let finish;
+ const historyPage=delayedResponse();
  const p=await portal(t,url=>{
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[],nextCursor:'00000000-0000-4000-8000-000000000010'});
-  if(url==='/api/hub/portal-applications?before=00000000-0000-4000-8000-000000000010')return new Promise(resolve=>{finish=resolve;});
+  if(url==='/api/hub/portal-applications?before=00000000-0000-4000-8000-000000000010')return historyPage.wait();
   if(url==='/api/hub/socials')return json({items:[['Discord','https://discord.com/invite/example','Community']]});
  },{withHub:true});
  p.activate();
@@ -5004,13 +5007,13 @@ test('a failed application request shows errors only in the view that started it
  open('applications');await flush();
  const more=p.$('hubDialogContent').querySelector('[data-hub="applications-next"]');
  more.click();
- finish(json({error:'Application history unavailable.'},503));await flush();
+ historyPage.respond(json({error:'Application history unavailable.'},503));await flush();
  assert.equal(p.$('hubStatus').textContent,'Application history unavailable.');
  assert.equal(more.disabled,false);
 
  more.click();
  open('socials');await flush();
- finish(json({error:'Application history unavailable.'},503));await flush();
+ historyPage.respond(json({error:'Application history unavailable.'},503));await flush();
  assert.equal(p.w.location.pathname,'/socials');
  assert.equal(p.$('hubStatus').textContent,'');
  assert.match(p.$('hubDialogContent').textContent,/Discord/);
@@ -5087,7 +5090,7 @@ test('roster email dropdown sends an applicable email and disables automatic ret
   if(url==='/api/hub/roster')return json({items:[{id:personId,name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',
    applicationId,emailOptions:[{kind:'activate',label:'Account activation',sent:true,deliveryFailed:true,disabled:false},{kind:'onboarding',label:'Getting started',disabled:true,reason:'Automatic retry in progress'}]}]});
   if(url==='/api/hub/members/'+personId)return json({member_since:'2026-01-01'});
-  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=parseBody(options);return json({ok:true});}
   return undefined;
  },{withHub:true});
  p.w.confirm=message=>{confirmation=message;return true;};
@@ -5103,7 +5106,8 @@ test('roster email dropdown sends an applicable email and disables automatic ret
 });
 
 test('person editor email controls send reminders, preserve focus/filters, guard races and restrict non-admins',async t=>{
- let resolveReminder,failReminder=false,confirmation='',refreshSort,refreshParticipation;
+ const reminderResponse=delayedResponse();
+ let failReminder=false,confirmation='',refreshSort,refreshParticipation;
  const rosterItem={id:'2',name:'Example Member',roles:[],portal_type:'other',email:'member@example.invalid',has_password:true,
   emailOptions:[{kind:'reminder',label:'Inactivity reminder',sent:false,disabled:false}]};
  const p=await portal(t,(url,options)=>{
@@ -5111,7 +5115,7 @@ test('person editor email controls send reminders, preserve focus/filters, guard
   if(url==='/api/hub/members/2')return json({member_since:'2026-01-01',recognition_note:''});
   if(url==='/api/people/2/reminder'&&options?.method==='POST'){
    if(failReminder)return json({error:'Reminder unavailable.'},409);
-   return new Promise(resolve=>{resolveReminder=resolve;});
+   return reminderResponse.wait();
   }
   return undefined;
  },{withHub:true});
@@ -5136,14 +5140,14 @@ test('person editor email controls send reminders, preserve focus/filters, guard
  assert.equal(p.w.document.activeElement,select,'keyboard focus returns to the email selector after a failed send');
  failReminder=false;
  await click(p,send,1);
- assert.equal(typeof resolveReminder,'function');
+ assert.ok(reminderResponse.pending);
  p.$('personDialog').close();
- resolveReminder(json({ok:true}));await flush();
+ reminderResponse.respond(json({ok:true}));await flush();
  assert.equal(p.$('personEmailStatus').textContent,'','late completion does not mutate closed editor');
  p.client.openPerson(p.client.state.people[1],{member_since:'2026-01-01'},rosterItem);
  choose(p,'personEmailKind','reminder');
  await click(p,'personEmailSend',1);
- resolveReminder(json({ok:true}));await flush();
+ reminderResponse.respond(json({ok:true}));await flush();
  refreshSort=content.querySelector('[name=rosterSort]').value;
  refreshParticipation=content.querySelector('[name=rosterParticipation]').value;
  assert.equal(p.w.document.activeElement,p.$('personEmailKind'),'focus moves back to selector when send disables');
@@ -5155,11 +5159,12 @@ test('person editor email controls send reminders, preserve focus/filters, guard
 });
 
 test('person email refresh ignores stale polling responses and refreshes eligibility after failure',async t=>{
- let finishStale,rosterReads=0,sendFails=false;
+ const staleResponse=delayedResponse();
+ let rosterReads=0,sendFails=false;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/roster?person=2'){
    rosterReads++;
-   if(rosterReads===1)return new Promise(resolve=>{finishStale=resolve;});
+   if(rosterReads===1)return staleResponse.wait();
    return json({items:[{id:'2',email:'member@example.invalid',emailOptions:[
     {kind:'reminder',label:'Inactivity reminder',sent:false,disabled:true,reason:'Try again in five minutes'}
    ]}]});
@@ -5178,10 +5183,10 @@ test('person email refresh ignores stale polling responses and refreshes eligibi
   {kind:'reminder',label:'Inactivity reminder',disabled:false}
  ]});
  poll();await flush(1);
- assert.equal(typeof finishStale,'function');
+ assert.ok(staleResponse.pending);
  choose(p,'personEmailKind','reminder');
  await click(p,'personEmailSend',3);
- finishStale(json({items:[{id:'2',email:'member@example.invalid',emailOptions:[
+ staleResponse.respond(json({items:[{id:'2',email:'member@example.invalid',emailOptions:[
   {kind:'reminder',label:'Inactivity reminder',disabled:false}
  ]}]}));
  await flush();
@@ -5212,8 +5217,8 @@ test('roster applicant dropdown exposes verification but not acknowledgement ema
    applicationId:'22222222-2222-4222-8222-222222222222',name:'Verified Applicant',email:'verified@example.invalid',status:'pending',
    options:[{kind:'acknowledge',label:'Application received',sent:false,disabled:false}]
   }]});
-  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=JSON.parse(options.body);return json({ok:true});}
-  if(url==='/api/hub/portal-applications/'+applicationId){dismissed=JSON.parse(options.body);return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+applicationId+'/resend'){resent=parseBody(options);return json({ok:true});}
+  if(url==='/api/hub/portal-applications/'+applicationId){dismissed=parseBody(options);return json({ok:true});}
   return undefined;
  },{withHub:true});
  p.w.confirm=message=>{confirmation=message;return true;};
@@ -5279,14 +5284,12 @@ test('member roster is accessible to membership managers and search filters visi
  assert.equal(content.querySelectorAll('[data-roster-member]:not([hidden])').length,2);
  assert.equal(content.querySelector('[data-roster-empty]').hidden,true);
  p.client.screen('locked');
- Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Example Member',gateType:'other'});
- p.client.screen('member');
+ withRole(p,'member',{personId:'2',personName:'Example Member',gateType:'other'});
  assert.equal(nav.hidden,true);assert.equal(shortcut.hidden,true);
  const prior=p.requests.filter(r=>r.url==='/api/hub/roster').length;
  await click(p,nav,1);
  assert.equal(p.requests.filter(r=>r.url==='/api/hub/roster').length,prior);
- Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',gateType:'leadership',people:[{id:'2',name:'Example Member',roles:['Membership Director']}]});
- p.client.screen('member');assert.equal(nav.hidden,false);
+ withRole(p,'member',{personId:'2',gateType:'leadership',people:[{id:'2',name:'Example Member',roles:['Membership Director']}]});assert.equal(nav.hidden,false);
  await click(p,nav);
  assert.equal(content.querySelector('[data-hub=roster-add]'),null);
  assert.ok(content.querySelector('[data-hub=roster-edit]'));
@@ -5312,10 +5315,9 @@ test('roster account edits refresh the list and preserve search including inacti
  content.querySelector('[data-hub=roster-edit][data-item="2"]').click();
  p.$('personFirstName').value='Updated';
  submit(p,'personForm');
- for(let i=0;i<8;i++)await flush(1);
+ await t.waitFor(()=>assert.ok(content.querySelector('[data-member-name="Updated Volunteer"]')));
  assert.equal(writes,1);assert.equal(reads,2);
  assert.equal(content.querySelector('[name=rosterSearch]').value,'Volunteer');
- assert.ok(content.querySelector('[data-member-name="Updated Volunteer"]'));
  assert.equal(content.querySelector('[data-member-name="Synthetic Admin"]').closest('[data-roster-group]').hidden,true);
 });
 
@@ -5323,7 +5325,7 @@ test('activation accepts an account number to distinguish identical names privat
  let activation;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/activate'&&options?.method==='POST'){
-   activation=JSON.parse(options.body);
+   activation=parseBody(options);
    return json({ok:true,admin:false,personId:'28',personName:'Portal Applicant',gateType:'other',otherLabel:'member'});
   }
  });
@@ -5365,7 +5367,7 @@ test('rule editor preserves unsaved edits during reordering and saves the reques
  const original={intro:'Test introduction',heading:'Test rules',items:[{label:'First rule',text:'First guidance'},{label:'Second rule',text:'Second guidance'}],closing:'',note:''};
  let rules=original,rev=0,submitted;
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/hub/rules'&&options?.method==='PATCH'){submitted=JSON.parse(options.body);rules=submitted.rules;rev++;return json({ok:true});}
+  if(url==='/api/hub/rules'&&options?.method==='PATCH'){submitted=parseBody(options);rules=submitted.rules;rev++;return json({ok:true});}
   if(url==='/api/hub/rules')return json({rules,revision:rev,version:'1',acknowledged:false});
   if(url==='/api/rules')return json({version:'1',acknowledged:false});
  },{withHub:true,withContent:true});
@@ -5393,7 +5395,7 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  let items=[{id:'recruitment',title:'Original'},{id:'donation',title:'Second'}],revision=0,updates=[];
  const p=await portal(t,(url,options)=>{
   if(url==='/api/hub/offers'&&options?.method==='PATCH'){
-   const body=JSON.parse(options.body);updates.push(body);revision++;
+   const body=parseBody(options);updates.push(body);revision++;
    if(body.action==='update')items=items.map(x=>x.id===body.id?{...x,title:body.title}:x);
    if(body.action==='remove')items=items.filter(x=>x.id!==body.id);
    return json({ok:true});
@@ -5418,8 +5420,7 @@ test('offer editor supports title updates, removal confirmation and admin-only e
  await click(p,content.querySelector('[data-hub="offer-action"][data-value="remove"]'));
  assert.equal(items.length,1);
  p.client.screen('locked');
- Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member'});
- p.client.screen('member');
+ withRole(p,'member',{personId:'2',personName:'Member'});
  p.w.document.querySelector('.portal-sidebar [data-page-link="offers"]').click();await flush();
  assert.equal(content.querySelector('[data-hub-form="offer-edit"]'),null);
  assert.equal(content.querySelector('[data-hub="offer-action"]'),null);
@@ -5429,11 +5430,11 @@ test('notification setup uses the existing account email without asking for inpu
  let submitted;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[{id:'1',name:'Synthetic Admin',roles:['President'],portal_type:'leadership'}],tasks:[],ranks:['President']});
-  if(url==='/api/email-preferences'&&options?.method==='POST'){submitted=JSON.parse(options.body);return json({ok:true,verified:true,enabled:true,announcementsEnabled:true});}
+  if(url==='/api/email-preferences'&&options?.method==='POST'){submitted=parseBody(options);return json({ok:true,verified:true,enabled:true,announcementsEnabled:true});}
   if(url==='/api/email-preferences')return json({configured:true,email:'wix@example.org',pending:'',enabled:false,prompt:true});
   if(url==='/api/push')return json({configured:false,publicKey:null});
  });
- p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await flush();
+ await openNotificationSetup(p);
  assert.equal(p.$('notificationSetupDialog').open,true);
  assert.equal(isHidden(p.$('setupEmailLabel')),true);
  assert.equal(isHidden(p.$('setupEmailAddress')),true);
@@ -5455,7 +5456,7 @@ test('notification setup retries unavailable email preferences without dismissin
   if(url==='/api/email-preferences/skip'){skips++;return json({ok:true});}
   if(url==='/api/push')return json({configured:false});
  });
- p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await flush();
+ await openNotificationSetup(p);
  assert.equal(p.$('notificationSetupDialog').open,true);
  fail=false;submit(p,'notificationSetupForm');await flush();
  assert.equal(skips,0);
@@ -5503,7 +5504,7 @@ test('grouped More menu exposes socials and member diagnostics without transmitt
  assert.ok(refresh.getAttribute('aria-label')?.trim()||refresh.textContent.trim());
  assert.match(content.textContent,/abcdef123456/);
  for(const status of ['Access verified','Configured','Unavailable','Not configured'])assert.ok(content.textContent.includes(status));
- p.client.screen('locked');Object.assign(p.client.state,{stage:'member',admin:false,personId:'2',personName:'Member',gateType:'other'});p.client.screen('member');
+ p.client.screen('locked');withRole(p,'member',{personId:'2',personName:'Member',gateType:'other'});
  assert.equal(more.querySelector('[data-page-link=applications]').hidden,true);
  assert.equal(more.querySelector('[data-page-link=donations]').hidden,false);
  assert.equal(more.querySelector('[data-page-link=account]').hidden,false);
@@ -5568,14 +5569,14 @@ test('a delayed clipboard failure cannot show an activation code after sign-out'
 });
 
 test('activation codes clear on close and late responses cannot appear in another person editor',async t=>{
- let resolveIssue;
- const p=await portal(t,url=>url==='/api/people/2/activation'?new Promise(resolve=>{resolveIssue=resolve;}):undefined);
+ const issueRequest=delayedResponse();
+ const p=await portal(t,url=>url==='/api/people/2/activation'?issueRequest.wait():undefined);
  p.activate();p.client.state.people[1].has_password=false;
  p.client.openPerson(p.client.state.people[1]);
- p.$('issueActivation').click();assert.equal(typeof resolveIssue,'function');
+ p.$('issueActivation').click();assert.ok(issueRequest.pending);
  p.$('personDialog').close();
  p.client.openPerson(p.client.state.people[0]);
- resolveIssue(json({code:'123456'}));await flush();
+ issueRequest.respond(json({code:'123456'}));await flush();
  assert.equal(p.$('activationIssuedCode').textContent,'');
  assert.equal(isHidden(p.$('activationIssued')),true);
  p.$('activationIssuedCode').textContent='654321';p.$('activationIssued').classList.remove('hidden');
@@ -5654,19 +5655,19 @@ test('deadline refresh keeps past Incomplete badges separate from live Overdue b
 });
 
 test('first-time setup waits for preferences and saves turning off all alerts for a verified address',async t=>{
- let resolvePreferences,posted,skipped=0;
+ const preferencesResponse=delayedResponse();
+ let posted,skipped=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
   if(url==='/api/push')return json({configured:false});
-  if(url==='/api/email-preferences'&&options?.method==='POST'){posted=JSON.parse(options.body);return json({ok:true,inactivityEnabled:false});}
+  if(url==='/api/email-preferences'&&options?.method==='POST'){posted=parseBody(options);return json({ok:true,inactivityEnabled:false});}
   if(url==='/api/email-preferences/skip'){skipped++;return json({ok:true});}
-  if(url==='/api/email-preferences')return new Promise(resolve=>{resolvePreferences=resolve;});
+  if(url==='/api/email-preferences')return preferencesResponse.wait();
  });
- p.activate();p.client.state.needsEmailPrompt=true;
- await p.client.reload();await flush(1);
+ await openNotificationSetup(p,1);
  assert.equal(p.$('setupInactivityEmail').disabled,true);
  assert.equal(p.$('notificationSetupSave').disabled,true);
- resolvePreferences(json({configured:false,email:'verified@example.org',pending:'',inactivityEnabled:true,prompt:true}));
+ preferencesResponse.respond(json({configured:false,email:'verified@example.org',pending:'',inactivityEnabled:true,prompt:true}));
  await flush();
  assert.equal(p.$('setupInactivityEmail').disabled,false);
  assert.equal(p.$('setupInactivityEmail').checked,true);
@@ -5678,15 +5679,16 @@ test('first-time setup waits for preferences and saves turning off all alerts fo
 });
 
 test('saving cannot race a pending Skip in notification setup',async t=>{
- let finishSkip,posted=0;
+ const skipResponse=delayedResponse();
+ let posted=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/overview?active=1')return json({people:[],tasks:[],ranks:[]});
   if(url==='/api/push')return json({configured:false});
   if(url==='/api/email-preferences'&&options?.method==='POST'){posted++;return json({ok:true});}
-  if(url==='/api/email-preferences/skip')return new Promise(resolve=>{finishSkip=resolve;});
+  if(url==='/api/email-preferences/skip')return skipResponse.wait();
   if(url==='/api/email-preferences')return json({configured:true,email:'verified@example.org',pending:'',prompt:true});
  });
- p.activate();p.client.state.needsEmailPrompt=true;await p.client.reload();await flush(1);
+ await openNotificationSetup(p,1);
  p.$('notificationSetupSkip').click();
  assert.equal(p.$('notificationSetupSave').disabled,true);
  submit(p,'notificationSetupForm');
@@ -5700,23 +5702,24 @@ test('saving cannot race a pending Skip in notification setup',async t=>{
  dialog.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,clientX:-1}));
  assert.equal(dialog.open,true);
  await flush(1);assert.equal(posted,0);
- finishSkip(json({ok:true}));await flush();
+ skipResponse.respond(json({ok:true}));await flush();
  assert.equal(p.$('notificationSetupDialog').open,false);
 });
 
 test('push enrollment does not carry a delayed permission response into another account',async t=>{
- let finishPermission,subscribed=0,posts=0;
+ const permissionResponse=delayedResponse();
+ let subscribed=0,posts=0;
  const p=await portal(t,(url,options)=>{
   if(url==='/api/push')return json({configured:true,publicKey:'BAbQbXL'});
   if(url==='/api/push/subscription'&&options?.method==='POST'){posts++;return json({ok:true});}
  });
  setupPushMocks(p,{
   pushManager:{getSubscription:async()=>null,subscribe:async()=>{subscribed++;return {endpoint:'https://fcm.googleapis.com/fcm/send/late'};}}
- },()=>new Promise(resolve=>{finishPermission=resolve;}));
+ },()=>permissionResponse.wait());
  p.activate();await click(p,'pushSettingsButton');
- p.$('pushEnable').click();assert.equal(typeof finishPermission,'function');
+ p.$('pushEnable').click();assert.ok(permissionResponse.pending);
  p.client.screen('locked');p.activate();
- finishPermission('granted');await flush();
+ permissionResponse.respond('granted');await flush();
  assert.equal(subscribed,0);assert.equal(posts,0);
 });
 
@@ -5775,7 +5778,7 @@ test('WhatsApp administrator uses phone pairing only and clears sensitive fields
  const p=await portal(t,(url,options)=>{
   if(url==='/api/admin/baileys')return json(base);
   if(url==='/api/admin/baileys/connect'){
-   assert.deepEqual(JSON.parse(options.body),{phoneNumber:'15551234567'});
+   assert.deepEqual(parseBody(options),{phoneNumber:'15551234567'});
    return json({...base,enabled:true,status:'pairing',pairingCode:'ABC12345',pairingExpiresAt:Date.now()+120000});
   }
  });
@@ -5810,7 +5813,7 @@ test('WhatsApp administrator sees distinct group labels and saves original group
  const p=await portal(t,(url,options)=>{
   if(url==='/api/admin/baileys')return json(base);
   if(url==='/api/admin/baileys/groups'){
-   assert.deepEqual(JSON.parse(options.body),{groups:['100002@g.us','100003@g.us']});
+   assert.deepEqual(parseBody(options),{groups:['100002@g.us','100003@g.us']});
    return json({...base,groups:base.groups.map(g=>({...g,approved:g.id!=='100001@g.us'}))});
   }
  });

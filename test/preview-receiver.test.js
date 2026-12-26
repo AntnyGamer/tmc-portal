@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const fs=require('node:fs/promises');
 const http=require('node:http');
+const {text}=require('node:stream/consumers');
 const os=require('node:os');
 const path=require('node:path');
 const {once}=require('node:events');
@@ -70,11 +71,11 @@ test('preview receiver validates selected PR identity and status run ids',()=>{
  assert.throws(()=>authorize(verifyToken(token({run_id:'0'}),jwks,now)),/workflow run identity/);
 });
 
-test('preview receiver queues and idempotently accepts a fixed-host deployment',async t=>{
+async function receiverFixture(t,{missingKeys=false}={}){
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'tmc-preview-receiver-'));
  const jwksPath=path.join(directory,'jwks.json');
  const stateDirectory=path.join(directory,'state');
- await fs.writeFile(jwksPath,JSON.stringify(jwks));
+ if(!missingKeys)await fs.writeFile(jwksPath,JSON.stringify(jwks));
  const {server}=createReceiver({socketPath:'unused-in-test',stateDirectory,jwksPath,now:()=>now});
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -86,19 +87,20 @@ test('preview receiver queues and idempotently accepts a fixed-host deployment',
   await fs.rm(directory,{recursive:true,force:true});
  });
  async function request({method='POST',url='/v1/deploy',claims={},body='',headers={}}={}){
-  return new Promise((resolve,reject)=>{
-   const req=http.request({host:'127.0.0.1',port,path:url,method,headers:{
-    Authorization:`Bearer ${token(claims)}`,
-    ...headers
-   }},res=>{
-    const chunks=[];
-    res.on('data',chunk=>chunks.push(chunk));
-    res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString()}));
-   });
-   req.on('error',reject);
-   req.end(body);
-  });
+  const req=http.request({host:'127.0.0.1',port,path:url,method,headers:{
+   Authorization:'Bearer '+token(claims),...headers
+  }});
+  const response=once(req,'response');
+  if(typeof body==='function')body(req).catch(error=>req.destroy(error));
+  else req.end(body);
+  const [res]=await response;
+  return {status:res.statusCode,body:await text(res)};
  }
+ return {request,stateDirectory};
+}
+
+test('preview receiver queues and idempotently accepts a fixed-host deployment',async t=>{
+ const {request,stateDirectory}=await receiverFixture(t);
  const upload={
   url:'/v1/deploy',
   body:'test archive',
@@ -158,54 +160,22 @@ test('preview receiver queues and idempotently accepts a fixed-host deployment',
  assert.equal(supersededStatus.status,200);
  assert.equal(JSON.parse(supersededStatus.body).state,'superseded');
 
- const firstDone=await new Promise((resolve,reject)=>{
-  const req=http.request({host:'127.0.0.1',port,path:'/v1/deploy',method:'POST',headers:{
-   Authorization:`Bearer ${token({run_id:'123456791',run_attempt:'1'})}`,
-   'Content-Type':'application/gzip','Content-Length':14,
-   'X-Preview-Pull-Request':'111',
-   'X-Preview-Sha':'0123456789abcdef0123456789abcdef01234567'
-  }},res=>{
-   const chunks=[];
-   res.on('data',chunk=>chunks.push(chunk));
-   res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString()}));
-  });
-  req.on('error',reject);
-  req.write('first ');
-  req.flushHeaders();
-  setTimeout(async()=>{
-   try{
-    const concurrent=await request({
-     ...upload,
-     claims:{run_id:'123456792',run_attempt:'1'}
-    });
-    assert.equal(concurrent.status,429);
-    req.end('archive!');
-   }catch(error){
-    req.destroy(error);
-    reject(error);
-   }
-  },25);
+ const firstDone=await request({
+  claims:{run_id:'123456791',run_attempt:'1'},
+  headers:{...upload.headers,'Content-Length':14,'X-Preview-Pull-Request':'111'},
+  async body(req){
+   req.write('first ');
+   await t.waitFor(async()=>assert.ok((await fs.readdir(inbox)).some(name=>name.startsWith('.run123456791-')&&name.endsWith('.tmp'))));
+   const concurrent=await request({...upload,claims:{run_id:'123456792',run_attempt:'1'}});
+   assert.equal(concurrent.status,429);
+   req.end('archive!');
+  }
  });
  assert.equal(firstDone.status,202);
 });
 
 test('preview receiver returns 500 rather than 401 when the JWKS file is missing',async t=>{
- const directory=await fs.mkdtemp(path.join(os.tmpdir(),'tmc-preview-missing-jwks-'));
- const {server}=createReceiver({socketPath:'unused-in-test',stateDirectory:directory,jwksPath:path.join(directory,'missing.json')});
- server.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(async()=>{
-  const closed=once(server,'close');
-  server.close();
-  await closed;
-  await fs.rm(directory,{recursive:true,force:true});
- });
- const {port}=server.address();
- const res=await new Promise((resolve,reject)=>{
-  const req=http.request({host:'127.0.0.1',port,path:'/v1/status?run_id=1&run_attempt=1',method:'GET',headers:{Authorization:'Bearer x'}},r=>{
-   const chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>resolve({status:r.statusCode,body:Buffer.concat(chunks).toString()}));
-  });
-  req.on('error',reject);req.end();
- });
+ const {request}=await receiverFixture(t,{missingKeys:true});
+ const res=await request({method:'GET',url:'/v1/status?run_id=1&run_attempt=1',headers:{Authorization:'Bearer x'}});
  assert.equal(res.status,500);
 });

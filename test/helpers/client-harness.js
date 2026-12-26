@@ -64,6 +64,41 @@ async function flush(count=2){
 }
 
 const deferred=()=>Promise.withResolvers();
+function delayedResponse(){
+ const queue=[];
+ return {
+  get pending(){return queue.length>0;},
+  wait(){
+   const request=deferred();
+   queue.push(request);
+   return request.promise;
+  },
+  respond(response){
+   assert.ok(queue.length,'Expected a pending request');
+   queue.shift().resolve(response);
+  }
+ };
+}
+const parseBody=options=>JSON.parse(options.body);
+function pressKey(p,target,key,cancelable=true){
+ field(p,target).dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable}));
+}
+function withRole(p,stage,overrides={}){
+ Object.assign(p.client.state,{stage,admin:stage==='admin',...overrides});
+ p.client.screen(stage);
+}
+async function openNotificationSetup(p,count=2){
+ p.activate();
+ p.client.state.needsEmailPrompt=true;
+ await p.client.reload();
+ await flush(count);
+}
+function makeNotice(id,title='Note '+id){
+ return {id:String(id),actor_id:'2',actor_name:'Member',task_title:title,created_at:'2026-11-16T12:00:00Z',read_at:null};
+}
+function makeFile(id,name,mimeType,properties={}){
+ return {id,name,mimeType,...properties};
+}
 
 const field=(p,target)=>typeof target==='string'?p.$(target):target;
 function submit(p,target){
@@ -93,6 +128,7 @@ async function openShortcut(p,id){
  p.activate();
  await click(p,id);
 }
+const openUpdates=p=>openShortcut(p,'shortcutUpdates');
 const openSettings=p=>openShortcut(p,'openSettings');
 const openResources=p=>openShortcut(p,'shortcutResources');
 function setupPushMocks(p,registration,requestPermission){
@@ -125,6 +161,7 @@ function makeRosterItem(id,name,overrides={}){
 }
 
 module.exports={
+ delayedResponse,parseBody,pressKey,withRole,openUpdates,openNotificationSetup,makeNotice,makeFile,
  portal,json,flush,typeSignInName,submit,type,choose,isHidden,click,openPage,openEvents,openSettings,openResources,
  makeEvent,makeTask,makeRosterItem,setupPushMocks,setupPhotoMocks,mockClock,deferred
 };
