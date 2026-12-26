@@ -283,7 +283,7 @@
    const due=task.due_at||task.due_date;
    const label=late(task)?'Overdue':due&&dateString(due)===today?'Due today':due?'Due '+dateString(due):assignmentCaption(task);
    const overdue=late(task),recurring=Boolean(task.repeat_days);
-   const path=overdue?'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>':recurring?'<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>':'<circle cx="12" cy="12" r="9"/>';
+   const path=overdue?'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>':recurring?'<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>':'<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a2 2 0 0 1 2-2h2m2 7h6m-6 4h6M7 12h.01M7 16h.01"/>';
    const icon='<svg class="assignment-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
    return dashboardRow('task',task.title,task.id,recurring?label+' · Recurring':label,'',overdue,icon);
   }).join('');
