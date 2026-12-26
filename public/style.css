@@ -615,14 +615,16 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #compactNav[aria-pressed=true] svg{transform:scaleX(-1)}
 @media(min-width:851px){
  #app:has(.portal-sidebar.compact){--sidebar-width:78px}
+ .portal-sidebar.compact{padding-inline:8px}
+ .portal-sidebar.compact .portal-nav{scrollbar-width:none}
  .portal-sidebar.compact .portal-wordmark{display:none}
  .portal-sidebar.compact .portal-seal{display:block}
  .portal-sidebar.compact :is(.portal-nav-item span,summary span){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
  .portal-sidebar.compact :is(.portal-nav-item,summary){justify-content:center;padding:0;min-height:44px;gap:2px}
  .portal-sidebar.compact summary{position:relative}
- .portal-sidebar.compact summary .arrow{position:absolute;right:1px;width:12px;margin:0}
- .portal-sidebar.compact .portal-nav-group[open]{background:#302746;border-radius:8px}
- .portal-sidebar.compact .portal-nav-group .portal-nav-item svg{width:18px}
+ .portal-sidebar.compact summary .arrow{position:absolute;right:3px;width:10px;margin:0}
+ .portal-sidebar.compact .portal-nav-group[open]{background:transparent}
+ .portal-sidebar.compact .portal-nav-group .portal-nav-item svg{width:21px}
  .portal-sidebar.compact #compactNav{align-self:center}
 }
 .portal-nav{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#9076a0 transparent}
