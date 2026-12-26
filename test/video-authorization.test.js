@@ -1,4 +1,5 @@
 'use strict';
+const {patchPgPool,withPgApp}=require('./helpers/server-harness');
 process.env.NODE_ENV='test';
 process.env.SESSION_KEY='video-authorization-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
@@ -10,8 +11,6 @@ delete process.env.GOOGLE_DRIVE_FOLDER_ID;
 delete process.env.GOOGLE_DRIVE_ADMIN_FOLDER_ID;
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {PGlite}=require('@electric-sql/pglite');
-const pg=require('pg');
 const http=require('node:http');
 const {UserRefreshClient}=require('google-auth-library');
 const {signTicket,PREVIEW_ASSET_PREFIX}=require('../src/video/video-tickets');
@@ -22,22 +21,15 @@ const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {setTimeout:delay}=require('node:timers/promises');
 let database;
-pg.Pool.prototype.query=async function(sql,params=[]){
- if(String(sql).trim().startsWith('CREATE TABLE IF NOT EXISTS people')){
-  await database.exec(sql);return {rows:[],rowCount:0};
- }
- const result=await database.query(sql,params);
- return {...result,rowCount:result.affectedRows||result.rows.length};
-};
+patchPgPool(()=>database);
 const {app,sign}=require('../server');
 const shared='1lFHOZEj-lpi_Eg4CE0KVRD_dB-TJ5i39',adminFolder='1hnKUVn4jG0bbIiTbDIwS0KpD2_d7RysV';
 const sharedId='shared_video_12345',adminId='admin_video_12345',outsideId='outside_video_12345',documentId='document_file_12345';
 const userAgent='Review browser',accessToken='synthetic-private-access-token';
 
 test('video endpoints enforce live sessions, Drive ancestry, scoped tickets and credential secrecy',async t=>{
- database=await PGlite.create();
- const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
- t.after(async()=>{await new Promise(resolve=>server.close(resolve));await database.close();});
+ const {db,base}=await withPgApp(t,app);
+ database=db;
  const files=new Map([
   [sharedId,{id:sharedId,name:'Shared.mp4',mimeType:'video/mp4',size:String(1024**3),parents:[shared]}],
   [adminId,{id:adminId,name:'Admin.mp4',mimeType:'video/mp4',size:String(1024**3),parents:[adminFolder]}],

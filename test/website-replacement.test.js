@@ -1,11 +1,10 @@
 'use strict';
+const {PGlite,withServer,createPool,signSvixWebhook}=require('./helpers/server-harness');
 
 const assert=require('node:assert/strict');
-const {once}=require('node:events');
-const {createHmac,randomUUID}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const {test}=require('node:test');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
 const {withTransaction}=require('../src/data/transaction');
 const campaigns=require('../src/portal/email-campaigns');
 const consent=require('../src/portal/newsletter-consent');
@@ -37,8 +36,7 @@ async function fixture(t){
  const db=await PGlite.create();
  t.after(()=>db.close());
  await db.exec(profiles+consent.schema+campaigns.schema+signup.schema+registration.schema+workflows.schema);
- const query=async(sql,params)=>{const result=await db.query(sql,params);return {...result,rowCount:result.affectedRows||result.rows.length};};
- const pool={query,connect:async()=>({query,release(){}})};
+ const pool=createPool(db);
  return {db,pool};
 }
 const path='/api/website-management/';
@@ -66,10 +64,7 @@ test('campaign confirmation freezes the audience, skips withdrawals, and safely 
  campaigns.registerCampaignUnsubscribe(app,{pool,env});
  subscribers.registerSubscribers(app,{pool,access,env});
  app.use((error,_req,res,_next)=>res.status(error.status??500).json({error:error.message}));
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const url='http://127.0.0.1:'+server.address().port;
+ const url=await withServer(t,app);
  const request=(suffix,body,role='admin')=>fetch(url+path+suffix,{
   method:body===undefined?'GET':'POST',headers:{'x-fixture-role':role,'Content-Type':'application/json'},
   body:body===undefined?undefined:JSON.stringify(body)
@@ -113,11 +108,8 @@ test('campaign confirmation freezes the audience, skips withdrawals, and safely 
  assert.deepEqual(sent[0],sent[1]);
  assert.match(sent[0].headers['List-Unsubscribe'],/newsletter\/unsubscribe/);
  const hook={type:'email.delivered',created_at:new Date().toISOString(),data:{email_id:'fixture-provider-id',to:['editor@example.test']}};
- const payload=JSON.stringify(hook),svix='msg_fixture',seconds=String(Math.floor(Date.now()/1000));
- const signature=createHmac('sha256',webhookKey).update(svix+'.'+seconds+'.'+payload).digest('base64');
- const report=()=>fetch(url+'/api/newsletter/resend-events',{method:'POST',headers:{
-  'content-type':'application/json','svix-id':svix,'svix-timestamp':seconds,'svix-signature':'v1,'+signature
- },body:payload});
+ const payload=JSON.stringify(hook),headers=signSvixWebhook(webhookKey,payload);
+ const report=()=>fetch(url+'/api/newsletter/resend-events',{method:'POST',headers,body:payload});
  assert.equal((await report()).status,200);
  assert.equal((await report()).status,200);
  const listing=await (await request('campaigns')).json();
@@ -154,10 +146,8 @@ test('a due article campaign can be cancelled before the first attempt, includin
  const app=express();
  app.use(express.json());
  campaigns.registerCampaigns(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const cancel=()=>fetch('http://127.0.0.1:'+server.address().port+path+'campaigns/'+id+'/cancel',{
+ const base=await withServer(t,app);
+ const cancel=()=>fetch(base+path+'campaigns/'+id+'/cancel',{
   method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},body:'{}'
  });
  await campaigns.deliverCampaignRecipient(pool,env,()=>assert.fail('A cancelled campaign cannot send'),async()=>{
@@ -274,10 +264,7 @@ test('event management authorizes the roster and settings, preserves deadline fo
   next();
  },requireMember:pass,safeId:id=>/^\d+$/.test(id)?id:null,throttle:()=>pass,restrictOrigin:pass});
  app.use((error,_req,res,_next)=>res.status(error.status??500).json({error:error.message}));
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const base='http://127.0.0.1:'+server.address().port;
+ const base=await withServer(t,app);
  const route=(id=11)=>'/api/hub/events/'+id+'/registration';
  const get=(path,role='admin')=>fetch(base+path,{headers:{'x-fixture-role':role},redirect:'manual'});
  const patch=(path,body)=>fetch(base+path,{method:'PATCH',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -338,10 +325,8 @@ test('disabled rule edits persist and a job from an older revision cannot send a
  const app=express();
  app.use(express.json());
  workflows.registerAutomations(app,{pool,access,adminWrite:(_user,work)=>withTransaction(pool,work),env});
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const change=await fetch('http://127.0.0.1:'+server.address().port+path+'automations',{
+ const base=await withServer(t,app);
+ const change=await fetch(base+path+'automations',{
   method:'POST',headers:{'x-fixture-role':'admin','Content-Type':'application/json'},
   body:JSON.stringify({id,name:'Edited rule',event:'application_submitted',action:'portal',audience:'admins',
    content:'Updated while disabled',delayMinutes:15,enabled:false})
@@ -402,10 +387,8 @@ test('GA4 reports compare equivalent periods and handle missing permissions with
  assert.equal((await buildReport(client,'123456',dates,async()=>new Response(null,{status:403}))).available,false);
  const app=express();
  registerWebsiteAnalytics(app,{access,env:{},client:null});
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port+path;
+ const base=await withServer(t,app);
+ const origin=base+path;
  const response=await fetch(origin+'analytics?from=2026-11-28&through=2026-12-02',{headers:{'x-fixture-role':'admin'}});
  assert.equal((await response.json()).available,false);
  const realtime=await fetch(origin+'analytics/realtime',{headers:{'x-fixture-role':'admin'}});

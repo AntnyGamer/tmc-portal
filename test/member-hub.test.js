@@ -7,8 +7,8 @@ process.env.DATABASE_URL = 'postgres://unused:unused@localhost/mock';
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {PGlite} = require('@electric-sql/pglite');
-const pg = require('pg');
+const photoData='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALMAD//Z';
+const mailEnv={RESEND_API_KEY:'synthetic-resend-key',EMAIL_FROM:'TMC <notifications@example.invalid>',PUBLIC_BASE_URL:'https://portal.example'};
 const driveModule = require('../src/data/drive-resources');
 const files = new Map([
  ['shared-file-123',{id:'shared-file-123',name:'Member guide.pdf',mimeType:'application/pdf'}],
@@ -26,7 +26,7 @@ driveModule.createResourceDrive = ({folderId}) => ({
  }
 });
 
-const {patchPgPool}=require('./helpers/server-harness');
+const {patchPgPool,withPgApp,withEnv,mockResend,createPool}=require('./helpers/server-harness');
 let database;
 patchPgPool(()=>database);
 const {app,encodePassword,initializeDatabase} = require('../server');
@@ -111,12 +111,8 @@ test('calendar handles DST gaps and folds, preserves wall-clock time across DST,
 });
 
 test('member hub supports authenticated member and organizer workflows',async t => {
- database=await PGlite.create();
- t.after(()=>database.close());
- const server=app.listen(0,'127.0.0.1');
- await new Promise(resolve=>server.once('listening',resolve));
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port;
+ const {db,base:origin}=await withPgApp(t,app);
+ database=db;
  const credentials={};
  const call=async (url,account,method='GET',body)=>{
   const result=await fetch(origin+url,{method,redirect:'manual',headers:{'Content-Type':'application/json',
@@ -154,16 +150,15 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal(Object.hasOwn(result.body,'canManageOpportunities'),false);
  });
 
- await t.test('dashboard counts all pending applications only for administrators when review is available',async()=>{
+ await t.test('dashboard counts all pending applications only for administrators when review is available',async t=>{
   const {rows}=await database.query(`INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
    SELECT ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,
    'count-test-'||i||'@example.invalid','{}'::jsonb,
    CASE WHEN i<=12 THEN 'pending' WHEN i=13 THEN 'unverified' WHEN i=14 THEN 'approved' ELSE 'blocked' END,
    NOW()+INTERVAL '1 day' FROM generate_series(1,15) i RETURNING id`);
-  const previous={NODE_ENV:process.env.NODE_ENV,TMC_DEPLOYMENT_BRANCH:process.env.TMC_DEPLOYMENT_BRANCH,TMC_DEPLOYMENT_PREVIEW:process.env.TMC_DEPLOYMENT_PREVIEW};
   try{
    assert.equal(Object.hasOwn((await hub('dashboard','admin')).body,'pendingApplicationCount'),false);
-   Object.assign(process.env,{NODE_ENV:'production',TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'false'});
+   withEnv(t,{NODE_ENV:'production',TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'false'});
    assert.equal((await hub('dashboard','admin')).body.pendingApplicationCount,12);
    for(const account of ['member','peer','events','volunteer','membership','engagement']){
     const result=await hub('dashboard',account);assert.equal(result.status,200);
@@ -179,7 +174,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
    process.env.TMC_DEPLOYMENT_BRANCH='staging';
    assert.equal(Object.hasOwn((await hub('dashboard','admin')).body,'pendingApplicationCount'),false);
   }finally{
-   for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
    await database.query('DELETE FROM membership_applications WHERE id=ANY($1::uuid[])',[rows.map(row=>row.id)]);
   }
  });
@@ -230,22 +224,18 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await call('/api/people/4','admin','PATCH',{...body,name:original.name,membership:{member_since:original.member_since,recognition_note:original.recognition_note}})).status,200);
  });
 
- await t.test('Google Calendar synchronization health is restricted to administrators',async()=>{
-  const previousId=process.env.GOOGLE_CALENDAR_ID,previousCredentials=process.env.GOOGLE_CALENDAR_CREDENTIALS;
-  process.env.GOOGLE_CALENDAR_ID='test@group.calendar.google.com';
-  process.env.GOOGLE_CALENDAR_CREDENTIALS=JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'not-used-in-status-check'});
-  try{
-   const admin=await hub('calendar-sync','admin');
-   assert.equal(admin.status,200);
-   assert.equal(admin.body.configured,true);
-   assert.equal(admin.body.pending,0);
-   assert.equal(admin.body.failed,0);
-   assert.equal(Object.hasOwn(admin.body,'credentials'),false);
-   assert.equal((await hub('calendar-sync','member')).status,403);
-  }finally{
-   if(previousId===undefined)delete process.env.GOOGLE_CALENDAR_ID;else process.env.GOOGLE_CALENDAR_ID=previousId;
-   if(previousCredentials===undefined)delete process.env.GOOGLE_CALENDAR_CREDENTIALS;else process.env.GOOGLE_CALENDAR_CREDENTIALS=previousCredentials;
-  }
+ await t.test('Google Calendar synchronization health is restricted to administrators',async t=>{
+  withEnv(t,{
+   GOOGLE_CALENDAR_ID:'test@group.calendar.google.com',
+   GOOGLE_CALENDAR_CREDENTIALS:JSON.stringify({type:'service_account',client_email:'test@example.com',private_key:'not-used-in-status-check'})
+  });
+  const admin=await hub('calendar-sync','admin');
+  assert.equal(admin.status,200);
+  assert.equal(admin.body.configured,true);
+  assert.equal(admin.body.pending,0);
+  assert.equal(admin.body.failed,0);
+  assert.equal(Object.hasOwn(admin.body,'credentials'),false);
+  assert.equal((await hub('calendar-sync','member')).status,403);
  });
 
  await t.test('events enforce scope, capacity, RSVP changes and attendance',async()=>{
@@ -332,10 +322,8 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.equal((await call('/api/notifications','member')).body.unread_count,0);
  });
 
- await t.test('public feeds automatically publish Everyone events and keep cancellation UID stable',async()=>{
-  const previous=process.env.TMC_PUBLIC_CALENDAR;
-  t.after(()=>{if(previous===undefined)delete process.env.TMC_PUBLIC_CALENDAR;else process.env.TMC_PUBLIC_CALENDAR=previous;});
-  process.env.TMC_PUBLIC_CALENDAR='false';
+ await t.test('public feeds automatically publish Everyone events and keep cancellation UID stable',async t=>{
+  withEnv(t,{TMC_PUBLIC_CALENDAR:'false'});
   assert.equal((await call('/tmc-events.ics')).status,404);
   const disabledFeed=await fetch(origin+'/tmc-events.json');
   assert.equal(disabledFeed.status,404);
@@ -351,7 +339,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const {published:optOut,...automatic}=event;
   assert.equal((await hub('events','events','POST',{...automatic,photo_data:'/9j/AP/Z'})).status,400);
   assert.equal((await hub('events','member','POST',{...automatic,photo_data:'/9j/AP/Z'})).status,403);
-  const photoData='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALMAD//Z';
   const item=await hub('events','events','POST',{...automatic,title:'Public TMC workshop',photo_data:photoData});
   assert.equal(item.status,201);
   const id=item.body.item.id;
@@ -459,7 +446,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('completed events use separate recaps, with manager-only reminders and photos',async()=>{
-  const photoData='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ALMAD//Z';
   const made=await hub('events','events','POST',{...event,title:'Recap test',audience:'all',published:true,photo_data:photoData});
   assert.equal(made.status,201);
   const id=made.body.item.id;
@@ -695,27 +681,21 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.deepEqual((await call(openPath,'member','POST')).body,{id,status:null});
  });
 
- await t.test('recruitment links preserve parameters and fall back safely when QR encoding is unavailable',async()=>{
-  const previous=process.env.TMC_MEMBERSHIP_APPLICATION_URL;
-  try {
-   process.env.TMC_MEMBERSHIP_APPLICATION_URL='http://invalid.example';
-   const fallback=(await hub('recruitment','member')).body;
-   assert.equal(new URL(fallback.link).origin,'https://www.themoralcoalition.org');
-   assert.equal(new URL(fallback.link).pathname,'/apply');
-   assert.equal(new URL(fallback.link).searchParams.get('ref'),fallback.code);
-   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/join?source=campaign&ref=old#form';
-   const custom=(await hub('recruitment','member')).body;
-   assert.equal(custom.link,'https://apply.example/join?source=campaign&ref='+custom.code+'#form');
-   assert.notDeepEqual(custom.qr,fallback.qr);
-   process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/'+'\u00e9'.repeat(400);
-   const oversized=(await hub('recruitment','member')).body;
-   assert.ok(oversized.link.length>2331);
-   assert.equal(new URL(oversized.link).searchParams.get('ref'),oversized.code);
-   assert.equal(oversized.qr,null);
-  } finally {
-   if(previous===undefined)delete process.env.TMC_MEMBERSHIP_APPLICATION_URL;
-   else process.env.TMC_MEMBERSHIP_APPLICATION_URL=previous;
-  }
+ await t.test('recruitment links preserve parameters and fall back safely when QR encoding is unavailable',async t=>{
+  withEnv(t,{TMC_MEMBERSHIP_APPLICATION_URL:'http://invalid.example'});
+  const fallback=(await hub('recruitment','member')).body;
+  assert.equal(new URL(fallback.link).origin,'https://www.themoralcoalition.org');
+  assert.equal(new URL(fallback.link).pathname,'/apply');
+  assert.equal(new URL(fallback.link).searchParams.get('ref'),fallback.code);
+  process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/join?source=campaign&ref=old#form';
+  const custom=(await hub('recruitment','member')).body;
+  assert.equal(custom.link,'https://apply.example/join?source=campaign&ref='+custom.code+'#form');
+  assert.notDeepEqual(custom.qr,fallback.qr);
+  process.env.TMC_MEMBERSHIP_APPLICATION_URL='https://apply.example/'+'\u00e9'.repeat(400);
+  const oversized=(await hub('recruitment','member')).body;
+  assert.ok(oversized.link.length>2331);
+  assert.equal(new URL(oversized.link).searchParams.get('ref'),oversized.code);
+  assert.equal(oversized.qr,null);
  });
 
  await t.test('recruitment automatically approves eligible referrals and restricts disqualification to administrators',async()=>{
@@ -967,12 +947,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('manual inactivity reminders bypass automatic eligibility and cooldowns but require admin access',async t2=>{
-  const env={RESEND_API_KEY:process.env.RESEND_API_KEY,EMAIL_FROM:process.env.EMAIL_FROM,PUBLIC_BASE_URL:process.env.PUBLIC_BASE_URL};
-  const originalFetch=global.fetch;
-  t2.after(()=>{
-   global.fetch=originalFetch;
-   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
-  });
+  withEnv(t2,mailEnv);
   await database.query(`UPDATE people SET is_active=TRUE,other_label='member',email_address='eligible@example.invalid',
    email_inactivity_enabled=TRUE,portal_last_visit_at=NOW()-INTERVAL '8 days',inactivity_reminder_for=NOW()-INTERVAL '30 days',
    inactivity_sent_at=NOW()-INTERVAL '23 days',
@@ -994,8 +969,6 @@ test('member hub supports authenticated member and organizer workflows',async t 
   delete process.env.RESEND_API_KEY;
   assert.equal((await call('/api/people/4/reminder','admin','POST')).status,503);
   process.env.RESEND_API_KEY='synthetic-resend-key';
-  process.env.EMAIL_FROM='TMC <notifications@example.invalid>';
-  process.env.PUBLIC_BASE_URL='https://portal.example';
   assert.equal((await call('/api/people/4/reminder',null,'POST')).status,401);
   assert.equal((await call('/api/people/4/reminder','membership','POST')).status,403);
   for(const bad of ['abc','0','99999999999999999999'])
@@ -1005,13 +978,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   await database.query("UPDATE people SET email_verify_expires=NOW()-INTERVAL '1 second' WHERE id=4");
   let failMode='network';
   const sentEmails=[];
-  global.fetch=async(url,options)=>{
-   if(url!=='https://api.resend.com/emails')return originalFetch(url,options);
+  mockResend(t2,async(url,options)=>{
    if(failMode==='network')throw Object.assign(Error('network failure'),{name:'TypeError'});
    if(failMode==='503')return new Response(null,{status:503});
    sentEmails.push(JSON.parse(options.body));
    return {ok:true};
-  };
+  });
   const netFail=await call('/api/people/4/reminder','admin','POST');
   assert.equal(netFail.status,503);
   assert.match(netFail.body.error,/Unable to send a reminder email/);
@@ -1047,17 +1019,9 @@ test('member hub supports authenticated member and organizer workflows',async t 
  });
 
  await t.test('manual membership email preserves existing codes, deduplicates failures, avoids blocking locks, and coordinates with automatic delivery',async t2=>{
-  const env={RESEND_API_KEY:process.env.RESEND_API_KEY,EMAIL_FROM:process.env.EMAIL_FROM,PUBLIC_BASE_URL:process.env.PUBLIC_BASE_URL};
-  const originalFetch=global.fetch;
-  t2.after(()=>{
-   global.fetch=originalFetch;
-   for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
-  });
-  process.env.RESEND_API_KEY='synthetic-resend-key';
-  process.env.EMAIL_FROM='TMC <notifications@example.invalid>';
-  process.env.PUBLIC_BASE_URL='https://portal.example';
+  withEnv(t2,mailEnv);
   const {processMembershipDelivery}=require('../src/portal/membership-delivery');
-  const poolAdapter={query:(sql,params)=>pg.Pool.prototype.query.call({query:database.query.bind(database)},sql,params)};
+  const poolAdapter=createPool(database);
   const makeAccount=async(name,email)=>{
    const {rows:[p]}=await database.query("INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,is_active) VALUES($1,'Other','{}','other','member',$2,TRUE) RETURNING id::text",[name,email]);
    return p.id;
@@ -1068,7 +1032,7 @@ test('member hub supports authenticated member and organizer workflows',async t 
   const issuedA=await call('/api/people/'+idA+'/activation','admin','POST',{});
   assert.equal(issuedA.status,201);
   let fetchHandler=async()=>new Response(null,{status:422});
-  global.fetch=async(url,options)=>url==='https://api.resend.com/emails'?fetchHandler(url,options):originalFetch(url,options);
+  mockResend(t2,(url,options)=>fetchHandler(url,options));
   assert.equal((await call('/api/people/'+idA+'/membership-email','admin','POST',{kind:'activate'})).status,503);
   const rosterA=(await hub('roster?person='+idA,'admin')).body.items[0].emailOptions.find(o=>o.kind==='activate');
   assert.equal(rosterA.deliveryFailed,true);

@@ -4,54 +4,54 @@ process.env.SESSION_KEY='synthetic-feature-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {PGlite,patchPgPool,createJsonClient,closeServer}=require('./helpers/server-harness');
+const {patchPgPool,withPgApp}=require('./helpers/server-harness');
 let database;
 patchPgPool(()=>database);
 const {app,encodePassword,initializeDatabase}=require('../server');
 
-test('task responses default Accepted, restrict changes to assignee, and reset on reassignment',async()=>{
- database=await PGlite.create();await initializeDatabase();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
- const request=createJsonClient(base);
+test('task responses default Accepted, restrict changes to assignee, and reset on reassignment',async t=>{
+ const {db,request}=await withPgApp(t,app);
+ database=db;
+ await initializeDatabase();
  async function signIn(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Portal Admin':'Portal Member',password});assert.equal(r.status,200);return r.cookie;}
- try{
-  const a=await encodePassword('OWNER_PASSWORD'),b=await encodePassword('MEMBER_PASSWORD');
-  await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Portal Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Portal Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[a,b]);
-  const admin=await signIn('1','OWNER_PASSWORD'),member=await signIn('2','MEMBER_PASSWORD');
-  const made=await request('/api/tasks','POST',{person_id:'2',title:'A new task',notes:'Take notes',status:'current'},admin);assert.equal(made.status,201);
-  const id=made.body.id;
-  assert.equal((await database.query('SELECT response_status FROM tasks WHERE id=$1',[id])).rows[0].response_status,'accepted');
-  const overview=await request('/api/overview','GET',undefined,member);
-  assert.equal(overview.body.tasks.find(t=>t.id===id).response_status,'accepted');
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help'},admin)).status,409);
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'wrong'},member)).status,400);
-  const response=await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'Please confirm who should handle outreach.'},member);assert.equal(response.status,200);assert.equal(response.body.response_status,'need_help');
-  assert.equal(response.body.response_note,'Please confirm who should handle outreach.');
-  assert.equal((await database.query('SELECT response_note FROM tasks WHERE id=$1',[id])).rows[0].response_note,'Please confirm who should handle outreach.');
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'Please confirm who should handle outreach.'},member)).status,409);
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'I need a contact name.'},member)).status,200);
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'x'.repeat(501)},member)).status,400);
-  assert.equal((await request('/api/overview','GET',undefined,admin)).body.tasks.find(t=>t.id===id).response_status,'need_help');
-  const notifications=await request('/api/notifications','GET',undefined,admin);
-  assert.equal(notifications.status,200);assert.ok(notifications.body.notifications.some(n=>n.kind==='need_help'));
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'cant_do'},member)).status,200);
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'accepted'},member)).status,200);
-  assert.equal((await database.query('SELECT response_note FROM tasks WHERE id=$1',[id])).rows[0].response_note,null);
-  const update=await request(`/api/tasks/${id}`,'PATCH',{person_id:'1',title:'A new task',notes:'Take notes',status:'current',due_date:null,goal_count:null,repeat_days:null},admin);
-  assert.equal(update.status,200);
-  assert.equal((await database.query('SELECT response_status,response_updated_at FROM tasks WHERE id=$1',[id])).rows[0].response_status,'accepted');
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help'},member)).status,409);
-  assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'cant_do'},admin)).status,200);
- }finally{await closeServer(server);await database.close();}
+ const a=await encodePassword('OWNER_PASSWORD'),b=await encodePassword('MEMBER_PASSWORD');
+ await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Portal Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Portal Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[a,b]);
+ const admin=await signIn('1','OWNER_PASSWORD'),member=await signIn('2','MEMBER_PASSWORD');
+ const made=await request('/api/tasks','POST',{person_id:'2',title:'A new task',notes:'Take notes',status:'current'},admin);assert.equal(made.status,201);
+ const id=made.body.id;
+ assert.equal((await database.query('SELECT response_status FROM tasks WHERE id=$1',[id])).rows[0].response_status,'accepted');
+ const overview=await request('/api/overview','GET',undefined,member);
+ assert.equal(overview.body.tasks.find(t=>t.id===id).response_status,'accepted');
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help'},admin)).status,409);
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'wrong'},member)).status,400);
+ const response=await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'Please confirm who should handle outreach.'},member);assert.equal(response.status,200);assert.equal(response.body.response_status,'need_help');
+ assert.equal(response.body.response_note,'Please confirm who should handle outreach.');
+ assert.equal((await database.query('SELECT response_note FROM tasks WHERE id=$1',[id])).rows[0].response_note,'Please confirm who should handle outreach.');
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'Please confirm who should handle outreach.'},member)).status,409);
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'I need a contact name.'},member)).status,200);
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help',note:'x'.repeat(501)},member)).status,400);
+ assert.equal((await request('/api/overview','GET',undefined,admin)).body.tasks.find(t=>t.id===id).response_status,'need_help');
+ const notifications=await request('/api/notifications','GET',undefined,admin);
+ assert.equal(notifications.status,200);assert.ok(notifications.body.notifications.some(n=>n.kind==='need_help'));
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'cant_do'},member)).status,200);
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'accepted'},member)).status,200);
+ assert.equal((await database.query('SELECT response_note FROM tasks WHERE id=$1',[id])).rows[0].response_note,null);
+ const update=await request(`/api/tasks/${id}`,'PATCH',{person_id:'1',title:'A new task',notes:'Take notes',status:'current',due_date:null,goal_count:null,repeat_days:null},admin);
+ assert.equal(update.status,200);
+ assert.equal((await database.query('SELECT response_status,response_updated_at FROM tasks WHERE id=$1',[id])).rows[0].response_status,'accepted');
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'need_help'},member)).status,409);
+ assert.equal((await request(`/api/tasks/${id}/response`,'POST',{status:'cant_do'},admin)).status,200);
 });
 
-test('admin backup excludes secrets; email setup is skippable and requires address confirmation',async()=>{
- database=await PGlite.create();await initializeDatabase();const server=app.listen(0);const base='http://127.0.0.1:'+server.address().port;
+test('admin backup excludes secrets; email setup is skippable and requires address confirmation',async t=>{
+ const {db,base,request}=await withPgApp(t,app);
+ database=db;
+ await initializeDatabase();
  const nativeFetch=global.fetch,deliveries=[];
  global.fetch=async(url,opts)=>{
   if(String(url).startsWith('https://api.resend.com/')){deliveries.push(JSON.parse(opts.body));return new Response(JSON.stringify({id:'synthetic'}),{status:200,headers:{'Content-Type':'application/json'}});}
   return nativeFetch(url,opts);
  };
- const request=createJsonClient(base);
  try{
   process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';process.env.PUBLIC_BASE_URL='https://portal.example.org';
   const pass1=await encodePassword('ADMIN_PASSWORD'),pass2=await encodePassword('MEMBER_PASSWORD');
@@ -101,6 +101,5 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.equal((await database.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at,null);
  }finally{
   global.fetch=nativeFetch;delete process.env.RESEND_API_KEY;delete process.env.EMAIL_FROM;delete process.env.PUBLIC_BASE_URL;
-  await new Promise(resolve=>server.close(resolve));await database.close();
  }
 });

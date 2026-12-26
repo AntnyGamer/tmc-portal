@@ -2,7 +2,7 @@
 process.env.NODE_ENV='test';process.env.SESSION_KEY='donation-access-session-key';process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {PGlite,patchPgPool,createJsonClient,closeServer}=require('./helpers/server-harness');
+const {patchPgPool,withPgApp}=require('./helpers/server-harness');
 const salt=crypto.randomBytes(16).toString('hex');
 const password='SYNTHETIC_PASSWORD';
 const hash=salt+':'+crypto.scryptSync(password,salt,64).toString('hex');
@@ -19,34 +19,32 @@ patchPgPool(()=>database,{
  }
 });
 const {app,initializeDatabase}=require('../server');
-test('the sheet relay requires a personal portal session for every read and edit',async()=>{
- database=await PGlite.create();const server=app.listen(0),base='http://127.0.0.1:'+server.address().port;
- const request=createJsonClient(base);
- try{
-  await initializeDatabase();
-  for(const method of ['GET','PATCH'])assert.equal((await request('/api/donation-sheet',method,method==='PATCH'?{address:'A1'}:undefined)).status,401);
-  assert.equal(providerCalls.length,0);
-  await database.query("INSERT INTO people(name,rank,roles,password_hash,portal_type,is_admin) VALUES('Leader','President',ARRAY['President'],$1,'leadership',FALSE),('Other','Other','{}',$1,'other',FALSE),('Admin','Secretary',ARRAY['Secretary'],$1,'leadership',TRUE)",[hash]);
-  const edit={sheetId:0,address:'B2',value:'Synthetic edit',revision:'a'.repeat(64)};
-  let otherCookie,leaderCookie,adminCookie;
-  for(const [id,area] of [['1','leadership'],['2','other'],['3','leadership']]){
-   const signed=await request('/api/member','POST',{entry_type:area,name:['Leader','Other','Admin'][Number(id)-1],password});assert.equal(signed.status,200);
-   if(id==='2')otherCookie=signed.cookie;
-   if(id==='1')leaderCookie=signed.cookie;
-   if(id==='3')adminCookie=signed.cookie;
-  }
-  const peopleBefore=(await database.query('SELECT * FROM people ORDER BY id')).rows;
-  for(const cookie of [leaderCookie,otherCookie,adminCookie]){
-   const read=await request('/api/donation-sheet?start=1&sheetId=0','GET',undefined,cookie);assert.equal(read.status,200);
-   assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie)).status,200);
-   assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie,{Origin:'https://attacker.example'})).status,403);
-  }
-  assert.equal(providerCalls.filter(c=>c.method==='read').length,3);assert.equal(providerCalls.filter(c=>c.method==='update').length,3);
-  assert.deepEqual((await database.query('SELECT * FROM people ORDER BY id')).rows,peopleBefore);
-  assert.equal((await database.query('SELECT count(*)::int AS n FROM activity_log')).rows[0].n,0);
-  revokeBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,otherCookie)).status,401);
-  deactivateBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,leaderCookie)).status,401);
-  clearPasswordBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,adminCookie)).status,401);
-  assert.equal(providerCalls.filter(c=>c.method==='update').length,3);
- }finally{await closeServer(server);await database.close();}
+test('the sheet relay requires a personal portal session for every read and edit',async t=>{
+ const {db,request}=await withPgApp(t,app);
+ database=db;
+ await initializeDatabase();
+ for(const method of ['GET','PATCH'])assert.equal((await request('/api/donation-sheet',method,method==='PATCH'?{address:'A1'}:undefined)).status,401);
+ assert.equal(providerCalls.length,0);
+ await database.query("INSERT INTO people(name,rank,roles,password_hash,portal_type,is_admin) VALUES('Leader','President',ARRAY['President'],$1,'leadership',FALSE),('Other','Other','{}',$1,'other',FALSE),('Admin','Secretary',ARRAY['Secretary'],$1,'leadership',TRUE)",[hash]);
+ const edit={sheetId:0,address:'B2',value:'Synthetic edit',revision:'a'.repeat(64)};
+ let otherCookie,leaderCookie,adminCookie;
+ for(const [id,area] of [['1','leadership'],['2','other'],['3','leadership']]){
+  const signed=await request('/api/member','POST',{entry_type:area,name:['Leader','Other','Admin'][Number(id)-1],password});assert.equal(signed.status,200);
+  if(id==='2')otherCookie=signed.cookie;
+  if(id==='1')leaderCookie=signed.cookie;
+  if(id==='3')adminCookie=signed.cookie;
+ }
+ const peopleBefore=(await database.query('SELECT * FROM people ORDER BY id')).rows;
+ for(const cookie of [leaderCookie,otherCookie,adminCookie]){
+  const read=await request('/api/donation-sheet?start=1&sheetId=0','GET',undefined,cookie);assert.equal(read.status,200);
+  assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie)).status,200);
+  assert.equal((await request('/api/donation-sheet','PATCH',edit,cookie,{Origin:'https://attacker.example'})).status,403);
+ }
+ assert.equal(providerCalls.filter(c=>c.method==='read').length,3);assert.equal(providerCalls.filter(c=>c.method==='update').length,3);
+ assert.deepEqual((await database.query('SELECT * FROM people ORDER BY id')).rows,peopleBefore);
+ assert.equal((await database.query('SELECT count(*)::int AS n FROM activity_log')).rows[0].n,0);
+ revokeBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,otherCookie)).status,401);
+ deactivateBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,leaderCookie)).status,401);
+ clearPasswordBeforeWrite=true;assert.equal((await request('/api/donation-sheet','PATCH',edit,adminCookie)).status,401);
+ assert.equal(providerCalls.filter(c=>c.method==='update').length,3);
 });

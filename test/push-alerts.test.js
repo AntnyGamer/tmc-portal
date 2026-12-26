@@ -1,4 +1,5 @@
 'use strict';
+const {loadServiceWorker}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
@@ -276,13 +277,11 @@ test('successful category advances independently when another category fails',as
  assert.deepEqual(retries,[['1',CLAIM,0]]);
 });
 test('service worker groups related alerts and preserves separate notification categories',async()=>{
- const vm=require('node:vm'),fs=require('node:fs');
- const handlers={},shown=[];
- const self={addEventListener:(name,callback)=>handlers[name]=callback,registration:{showNotification:async(title,options)=>shown.push(options)}};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/sw.js'),'utf8'),{self});
+ const shown=[];
+ const handlers=loadServiceWorker({registration:{showNotification:async(title,options)=>shown.push(options)}});
  for(const url of ['/#notice-1','/#notice-2','/#announcement-1','/#hub-notice-1','/']){
   let pending;
-  handlers.push({data:{json:()=>({url})},waitUntil:promise=>{pending=promise;}});
+  handlers.get('push')({data:{json:()=>({url})},waitUntil:promise=>{pending=promise;}});
   await pending;
  }
  assert.equal(shown[0].tag,shown[1].tag);

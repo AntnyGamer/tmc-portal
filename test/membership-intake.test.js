@@ -1,9 +1,9 @@
 'use strict';
+const {PGlite,withServer,createPool}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
 const {processMembershipDelivery}=require('../src/portal/membership-delivery');
 const SITE='https://www.themoralcoalition.org';
@@ -19,7 +19,7 @@ async function createIntakeDb(t,{peopleSql=PEOPLE_STATUS,extraSql=''}={}){
  const db=new PGlite();
  t.after(()=>db.close());
  await db.exec(peopleSql+'\n'+extraSql);
- return {db,pool:{query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})}};
+ return {db,pool:createPool(db)};
 }
 
 test('preview and nonproduction processes cannot enable public membership intake',()=>{
@@ -207,10 +207,7 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
    return ok({success:true,hostname:'example.invalid',action:'membership_apply'});
   }});
  app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.message}));
- const server=app.listen(0,'127.0.0.1');
- await new Promise(resolve=>server.once('listening',resolve));
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port;
+ const origin=await withServer(t,app);
  const endpoint=origin+intake.APPLY;
  const options=await fetch(endpoint,{method:'OPTIONS',headers:{Origin:SITE}});
  assert.equal(options.status,204);
@@ -258,10 +255,8 @@ test('application review keeps its place when another reviewer clears earlier ap
   throttle:()=>pass,session:pass,requireMember:pass,requireAdmin:pass,urlencoded:express.urlencoded({extended:false}),
   config:()=>({review:true})});
  app.use((error,req,res,next)=>res.sendStatus(error.status||500));
- const server=app.listen(0,'127.0.0.1');
- await new Promise(resolve=>server.once('listening',resolve));
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const endpoint='http://127.0.0.1:'+server.address().port+'/api/hub/portal-applications';
+ const base=await withServer(t,app);
+ const endpoint=base+'/api/hub/portal-applications';
  const request=query=>fetch(endpoint+query);
  const lastNumber=({id})=>Number(id.slice(-12));
  const first=await (await request('')).json();
@@ -353,10 +348,7 @@ test('the first email verification relays a signed outcome without applicant det
  const noop=(_req,_res,next)=>next();
  intake.registerMembershipIntake(app,{pool,key:KEY,urlencoded:express.urlencoded({extended:false}),ensureDatabase:noop,
   throttle:()=>noop,session:noop,requireMember:noop,requireAdmin:noop,productionAnalytics:true,analyticsKey:KEY});
- const server=app.listen(0,'127.0.0.1');
- await require('node:events').once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port;
+ const origin=await withServer(t,app);
  const confirm=body=>fetch(origin+intake.CONFIRM,{method:'POST',body:new URLSearchParams({token:body})});
  const scenarios=[{email:'new@example.invalid',state:null,flag:'2'},{email:'blocked@example.invalid',state:'suppressed',flag:'1'},
   {email:'existing@example.invalid',state:'subscribed',flag:'1'}];
