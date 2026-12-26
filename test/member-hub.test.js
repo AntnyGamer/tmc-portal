@@ -272,6 +272,23 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(history.some(item=>item.kind==='event'&&item.title===event.title));
   assert.equal((await hub('profile','member')).body.history.length,0);
  });
+ await t.test('past events are ordered newest first while upcoming events remain chronological',async()=>{
+  const ids=[];
+  for(const offset of [48,24]){
+   const starts=new Date(Date.now()-offset*3600000).toISOString().slice(0,16);
+   const ends=new Date(Date.now()-(offset-1)*3600000).toISOString().slice(0,16);
+   const made=await hub('events','events','POST',{...event,title:'Past ordering '+offset,starts,ends});
+   assert.ok([200,201].includes(made.status));
+   ids.push(made.body.item.id);
+  }
+  const past=await hub('events?past=1&archived=1','events');
+  assert.equal(past.status,200);
+  assert.deepEqual(past.body.items.filter(item=>ids.includes(item.id)).map(item=>item.id),ids.slice().reverse());
+  const upcoming=await hub('events','events');
+  assert.equal(upcoming.status,200);
+  const times=upcoming.body.items.map(item=>Date.parse(item.starts_at));
+  assert.deepEqual(times,times.slice().sort((a,b)=>a-b));
+ });
  await t.test('event edits enforce participation restrictions only when applicable',async t=>{
   const made=await hub('events','events','POST',{...event,capacity:2});
   assert.equal(made.status,201);
