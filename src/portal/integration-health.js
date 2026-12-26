@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 
 function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Date.now}={}){
  let cache,pending,pendingData;
@@ -69,13 +70,13 @@ async function recordIntegrationHealth(pool,health){
     AND n.target_id=$1 AND n.reason='integration-'||state.incident AND n.read_at IS NULL
   ), notices AS (
    SELECT p.id AS person_id,'integration-'||state.incident AS reason
-   FROM state CROSS JOIN people p WHERE $2='Unavailable' AND state.failures=2 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
+   FROM state CROSS JOIN people p WHERE $2='Unavailable' AND state.failures=2 AND p.is_admin AND ${activeAccountSql('p')}
    UNION ALL
    SELECT p.id,'integration_cleared-'||state.incident
    FROM state JOIN hub_notices n ON n.kind='integration' AND n.target_id=$1 AND n.reason='integration-'||state.incident
    JOIN people p ON p.id=n.person_id
    WHERE state.recovered
-    AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL
+    AND p.is_admin AND ${activeAccountSql('p')}
   )
   INSERT INTO hub_notices(person_id,kind,target_id,reason)
    SELECT person_id,'integration',$1,reason FROM notices

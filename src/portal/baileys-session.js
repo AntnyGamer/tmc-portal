@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const express=require('express');
 const {problem}=require('./member-hub-common');
 const {withTransaction}=require('../data/transaction');
+const {lockBotAdminSession}=require('./bot-commands');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS baileys_settings (
@@ -308,8 +309,15 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
  }
  async function assertActor(actor){
   if(!actor?.sid||!actor.personId)throw problem('Please sign in again.',401);
-  const {rows}=await getPool().query('SELECT 1 FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()',[actor.personId,actor.version,actor.sid]);
-  if(!rows.length)throw problem('Administrator access required.',403);
+  await lockBotAdminSession(getPool(),actor);
+ }
+ function withAdminLease(actor,work){
+  return lock(async()=>{
+   await assertActor(actor);
+   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
+   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+   return work();
+  });
  }
  const manager={
   start(){if(!available)return;stopped=false;void lock(async()=>{await initDb();config=await readConfig();if(config.enabled)await connect(false);}).catch(()=>fail('Could not load connection settings.'));},
@@ -351,18 +359,12 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    await connect(true,phone?{phone,sid:actor.sid}:null);
    return manager.getStatus({actor});
   });},
-  disable(actor){return lock(async()=>{
-   await assertActor(actor);
-   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
-   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+  disable(actor){return withAdminLease(actor,async()=>{
    clearRetry();await lease.query('UPDATE baileys_settings SET enabled=FALSE WHERE singleton');
    config=await readConfig(lease);await release();status='disabled';lastError=null;
    return manager.getStatus();
   });},
-  forget(actor){return lock(async()=>{
-   await assertActor(actor);
-   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
-   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+  forget(actor){return withAdminLease(actor,async()=>{
    clearRetry();connected=0;config={...config,enabled:false};
    const current=sock;
    if(current){let timeout;try{await Promise.race([current.logout(),new Promise(resolve=>{timeout=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timeout);}}

@@ -1,7 +1,7 @@
 'use strict';
 const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
-const {UserRefreshClient,JWT}=require('google-auth-library');
+const {createGoogleOwnerClient,OWNER_EMAIL}=require('./google-auth');
 // Fixed existing spreadsheet. No caller can select a different file or Google URL.
 const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
 const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
@@ -12,30 +12,19 @@ function sheetRange(sheet,range){
  return "'" + escapedTitle + "'!" + range;
 }
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
- let client;
+ const ownerClient=createGoogleOwnerClient({
+  credentialJson,timeoutMs:10000,
+  allowServiceAccountScopes:['https://www.googleapis.com/auth/spreadsheets'],
+  verifyIdentity:async connected=>{
+   const identity=await connected.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
+   if(identity.data.email!==OWNER_EMAIL||identity.data.email_verified!==true)throw Error('Use the sheet owner account');
+  },
+  // Provider errors can contain credentials, request bodies and donor values.
+  onError:()=>failure('Donation log is unavailable. Ask an administrator to check its Google connection.')
+ });
  async function request(options){
   if(providedRequest)return providedRequest(options);
-  try{
-   if(!client){
-    const credentials=JSON.parse(credentialJson||'null');
-    const owner=credentials?.type==='authorized_user'&&typeof credentials.refresh_token==='string'&&typeof credentials.client_id==='string'&&typeof credentials.client_secret==='string';
-    const service=credentials?.type==='service_account'&&typeof credentials.client_email==='string'&&typeof credentials.private_key==='string';
-    if(!owner&&!service)throw Error('Missing Google authorization');
-    client=(async()=>{
-     const connected=owner?new UserRefreshClient({clientId:credentials.client_id,clientSecret:credentials.client_secret,refreshToken:credentials.refresh_token}):new JWT({email:credentials.client_email,key:credentials.private_key,scopes:['https://www.googleapis.com/auth/spreadsheets']});
-     if(owner){
-      const identity=await connected.request({url:'https://www.googleapis.com/oauth2/v3/userinfo',timeout:10000,retry:false});
-      if(identity.data.email!=='themoralcoalition@gmail.com'||identity.data.email_verified!==true)throw Error('Use the sheet owner account');
-     }
-     return connected;
-    })();
-   }
-   return await (await client).request({...options,timeout:10000,retry:false});
-  }catch{
-   client=null;
-   // Provider errors can contain credentials, request bodies and donor values.
-   throw failure('Donation log is unavailable. Ask an administrator to check its Google connection.');
-  }
+  return ownerClient.request(options);
  }
  // Most cells on sparse pages are empty. Their revision is identical for this
  // signing key, so avoid hundreds of repeated HMACs without caching sheet data.
@@ -98,6 +87,15 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const column=[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
   if(column>sheet.gridProperties.columnCount||Number(row)>sheet.gridProperties.rowCount)throw failure('Cell is outside the donation log.',400);
   if(start!==undefined&&(!Number.isSafeInteger(start)||start<1||start>sheet.gridProperties.rowCount||Number(row)<start||Number(row)>=start+PAGE_SIZE))throw failure('Invalid donation log page.',400);
+  if(sheet.sheetId===0&&sheet.gridProperties.columnCount>=11){
+   const registerHeader=(await cells(sheet,'H1'))[0]?.values?.[0]?.userEnteredValue?.stringValue;
+   if(registerHeader==='Register transaction ID'){
+    const linked=(await cells(sheet,'H'+row))[0]?.values?.[0]?.userEnteredValue?.stringValue;
+    if((Number(row)===1&&column>=8&&column<=11)||(linked&&(column===5||column===6||column>=8&&column<=11)))
+     throw failure('Register donation values are managed by the register.',409);
+    if(column===8)throw failure('Register transaction IDs are managed automatically.',409);
+   }
+  }
   const current=(await cells(sheet,address))[0]?.values?.[0]||{};
   if(revision(current.userEnteredValue)!==expected)throw failure('This cell changed. Refresh the log before saving again.',409);
   const range=sheetRange(sheet,address);
@@ -106,6 +104,44 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const saved=(await cells(sheet,address))[0]?.values?.[0]||{};
   return {ok:true,cell:cell(saved,address)};
  }
- return {read,update,checkAccess:metadata};
+ async function syncDonation(sale){
+  const {sheet}=await tab(0);
+  const headers=['First Name','Last Name','Email','Phone #','Donation','Donation Date','Should Contact?','Register transaction ID','Payment method','Register status','Fundraiser'];
+  if(sheet.gridProperties.columnCount<11)throw failure('Donation log register columns are unavailable.');
+  const rows=await cells(sheet,'A1:K'+sheet.gridProperties.rowCount);
+  const value=(r,c)=>r?.values?.[c]?.userEnteredValue?.stringValue||'';
+  if(headers.slice(0,7).some((h,i)=>value(rows[0],i)!==h))throw failure('Donation log headers changed.');
+  const extra=headers.slice(7),initialized=extra.every((h,i)=>value(rows[0],i+7)===h);
+  if(!initialized&&rows.some(r=>r?.values?.slice(7,11).some(c=>c.userEnteredValue)))throw failure('Donation log register columns are occupied.');
+  const matches=rows.map((r,i)=>value(r,7)===sale.id?i:-1).filter(i=>i>0);
+  if(matches.length>1)throw failure('Duplicate register donation IDs.');
+  const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
+  if(!matches.length&&!eligible)return;
+  if(!sale.paid_at)throw failure('Register donation has no payment date.');
+  const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
+  const serial=Math.round(Date.parse(date)/86400000)+25569;
+  if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
+  const amount=eligible?(sale.amount-sale.refunded)/100:0;
+  const status=sale.kind!=='donation'?'Corrected to purchase':sale.status;
+  const method={cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method];
+  const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
+  const update=(row,col,values)=>({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values:values.map(cell)}],fields:'userEnteredValue'}});
+  const requests=[];
+  if(!initialized)requests.push(update(0,7,extra));
+  if(matches.length){
+   requests.push(update(matches[0],4,[amount]),update(matches[0],8,[method,status,sale.title]));
+  }else{
+   // The metadata ID is unique within the spreadsheet. Creating it atomically
+   // with the row prevents a delayed or lost append response from duplicating it.
+   const metadataId=(crypto.createHash('sha256').update(sale.id).digest().readUInt32BE(0)&0x7fffffff)||1;
+   const donor=sale.donor||{};
+   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title].map(cell);
+   values[5].userEnteredFormat={numberFormat:{type:'DATE',pattern:'M/d/yyyy'}};
+   requests.push({createDeveloperMetadata:{developerMetadata:{metadataId,metadataKey:'tmc_register_donation',metadataValue:sale.id,visibility:'DOCUMENT',location:{spreadsheet:true}}}},
+    {appendCells:{sheetId:sheet.sheetId,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+  }
+  await request({url:BASE+':batchUpdate',method:'POST',data:{requests}});
+ }
+ return {read,update,syncDonation,checkAccess:metadata};
 }
 module.exports={createDonationSheet,SPREADSHEET_ID};

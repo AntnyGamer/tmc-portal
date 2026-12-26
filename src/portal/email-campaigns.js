@@ -1,4 +1,6 @@
 'use strict';
+const {readEditor}=require('./editor-client');
+const {UUID_INSENSITIVE:UUID}=require('./member-hub-common');
 const {httpError:bad}=require('../http-error');
 const {permissionSql}=require('./permissions');
 
@@ -31,7 +33,6 @@ const schema=`
   WHERE article IS NOT NULL AND status IN ('queued','finished');
 `;
 
-const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_RECIPIENTS=1000;
 const campaignEnabled=env=>productionMain(env)&&env.TMC_EMAIL_CAMPAIGNS_ENABLED==='true'&&
  Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM&&env.TMC_CAMPAIGN_POSTAL_ADDRESS&&/^whsec_[A-Za-z0-9+/]{22,128}={0,2}$/.test(env.TMC_RESEND_NEWSLETTER_WEBHOOK_SECRET??''));
@@ -127,9 +128,7 @@ function publishedArticleCheck(env,fetcher=fetch){
   try{
    if(env.TMC_WEBSITE_EDITOR_KEY?.length>=32){
     const query=new URLSearchParams({path:id,digest});
-    const service=await fetcher('http://127.0.0.1:4174/_manage/article-campaign?'+query,{
-     headers:{Authorization:'Bearer '+env.TMC_WEBSITE_EDITOR_KEY,'X-TMC-Actor':'0'},redirect:'error',signal:AbortSignal.timeout(2500)
-    });
+    const service=await readEditor(fetcher,env,'article-campaign?'+query,2500);
     if(service.ok){
      const data=await service.json();
      if(data.ready===true&&data.canonical===canonical){

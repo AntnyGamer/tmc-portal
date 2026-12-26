@@ -1,5 +1,5 @@
 'use strict';
-const {allowed,permissionSql,requirePermission}=require('./permissions');
+const {activeAccountSql,allowed,permissionSql,requirePermission}=require('./permissions');
 
 // The database is authoritative: announcement visibility and acknowledgments
 // are never inferred from client-side controls, Drive links, or the sign-in directory.
@@ -112,7 +112,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,safeId,recordAct
   ), queued AS (
    INSERT INTO portal_announcement_email_recipients(announcement_id,person_id,revision)
    SELECT item.id,p.id,item.revision FROM item JOIN people p ON
-    p.is_active=TRUE AND p.password_hash IS NOT NULL AND p.email_announcements_enabled=TRUE
+    ${activeAccountSql('p')} AND p.email_announcements_enabled=TRUE
     AND p.email_address IS NOT NULL
     AND (p.is_admin=TRUE OR item.audience='all' OR p.portal_type=item.audience)
   )
@@ -187,7 +187,7 @@ function registerPortalFeatures(app,{pool,session,requireMember,safeId,recordAct
   const id=safeId(req.params.id);if(!id)throw bad('Invalid announcement ID.');
   const {rows}=await pool.query(`SELECT a.title,a.requires_ack,p.id::text,p.name,p.portal_type,k.acknowledged_at
    FROM portal_announcements a
-   LEFT JOIN people p ON p.is_active=TRUE AND p.password_hash IS NOT NULL
+   LEFT JOIN people p ON ${activeAccountSql('p')}
     AND (p.is_admin=TRUE OR a.audience='all' OR p.portal_type=a.audience)
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='announcement'
     AND k.item_id=a.id::text AND k.revision=a.revision::text

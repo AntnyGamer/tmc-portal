@@ -1,7 +1,8 @@
 'use strict';
-const {allowed}=require('./permissions');
+const {activeAccountSql,allowed}=require('./permissions');
 const crypto = require('node:crypto');
-const qrcode = require('qrcode-generator');
+const {makeQR}=require('./qr');
+const {safeEqualText}=require('../process-utils');
 const {problem, requiredId, field, choice, amount, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
 
 const schema = `
@@ -93,9 +94,7 @@ function referralQR(link) {
  // QR byte mode at level M supports up to 2331 bytes. Keep sharing available
  // even if an unusually long configured application URL cannot be encoded.
  if(Buffer.byteLength(link)>2331)return null;
- const qr=qrcode(0,'M');
- qr.addData(link,'Byte');
- qr.make();
+ const qr=makeQR(link);
  const size=qr.getModuleCount();
  return Array.from({length:size},(_,row)=>Array.from({length:size},(_,col)=>qr.isDark(row,col)?'1':'0').join(''));
 }
@@ -130,11 +129,11 @@ function verifyCard(key, token, now = Date.now()) {
  if (!shortCodePattern.test(id || '') || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
   Number(expiration) <= Math.floor(now / 86400000) || !/^[\w-]{43}$/.test(signature || '') || extra.length) return null;
  const expected = cardSignature(key, [id,version,expiration].join('.'));
- if (!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(signature))) return null;
+ if (!safeEqualText(expected,signature)) return null;
  return {id, version:Number(version)};
 }
 
-const referralEligible = `p.is_active AND p.password_hash IS NOT NULL AND sponsor.is_active AND sponsor.password_hash IS NOT NULL
+const referralEligible = `${activeAccountSql('p')} AND ${activeAccountSql('sponsor')}
  AND (p.email_address IS NULL OR sponsor.email_address IS NULL OR lower(p.email_address)<>lower(sponsor.email_address))`;
 const rewardDate = "r.created_at+c.minimum_days*INTERVAL '24 hours'";
 const rewardReady = `COALESCE(c.reward<>'' AND r.status<>'rejected' AND ${referralEligible}
@@ -183,7 +182,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
    profileFor(pool,personId),
    pool.query(`SELECT p.name,to_char(p.member_since,'YYYY-MM-DD') AS member_since,p.other_label,p.portal_type,
     p.participation_mode,c.membership_id FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
-    WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[personId,req.user.version]),
+    WHERE p.id=$1 AND ${activeAccountSql('p')} AND p.credential_version=$2`,[personId,req.user.version]),
    contributionHistory(pool,personId,100)
   ]);
   if (!person) throw problem('Please sign in again.',401);
@@ -240,7 +239,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
   const {rows:[person]} = await pool.query(`SELECT p.name,p.credential_version,to_char(p.member_since,'YYYY-MM-DD') AS member_since,c.membership_id,
    CASE WHEN p.portal_type='leadership' THEN 'Leadership' ELSE COALESCE(p.other_label,'member') END AS category
    FROM people p LEFT JOIN hub_member_codes c ON c.person_id=p.id
-   WHERE p.id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=$2`,[req.user.personId,req.user.version]);
+   WHERE p.id=$1 AND ${activeAccountSql('p')} AND p.credential_version=$2`,[req.user.personId,req.user.version]);
   if (!person) throw problem('Please sign in again.',401);
   if (person.category==='volunteer') throw problem('Membership cards are available only to members and leadership.',403);
    const codes = person.membership_id ? person : await codesFor(pool,req.user.personId);
@@ -254,7 +253,7 @@ function registerMemberProfile(app, {pool, session, requireMember, requireAdmin,
   const card = verifyCard(signingKey,req.query.card);
   if (!card) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   const {rowCount} = await pool.query(`SELECT 1 FROM hub_member_codes h JOIN people p ON p.id=h.person_id
-   WHERE h.membership_id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL
+   WHERE h.membership_id=$1 AND p.credential_version=$2 AND ${activeAccountSql('p')}
     AND p.other_label IS DISTINCT FROM 'volunteer'`,[card.id,card.version]);
   if (!rowCount) return res.status(404).type('text').send('This TMC membership card is invalid or expired.');
   res.type('text').send('Verified active TMC membership.\nMembership ID: ' + card.id);

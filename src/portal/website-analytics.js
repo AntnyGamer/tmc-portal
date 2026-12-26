@@ -1,6 +1,6 @@
 'use strict';
 
-const {JWT}=require('google-auth-library');
+const {parseServiceAccount,createServiceAccountClient}=require('../data/google-auth');
 const {productionMain}=require('./deployment-env');
 const DAY=86400_000;
 const MAX_RANGE_DAYS=366;
@@ -29,9 +29,7 @@ function reportDates({from,through}){
 function clientFor(env){
  if(!productionMain(env)||!/^\d{3,20}$/.test(env.TMC_GA4_PROPERTY_ID??'')||!env.TMC_GA4_SERVICE_ACCOUNT_JSON)return null;
  try{
-  const credential=JSON.parse(env.TMC_GA4_SERVICE_ACCOUNT_JSON);
-  if(credential.type!=='service_account'||!credential.client_email||!credential.private_key)return null;
-  return new JWT({email:credential.client_email,key:credential.private_key,scopes:['https://www.googleapis.com/auth/analytics.readonly']});
+  return createServiceAccountClient(parseServiceAccount(env.TMC_GA4_SERVICE_ACCOUNT_JSON),['https://www.googleapis.com/auth/analytics.readonly']);
  }catch{return null;}
 }
 function cleanRows(report){
@@ -79,6 +77,8 @@ function filterCityPrivacy(rows){
 }
 function reportJobs(dateRanges){
  const current=[dateRanges[0]];
+ const traffic=['sessions','activeUsers','engagementRate'];
+ const visitors=['sessions','activeUsers'];
  const make=(metrics,dimensions=[],ranges=current,limit='15',extra={})=>({
   dateRanges:ranges,
   dimensions:dimensions.map(name=>({name})),
@@ -87,23 +87,26 @@ function reportJobs(dateRanges){
   ...(dimensions.length&&!extra.orderBys?{orderBys:[{metric:{metricName:metrics[0]},desc:true}]}:{}),
   ...extra
  });
+ const ranked=(name,dimensions,metrics=traffic,limit='15',exclude=EMPTY_VALUES)=>[
+  name,make(metrics,dimensions,current,limit,{dimensionFilter:notIn(dimensions[0],exclude)})
+ ];
  return [
   ['summary',make(summaryMetrics,[],dateRanges)],
   ['daily',make(['activeUsers','sessions','screenPageViews','newUsers'],['date'],current,'400',{orderBys:[{dimension:{dimensionName:'date'}}]})],
-  ['newVsReturning',make(['activeUsers','sessions','screenPageViews','engagementRate','userEngagementDuration'],['newVsReturning'],current,'5',{dimensionFilter:notIn('newVsReturning',EMPTY_VALUES)})],
+  ranked('newVsReturning',['newVsReturning'],['activeUsers','sessions','screenPageViews','engagementRate','userEngagementDuration'],'5'),
   ['conversions',make(['eventCount'],['eventName'],dateRanges,'10',{dimensionFilter:inList('eventName',conversionEvents)})],
-  ['channels',make(['sessions','activeUsers','engagementRate'],['sessionDefaultChannelGroup'],current,'15',{dimensionFilter:notIn('sessionDefaultChannelGroup',EMPTY_VALUES)})],
-  ['pages',make(['screenPageViews','activeUsers','userEngagementDuration'],['pagePath'],current,'20',{dimensionFilter:notIn('pagePath',EMPTY_VALUES)})],
-  ['landingPages',make(['sessions','activeUsers','engagementRate','userEngagementDuration'],['landingPage'],current,'20',{dimensionFilter:notIn('landingPage',EMPTY_VALUES)})],
-  ['sources',make(['sessions','activeUsers','engagementRate'],['sessionSourceMedium'],current,'20',{dimensionFilter:notIn('sessionSourceMedium',EMPTY_VALUES)})],
-  ['referrals',make(['sessions','activeUsers'],['pageReferrer'],current,'20',{dimensionFilter:notIn('pageReferrer',EMPTY_VALUES)})],
-  ['campaigns',make(['sessions','activeUsers','engagementRate'],['sessionCampaignName'],current,'15',{dimensionFilter:notIn('sessionCampaignName',NON_CAMPAIGN_VALUES)})],
-  ['countries',make(['sessions','activeUsers'],['country'],current,'20',{dimensionFilter:notIn('country',EMPTY_VALUES)})],
-  ['regions',make(['sessions','activeUsers'],['region','country'],current,'20',{dimensionFilter:notIn('region',EMPTY_VALUES)})],
-  ['cities',make(['sessions','activeUsers'],['city','region','country'],current,'20',{dimensionFilter:notIn('city',EMPTY_VALUES)})],
-  ['devices',make(['sessions','activeUsers','engagementRate'],['deviceCategory'],current,'10',{dimensionFilter:notIn('deviceCategory',EMPTY_VALUES)})],
-  ['browsers',make(['sessions','activeUsers'],['browser'],current,'15',{dimensionFilter:notIn('browser',EMPTY_VALUES)})],
-  ['systems',make(['sessions','activeUsers'],['operatingSystem'],current,'15',{dimensionFilter:notIn('operatingSystem',EMPTY_VALUES)})],
+  ranked('channels',['sessionDefaultChannelGroup']),
+  ranked('pages',['pagePath'],['screenPageViews','activeUsers','userEngagementDuration'],'20'),
+  ranked('landingPages',['landingPage'],[...traffic,'userEngagementDuration'],'20'),
+  ranked('sources',['sessionSourceMedium'],traffic,'20'),
+  ranked('referrals',['pageReferrer'],visitors,'20'),
+  ranked('campaigns',['sessionCampaignName'],traffic,'15',NON_CAMPAIGN_VALUES),
+  ranked('countries',['country'],visitors,'20'),
+  ranked('regions',['region','country'],visitors,'20'),
+  ranked('cities',['city','region','country'],visitors,'20'),
+  ranked('devices',['deviceCategory'],traffic,'10'),
+  ranked('browsers',['browser'],visitors),
+  ranked('systems',['operatingSystem'],visitors),
   ['channelConversions',make(['eventCount'],['sessionDefaultChannelGroup','eventName'],current,'40',{dimensionFilter:inList('eventName',conversionEvents)})],
   ['campaignConversions',make(['eventCount'],['sessionCampaignName','eventName'],current,'40',{dimensionFilter:{andGroup:{expressions:[inList('eventName',conversionEvents),notIn('sessionCampaignName',NON_CAMPAIGN_VALUES)]}}})],
   ['weekdays',make(['sessions','activeUsers'],['dayOfWeekName'],current,'7')]

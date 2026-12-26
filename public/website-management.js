@@ -4,22 +4,202 @@ const panel=$('websiteManagementPanel');
 if(!panel)return;
 
 const base='/api/website-management/';
-const make=(tag,text)=>Object.assign(document.createElement(tag),text===undefined?{}:{textContent:text});
+// These templates contain only static labels and markup. Server data is rendered as text.
+function buildWebsitePanel(){
+ const tabs=[['overview','Overview'],['campaigns','Email campaigns'],['analytics','Analytics'],
+  ['automations','Automations'],['seo','SEO and links'],['redirects','URL redirects']];
+ const tools=[['','Website editor'],['?tool=articles','Blog articles'],['?tool=forms','Form submissions']];
+ const recordTable=(id,title,columns)=>`<div class="website-table-wrap">
+  <table class="website-record-table" role="table" aria-label="${title}">
+   <thead><tr>${columns.map(column=>'<th>'+column+'</th>').join('')}</tr></thead><tbody id="${id}"></tbody>
+  </table></div>`;
+ panel.innerHTML=`
+  <div class="dialog-heading"><h2 id="websiteManagementTitle">Website management</h2></div>
+  <label class="website-section-picker">Website section<select id="websiteSection"></select></label>
+  <nav class="hub-tools website-tabs" aria-label="Website management sections">
+   ${tabs.map(([key,title])=>`<a class="small-btn hub-view-button" href="/website-management${key==='overview'?'':'#'+key}" data-website-tab="${key}">${title}</a>`).join('')}
+  </nav>
+ <section id="overview" data-website-section aria-labelledby="website-overview-title">
+  <h3 id="website-overview-title" tabindex="-1">Overview</h3>
+  <div class="hub-tool-grid">
+   ${tools.map(([query,title])=>`<a class="hub-tool-card" href="/api/website/${query}"><span class="hub-tool-copy"><strong>${title}</strong></span></a>`).join('')}
+  </div>
+  <p id="website-overview-status" class="muted" role="status"></p>
+ </section>
+ <section id="campaigns" data-website-section aria-labelledby="website-campaigns-title" hidden>
+  <h3 id="website-campaigns-title" tabindex="-1">Email campaigns</h3>
+  <p id="campaign-status" class="muted" role="status"></p>
+  <div id="campaign-directory"><div class="hub-tools website-actions"><button class="primary" type="button" id="new">New campaign</button></div>${recordTable('campaign-list','Email campaigns',['Subject', 'Status', 'Schedule', 'Delivery', 'Actions'])}<p id="campaign-empty" class="portal-empty-state" hidden>No campaigns yet.</p></div>
+  <form id="compose" class="hub-form" hidden>
+   <header class="campaign-composer-heading">
+    <button type="button" id="campaign-back" class="text-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg> Back to campaigns</button>
+    <h4 id="compose-title" tabindex="-1">New campaign</h4>
+   </header>
+   <p id="campaign-article" class="campaign-article-note" hidden></p>
+   <div class="campaign-workspace">
+    <section class="campaign-message" aria-labelledby="campaign-message-heading">
+     <h4 id="campaign-message-heading">Message</h4>
+     <label>Subject <input id="subject" maxlength="150" required></label>
+     <div id="blocks"></div>
+     <button class="small-btn campaign-add-block" type="button" id="block-add"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add block</button>
+    </section>
+    <div class="campaign-settings">
+     <fieldset class="campaign-settings-card">
+      <legend>Recipients</legend>
+      <label>Send to <select id="selection"><option value="all">All matching recipients</option><option value="selected">Individually selected recipients</option></select></label>
+      <label class="hub-check"><input type="checkbox" id="include-non-subscribers"> Include contacts who are not newsletter subscribers</label>
+      <details id="campaign-filters" class="hub-details campaign-filters">
+       <summary>Recipient filters</summary>
+       <div class="campaign-filter-fields">
+        <label>Membership status <select id="member"><option value="">Any</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="no_account">No activated portal account</option></select></label>
+        <label>Role <input id="role" maxlength="100" placeholder="Exact portal role"></label>
+        <label>Participation <select id="participation"><option value="">Any</option><option value="in_person">In person</option><option value="remote">Remote</option></select></label>
+       </div>
+      </details>
+      <div class="campaign-recipient-search"><label for="audience-query">Search recipients</label><span class="search-input-wrap"><input type="search" id="audience-query" maxlength="254" placeholder=" "><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></span></div>
+      <div class="campaign-recipient-actions"><button class="small-btn" type="button" id="audience-load">Check recipients</button><p id="audience-count" class="muted" role="status"></p></div>
+      <div id="audience-list"></div>
+      <button class="small-btn" type="button" id="audience-more" hidden>More recipients</button>
+     </fieldset>
+     <fieldset class="campaign-settings-card">
+      <legend>Delivery</legend>
+      <label>Scheduled time (optional) <input type="datetime-local" id="schedule" aria-describedby="time-zone"></label>
+      <p id="time-zone" class="muted"></p>
+     </fieldset>
+    </div>
+   </div>
+   <footer class="campaign-composer-footer">
+    <p id="compose-status" class="muted" role="status"></p>
+    <div class="campaign-submit-actions">
+     <button class="small-btn" type="submit">Save draft</button>
+     <button class="small-btn" type="button" id="preview">Preview</button>
+     <button class="small-btn" type="button" id="test-email">Send myself a test</button>
+     <button class="primary" type="button" id="confirm-open">Review &amp; send</button>
+    </div>
+   </footer>
+  </form>
+ <details id="subscribers" class="hub-details website-subscribers">
+  <summary>Newsletter subscriptions</summary>
+  <form id="subscriber-filters" class="hub-form hub-fields website-fields">
+   <div class="website-field"><label for="subscriber-query">Search email</label><span class="search-input-wrap"><input type="search" id="subscriber-query" name="q" maxlength="254" placeholder=" "><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></span></div>
+   <label>Status <select name="status"><option value="">All</option><option value="subscribed">Subscribed</option><option value="unsubscribed">Unsubscribed</option><option value="suppressed">Suppressed</option></select></label>
+   <label>Sort <select name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="email">Email address</option></select></label>
+   <button class="primary" type="submit">Filter</button><a class="small-btn" id="subscriber-export" href="/api/website-management/subscribers/export">Export CSV</a>
+  </form>
+  <p id="subscriber-status" class="muted" role="status"></p>
+  ${recordTable('subscriber-list','Newsletter subscribers',['Email', 'Status', 'Source', 'Recorded'])}<p id="subscriber-empty" class="portal-empty-state" hidden>No matching subscribers.</p>
+  <div class="hub-tools website-actions"><button class="small-btn" id="subscriber-prev" type="button" disabled>Previous</button><button class="small-btn" id="subscriber-next" type="button" disabled>Next</button></div>
+ </details>
+ </section>
+ <section id="analytics" data-website-section aria-labelledby="website-analytics-title" hidden>
+  <div class="website-section-heading">
+   <h3 id="website-analytics-title" tabindex="-1">Website analytics</h3>
+   <div id="analytics-realtime" class="analytics-realtime" aria-live="polite" hidden>
+    <span id="analytics-realtime-text" class="website-status-badge analytics-realtime-badge">Active now: —</span>
+    <button class="small-btn icon-control" id="analytics-realtime-refresh" type="button" aria-label="Refresh real-time visitors" title="Refresh real-time visitors"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
+   </div>
+  </div>
+  <form id="analytics-range" class="hub-form website-fields analytics-toolbar">
+   <label>Period <select id="analytics-period"><option value="yesterday">Yesterday</option><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="28" selected>Last 28 days</option><option value="30">Last 30 days</option><option value="this-month">This month</option><option value="last-month">Last month</option><option value="90">Last 90 days</option><option value="ytd">Year to date</option><option value="custom">Custom dates</option></select></label>
+   <label>From <input type="date" name="from" required></label>
+   <label>Through <input type="date" name="through" required></label>
+   <div class="analytics-toolbar-actions">
+    <button class="primary" type="submit">Update report</button>
+    <button class="small-btn" id="analytics-export" type="button" disabled>Export CSV</button>
+   </div>
+  </form>
+  <p id="analytics-status" class="muted" role="status"></p>
+  <div id="analytics-report"></div>
+ </section>
+ <section id="seo" data-website-section aria-labelledby="website-seo-title" hidden>
+  <h3 id="website-seo-title" tabindex="-1">SEO and links</h3>
+  <div class="hub-tools website-actions"><button class="small-btn icon-control" type="button" id="seo-load" aria-label="Refresh metadata" title="Refresh metadata"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button><a class="small-btn" href="https://www.themoralcoalition.org/sitemap.xml">Public sitemap</a>
+   <button class="small-btn" type="button" id="scan-start">Start link scan</button></div>
+  <p id="seo-status" class="muted" role="status"></p><div id="seo-report"></div>
+  <div id="scan-output"></div>
+ </section>
+ <section id="redirects" data-website-section aria-labelledby="website-redirects-title" hidden>
+  <h3 id="website-redirects-title" tabindex="-1">URL redirects</h3>
+  <p id="redirect-status" class="muted" role="status"></p>
+  <div class="hub-fields website-fields website-redirect-toolbar"><button class="small-btn icon-control" id="redirect-load" type="button" aria-label="Refresh redirects" title="Refresh redirects"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
+   <label>Type <select id="redirect-filter"><option value="">All</option><option value="automatic">Automatic</option><option value="manual">Manual</option></select></label>
+   <button class="small-btn" type="button" id="redirect-export" disabled>Export JSON</button>
+  </div>
+  ${recordTable('redirect-list','URL redirects',['From', 'To', 'Type', 'Actions'])}<p id="redirect-empty" class="portal-empty-state" hidden>No matching redirects.</p>
+  <details id="redirect-editor" class="resources-admin"><summary>Add or edit redirect</summary>
+  <form id="redirect-form" class="hub-form hub-fields website-fields">
+   <label>Old path <input required maxlength="180" name="source" placeholder="/old-page"></label>
+   <label>Published destination <select name="target" required></select></label>
+   <label>Response <select name="status"><option value="301">301 Permanent</option><option value="302">302 Temporary</option><option value="307">307 Temporary</option><option value="308">308 Permanent</option></select></label>
+   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Cancel</button>
+  </form></details>
+ </section>
+ <section id="automations" data-website-section aria-labelledby="website-automations-title" hidden>
+  <div class="website-section-heading">
+   <h3 id="website-automations-title" tabindex="-1">Automations</h3>
+   <button class="small-btn icon-control" type="button" id="automation-load" aria-label="Refresh automations" title="Refresh automations"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
+  </div>
+  <p id="automation-status" class="muted" role="status"></p>
+  <h4>Built-in automations</h4>
+  ${recordTable('builtin-list','Built-in automations',['Name', 'Trigger', 'Action', 'Status', 'Settings'])}
+  <form id="builtin-form" class="hub-form" hidden>
+   <h4 id="builtin-title" tabindex="-1"></h4>
+   <div id="builtin-controls" class="hub-form"></div>
+   <p id="builtin-status" role="status" class="muted"></p>
+   <div class="hub-tools website-actions">
+    <button class="primary" type="submit">Save changes</button>
+    <button class="small-btn" id="builtin-preview" type="button">Preview email</button>
+    <button class="small-btn" id="builtin-restore" type="button">Restore defaults</button>
+    <button class="small-btn" id="builtin-cancel" type="button">Cancel</button>
+   </div>
+  </form>
+  <div id="custom-automations" hidden>
+  <h4>Custom automations</h4>
+  ${recordTable('automation-rules','Custom automation rules',['Name', 'Trigger', 'Action', 'Status', 'Actions'])}
+  <p id="automation-empty" class="portal-empty-state" hidden>No custom automations yet.</p>
+  <details id="automation-editor" class="resources-admin"><summary id="automation-title">New automation</summary>
+  <form id="automation-form" class="hub-form">
+   <div class="hub-fields website-fields">
+    <label>Name <input maxlength="100" required name="name"></label><label>Trigger <select name="event" required></select></label>
+    <label>Action <select name="action"><option value="portal">Portal notification</option><option value="email">Administrator email</option></select></label>
+    <label>Send to <select name="audience"><option value="admins">Administrators</option><option value="member">Affected member</option></select></label>
+    <label>Delay (minutes) <input name="delayMinutes" type="number" value="0" min="0" max="43200" required></label>
+   </div>
+   <label>Message <textarea name="content" maxlength="1000" required></textarea></label>
+   <label class="hub-check"><input type="checkbox" name="enabled"><span>Enable this rule when saved</span></label>
+   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">Cancel</button></div>
+  </form></details>
+  <details class="resources-admin"><summary>Recent executions</summary><div id="automation-history"></div></details>
+  </div>
+ </section>
+  <dialog id="campaign-dialog" class="modal website-campaign-dialog" aria-labelledby="dialog-title">
+   <div class="dialog-heading"><h2 id="dialog-title"></h2></div><div id="dialog-content"></div>
+   <form method="dialog" class="hub-tools"><button type="submit" class="small-btn" autofocus>Close</button></form>
+  </dialog>
+ `;
+}
+buildWebsitePanel();
+
 const date=value=>value?dateTimeString(value):'—';
 const scheduleFormatter=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
 const schedulingZone=Intl.DateTimeFormat(undefined,{timeZoneName:'longGeneric'}).formatToParts().find(part=>part.type==='timeZoneName')?.value;
 const pill=value=>{
  const text=value.replaceAll('_',' ');
- const element=make('span',text[0].toUpperCase()+text.slice(1));
- element.className='hub-event-badge website-status-badge';
- return element;
+ return el('span',{className:'hub-event-badge website-status-badge'},text[0].toUpperCase()+text.slice(1));
 };
 function button(text,handler){
- const element=make('button',text);
- element.type='button';
- element.className='small-btn';
+ const element=el('button',{type:'button',className:'small-btn'},text);
  element.addEventListener('click',handler);
  return element;
+}
+function renderTable(listId,emptyId,items,cells){
+ const list=$(listId);
+ list.replaceChildren();
+ if(emptyId){
+  list.closest('.website-table-wrap').hidden=!items.length;
+  $(emptyId).hidden=Boolean(items.length);
+ }
+ for(const item of items)row(list,cells(item));
 }
 function row(target,values){
  const element=target.insertRow();
@@ -28,8 +208,7 @@ function row(target,values){
  for(const [index,value] of values.entries()){
   const cell=element.insertCell();
   if(stacked&&index){
-   const label=make('span',table.tHead.rows[0].cells[index].textContent);
-   label.className='website-cell-label';
+   const label=el('span',{className:'website-cell-label'},table.tHead.rows[0].cells[index].textContent);
    label.setAttribute('aria-hidden','true');
    cell.append(label);
   }
@@ -37,31 +216,33 @@ function row(target,values){
  }
  return element;
 }
-function emptyState(text){
- const message=make('p',text);
- message.className='portal-empty-state';
- return message;
-}
-const jsonRequest=(url,body)=>api(url,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
+const emptyState=text=>el('p',{className:'portal-empty-state'},text);
+const jsonRequest=(url,body)=>body===undefined?api(url):apiJson(url,'POST',body);
 const request=(path,body)=>jsonRequest(base+path,body);
 const editor=(path,body)=>jsonRequest('/api/website/'+path,body);
-function action(status,work){
+function action(status,work,{campaign=false}={}){
  return async event=>{
   event?.preventDefault();
-  const trigger=event?.currentTarget;
-  if(trigger?.getAttribute('aria-busy')==='true')return;
-  trigger?.setAttribute('aria-busy','true');
-  const version=sessionVersion;
+  const trigger=event?.currentTarget,version=sessionVersion,generation=composerGeneration;
+  const active=()=>version===sessionVersion&&(!campaign||generation===composerGeneration);
+  if(campaign?composerBusy:trigger?.getAttribute('aria-busy')==='true')return;
+  if(campaign){composerBusy=true;updateComposerActions();}
+  else trigger?.setAttribute('aria-busy','true');
   const feedback=$(status);
   feedback.textContent='Loading…';
-  try{await work(event);}
-  catch(error){if(version===sessionVersion)feedback.textContent=error.message;}
+  try{await work(campaign?active:event);}
+  catch(error){if(active())feedback.textContent=error.message;}
   finally{
-   trigger?.removeAttribute('aria-busy');
-   if(version===sessionVersion&&feedback.textContent==='Loading…')feedback.textContent='';
+   if(!campaign)trigger?.removeAttribute('aria-busy');
+   if(active()){
+    if(campaign){composerBusy=false;updateComposerActions();}
+    if(feedback.textContent==='Loading…')feedback.textContent='';
+   }
   }
  };
 }
+const campaignAction=work=>action('compose-status',work,{campaign:true});
+
 
 const chosen=new Set();
 let audienceGeneration=0, composerGeneration=0, composerBusy=false, queuePending=false;
@@ -89,22 +270,21 @@ function blockAction(name,label,path,handler){
 }
 function addBlock(initial={type:'text',text:'',url:''},focus=false){
  if($('blocks').children.length>=20)return;
- const wrapper=make('div');
- wrapper.className='website-campaign-block';
- const kind=make('select');
+ const wrapper=el('div',{className:'website-campaign-block'});
+ const kind=el('select');
  kind.setAttribute('aria-label','Block format');
  for(const [type,label] of Object.entries(blockTypes))kind.add(new Option(label,type));
  kind.value=initial.type;
- const content=make('textarea');
+ const content=el('textarea');
  content.value=initial.text;
  content.required=true;
- const url=make('input');
+ const url=el('input');
  url.type='url';
  url.maxLength=1000;
  url.value=initial.url||'';
- const urlLabel=make('label','HTTPS address ');
+ const urlLabel=el('label',{},'HTTPS address ');
  urlLabel.append(url);
- const contentLabel=make('label');
+ const contentLabel=el('label');
  contentLabel.append(content);
  const adjust=()=>{
   wrapper.dataset.type=kind.value;
@@ -120,10 +300,8 @@ function addBlock(initial={type:'text',text:'',url:''},focus=false){
  };
  kind.addEventListener('change',adjust);
  adjust();
- const toolbar=make('div');
- toolbar.className='campaign-block-toolbar';
- const actions=make('div');
- actions.className='campaign-block-actions';
+ const toolbar=el('div',{className:'campaign-block-toolbar'});
+ const actions=el('div',{className:'campaign-block-actions'});
  const move=(direction)=>{
   const sibling=direction==='up'?wrapper.previousElementSibling:wrapper.nextElementSibling;
   if(!sibling)return;
@@ -178,25 +356,6 @@ function updateComposerActions(){
  for(const control of [$('campaign-back'),$('compose').querySelector('button[type="submit"]'),$('preview')])control.disabled=composerBusy;
  for(const id of ['test-email','confirm-open'])$(id).disabled=composerBusy||!deliveryEnabled;
 }
-function campaignAction(work){
- return async event=>{
-  event?.preventDefault();
-  if(composerBusy)return;
-  const generation=composerGeneration,version=sessionVersion;
-  const active=()=>generation===composerGeneration&&version===sessionVersion;
-  composerBusy=true;
-  updateComposerActions();
-  const feedback=$('compose-status');
-  feedback.textContent='Loading…';
-  try{await work(active);}
-  catch(error){if(active())feedback.textContent=error.message;}
-  finally{if(active()){
-   composerBusy=false;
-   updateComposerActions();
-   if(feedback.textContent==='Loading…')feedback.textContent='';
-  }}
- };
-}
 function edit(item=null){
  composerGeneration++;
  composerBusy=false;
@@ -244,13 +403,8 @@ async function campaigns(){
  deliveryEnabled=data.enabled;
  $('campaign-status').textContent=data.enabled?'':'Delivery is unavailable. You can still prepare and preview campaigns.';
  updateComposerActions();
- const list=$('campaign-list');
- list.replaceChildren();
- list.closest('.website-table-wrap').hidden=!data.rows.length;
- $('campaign-empty').hidden=Boolean(data.rows.length);
- for(const item of data.rows){
-  const actions=make('div');
-  actions.className='hub-tools';
+ renderTable('campaign-list','campaign-empty',data.rows,item=>{
+  const actions=el('div',{className:'hub-tools'});
   actions.append(button(item.status==='draft'?'Edit':'Preview',action('campaign-status',async()=>{
    const generation=composerGeneration,version=sessionVersion;
    const saved=await request('campaigns/'+item.id);
@@ -265,8 +419,8 @@ async function campaigns(){
   const details=stats.recipients?[`${stats.recipients} recipients`,`${stats.accepted} accepted`,`${stats.delivered} delivered`,
    `${stats.bounced} bounced`,`${stats.failed} failed`,`${stats.skipped} skipped`,`${stats.attention} need review`,
    ...(data.tracking?[`${stats.opened} opened`,`${stats.clicked} clicked`]:[])].join(' · '):'—';
-  row(list,[item.subject,pill(item.status),date(item.scheduled_at),details,actions]);
- }
+  return [item.subject,pill(item.status),date(item.scheduled_at),details,actions];
+ });
 }
 function updateRecipientCount(){
  const parts=[];
@@ -298,9 +452,8 @@ async function recipients(append){
   if(!append)list.replaceChildren();
   audienceResult=result;
   for(const email of result.emails){
-   const label=make('label');
-   label.className='hub-check';
-   const input=make('input');
+   const label=el('label',{className:'hub-check'});
+   const input=el('input');
    input.type='checkbox';
    input.checked=chosen.has(email);
    input.addEventListener('change',()=>{
@@ -308,7 +461,7 @@ async function recipients(append){
     if(input.checked)chosen.add(email);else chosen.delete(email);
     updateRecipientCount();
    });
-   label.append(input,make('span',email));
+   label.append(input,el('span',{},email));
    list.append(label);
   }
   audienceAfter=result.next;
@@ -326,7 +479,7 @@ async function preview(item){
  showPreview(await request('campaigns/preview',item));
 }
 function showPreview(result){
- const frame=make('iframe');
+ const frame=el('iframe');
  frame.title='Email preview';
  frame.className='website-email-preview';
  frame.src='/website-management/campaign-preview';
@@ -354,16 +507,15 @@ async function confirmation(active){
  if(!active())return;
  if(draftState()!==snapshot)throw Error('The campaign changed. Review it again before sending.');
  if(!info.count||info.count>info.limit)throw Error('Choose between one and '+info.limit+' recipients.');
- const details=make('div');
- details.className='hub-form';
+ const details=el('div',{className:'hub-form'});
  const when=scheduled?'on '+scheduleFormatter.format(new Date(scheduled))+(schedulingZone?' ('+schedulingZone+')':''):'now';
- details.append(make('p',`Send “${subject}” to ${info.count} eligible recipients ${when}?`));
- if(article)details.append(make('p','Delivery waits until the selected article is public.'));
- const label=make('label','Enter the recipient count to confirm ');
- const count=make('input');
+ details.append(el('p',{},`Send “${subject}” to ${info.count} eligible recipients ${when}?`));
+ if(article)details.append(el('p',{},'Delivery waits until the selected article is public.'));
+ const label=el('label',{},'Enter the recipient count to confirm ');
+ const count=el('input');
  count.inputMode='numeric';
  label.append(count);
- const status=make('p');
+ const status=el('p');
  status.id='confirm-status';
  status.setAttribute('role','status');
  const submit=button('Confirm campaign',action('confirm-status',async()=>{
@@ -394,25 +546,17 @@ async function subscribers(){
  const parameters=new URLSearchParams(new FormData($('subscriber-filters')));
  $('subscriber-export').href=base+'subscribers/export?'+parameters;
  const data=await request('subscribers?'+parameters+'&offset='+subscriberOffset);
- const list=$('subscriber-list');
- list.replaceChildren();
  $('subscriber-prev').hidden=$('subscriber-prev').disabled=subscriberOffset===0;
  $('subscriber-next').hidden=$('subscriber-next').disabled=!data.more;
  const count=data.rows.length;
  $('subscriber-status').textContent=count===0?'':subscriberOffset===0&&!data.more?
   count+(count===1?' matching subscription record':' matching subscription records'):
   'Showing '+(subscriberOffset+1)+'–'+(subscriberOffset+count);
- list.closest('.website-table-wrap').hidden=!data.rows.length;
- $('subscriber-empty').hidden=Boolean(data.rows.length);
- for(const item of data.rows){
-  row(list,[item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)]);
- }
+ renderTable('subscriber-list','subscriber-empty',data.rows,item=>[
+  item.email,pill(item.status),item.source.replaceAll('_',' '),date(item.recorded_at)
+ ]);
 }
 
-const reportLabels={pages:'Top pages',landingPages:'Landing pages',channels:'Channels',sources:'Sources & medium',referrals:'Referrals',
- campaigns:'Traffic campaigns',countries:'Countries',regions:'Regions',cities:'Cities',devices:'Devices',browsers:'Browsers',
- systems:'Operating systems',daily:'Daily trend',newVsReturning:'New vs returning',conversions:'Website outcomes',
- channelConversions:'Channel conversions',campaignConversions:'Campaign conversions',weekdays:'Activity by weekday'};
 const conversionLabels={membership_application_completed:'Membership applications',newsletter_subscription_confirmed:'Newsletter confirmations'};
 const WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const SVG_NS='http://www.w3.org/2000/svg';
@@ -496,39 +640,27 @@ function summarizeConversions(report,dimensionIndex=0){
  return totals;
 }
 function reportTable(title,columns,values,thresholded){
- const section=make('article');
- section.append(make('h4',title));
- if(thresholded)section.append(make('p','Google applied data thresholds to this report.'));
+ const section=el('article');
+ section.append(el('h4',{},title));
+ if(thresholded)section.append(el('p',{},'Google applied data thresholds to this report.'));
  if(!values.length){section.append(emptyState('No rows returned for this period.'));return section;}
- const scroll=make('div');
- scroll.className='website-table-wrap';
- const table=make('table');
- table.className='website-record-table';
- table.setAttribute('role','table');
- table.setAttribute('aria-label',title);
- const head=table.createTHead().insertRow();
- for(const name of columns)head.append(make('th',name));
- const body=table.createTBody();
+ const {scroll,body}=createDataTable(columns.map(name=>[name,false]),title);
  for(const valuesRow of values)row(body,valuesRow);
- scroll.append(table);
  section.append(scroll);
  return section;
 }
 function appendDelta(container,delta){
- if(!delta){container.append(make('span','—'));return;}
- const badge=make('span',delta.text);
- badge.className='analytics-delta '+delta.cls;
+ if(!delta){container.append(el('span',{},'—'));return;}
+ const badge=el('span',{className:'analytics-delta '+delta.cls},delta.text);
  if(delta.title)badge.title=delta.title;
  container.append(badge);
 }
 function analyticsPanel(title,note=''){
- const section=make('section');
- section.className='analytics-panel';
- const header=make('div');
- header.className='analytics-panel-header';
- header.append(make('h4',title));
+ const section=el('section',{className:'analytics-panel'});
+ const header=el('div',{className:'analytics-panel-header'});
+ header.append(el('h4',{},title));
  section.append(header);
- if(note){const p=make('p',note);p.className='analytics-note';section.append(p);}
+ if(note){const p=el('p',{className:'analytics-note'},note);section.append(p);}
  return {section,header};
 }
 function miniBar(value,max){
@@ -540,13 +672,15 @@ function miniBar(value,max){
  }
  return svg;
 }
-function createDataTable(columns){
- const scroll=make('div');
- scroll.className='analytics-table-scroll';
- const table=make('table');
- table.className='analytics-table';
+function createDataTable(columns,title){
+ const scroll=el('div',{className:title?'website-table-wrap':'analytics-table-scroll'});
+ const table=el('table',{className:title?'website-record-table':'analytics-table'});
+ if(title){
+  table.setAttribute('role','table');
+  table.setAttribute('aria-label',title);
+ }
  const head=table.createTHead().insertRow();
- for(const [name,num] of columns){const th=make('th',name);if(num)th.className='is-num';head.append(th);}
+ for(const [name,num] of columns){const th=el('th',{},name);if(num)th.className='is-num';head.append(th);}
  const body=table.createTBody();
  scroll.append(table);
  return {scroll,body};
@@ -566,16 +700,13 @@ function summaryMetricRows(summary){
  ];
 }
 function analyticsKpis(summary){
- const grid=make('dl');
- grid.className='analytics-kpi-grid';
+ const grid=el('dl',{className:'analytics-kpi-grid'});
  for(const [label,nowVal,prevVal,format,mode] of summaryMetricRows(summary)){
-  const card=make('div');
-  card.className='analytics-kpi-card';
-  const foot=make('div');
-  foot.className='analytics-kpi-foot';
+  const card=el('div',{className:'analytics-kpi-card'});
+  const foot=el('div',{className:'analytics-kpi-foot'});
   appendDelta(foot,deltaBadge(nowVal,prevVal,mode));
-  foot.append(make('span','Prev '+format(prevVal)));
-  card.append(make('dt',label),make('dd',format(nowVal)),foot);
+  foot.append(el('span',{},'Prev '+format(prevVal)));
+  card.append(el('dt',{},label),el('dd',{},format(nowVal)),foot);
   grid.append(card);
  }
  return grid;
@@ -590,8 +721,7 @@ function niceMax(value){
 function analyticsTrendChart(daily,selectedRange){
  const {section,header}=analyticsPanel('Traffic trend');
  if(daily.thresholded){
-  const note=make('p','Google withheld some daily data for privacy.');
-  note.className='analytics-note';
+  const note=el('p',{className:'analytics-note'},'Google withheld some daily data for privacy.');
   section.append(note);
  }
  const points=daily.rows
@@ -608,15 +738,10 @@ function analyticsTrendChart(daily,selectedRange){
  }
  const seriesList=[['activeUsers','Active visitors'],['sessions','Sessions'],['screenPageViews','Page views'],['newUsers','New visitors']];
  let activeKey='activeUsers',activeIndex=points.length-1;
- const switcher=make('div');
- switcher.className='analytics-switch';
- switcher.setAttribute('role','group');
- switcher.setAttribute('aria-label','Trend metric');
- const readout=make('div');
- readout.className='analytics-chart-readout';
+ const switcher=makeSwitcher('Trend metric','metric',seriesList,key=>{activeKey=key;draw();});
+ const readout=el('div',{className:'analytics-chart-readout'});
  readout.setAttribute('aria-live','polite');
- const wrap=make('div');
- wrap.className='analytics-chart-wrap';
+ const wrap=el('div',{className:'analytics-chart-wrap'});
  const rangeStart=Date.parse(selectedRange.startDate);
  const rangeEnd=Date.parse(selectedRange.endDate);
  const dayMs=86400_000;
@@ -625,8 +750,8 @@ function analyticsTrendChart(daily,selectedRange){
  const updateReadout=()=>{
   const pt=points[activeIndex];
   readout.replaceChildren();
-  readout.append(make('strong',reportDate.format(new Date(pt.iso))));
-  for(const [key,label] of seriesList)readout.append(make('span',label+': '+fmtInt(pt[key])));
+  readout.append(el('strong',{},reportDate.format(new Date(pt.iso))));
+  for(const [key,label] of seriesList)readout.append(el('span',{},label+': '+fmtInt(pt[key])));
  };
  const draw=()=>{
   wrap.replaceChildren();
@@ -710,27 +835,18 @@ function analyticsTrendChart(daily,selectedRange){
   syncMarker();
   wrap.append(svg);
  };
- for(const [key,label] of seriesList){
-  const btn=make('button',label);
-  btn.type='button';
-  btn.dataset.metric=key;
-  btn.addEventListener('click',()=>{activeKey=key;draw();});
-  switcher.append(btn);
- }
  header.append(switcher);
  section.append(readout,wrap);
  if(points.length<totalDays){
-  const gapNote=make('p',`GA4 returned ${points.length} of ${totalDays} calendar days in this range. Missing dates are left blank.`);
-  gapNote.className='analytics-note';
+  const gapNote=el('p',{className:'analytics-note'},`GA4 returned ${points.length} of ${totalDays} calendar days in this range. Missing dates are left blank.`);
   section.append(gapNote);
  }
- const details=make('details');
- details.className='analytics-daily-details';
- details.append(make('summary','Daily data table'));
+ const details=el('details',{className:'analytics-daily-details'});
+ details.append(el('summary',{},'Daily data table'));
  const {scroll,body}=createDataTable([['Date',false],['Active visitors',true],['New visitors',true],['Sessions',true],['Page views',true]]);
  for(const p of [...points].reverse()){
   const tr=body.insertRow();
-  tr.append(make('td',reportDate.format(new Date(p.iso))));
+  tr.append(el('td',{},reportDate.format(new Date(p.iso))));
   for(const key of ['activeUsers','newUsers','sessions','screenPageViews'])tr.append(numCell(fmtInt(p[key])));
  }
  details.append(scroll);
@@ -742,18 +858,21 @@ function outcomeCount(report,event,period){
  const row=report.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period));
  return row?row.metrics[0]??null:report.thresholded?null:0;
 }
+function outcomeRows(conversion,summary){
+ const sessions=summary?.rows.find(item=>item.dimensions.includes('current'))?.metrics[1]??null;
+ return Object.entries(conversionLabels).map(([event,label])=>{
+  const cur=outcomeCount(conversion,event,'current'),prev=outcomeCount(conversion,event,'previous');
+  const rate=!conversion.thresholded&&isNum(cur)&&isNum(sessions)&&sessions>0?cur/sessions:null;
+  return {label,cur,prev,rate,delta:deltaBadge(cur,prev,'pct')};
+ });
+}
 function analyticsOutcomesPanel(conversion,summary){
  const {section}=analyticsPanel('Website outcomes',conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
- const find=(event,period)=>outcomeCount(conversion,event,period);
- const sessions=name=>summary?.rows.find(item=>item.dimensions.includes(name))?.metrics[1]??null;
- const curSessions=sessions('current');
  const {scroll,body}=createDataTable([['Event',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
- for(const [event,label] of Object.entries(conversionLabels)){
-  const cur=find(event,'current'),prev=find(event,'previous');
-  const rate=!conversion.thresholded&&isNum(cur)&&isNum(curSessions)&&curSessions>0?cur/curSessions:null;
+ for(const {label,cur,prev,rate,delta} of outcomeRows(conversion,summary)){
   const tr=body.insertRow();
-  const dCell=numCell('');dCell.replaceChildren();appendDelta(dCell,deltaBadge(cur,prev,'pct'));
-  tr.append(make('td',label),numCell(fmtInt(cur)),numCell(fmtInt(prev)),dCell,numCell(isNum(rate)?fmtPct(rate,rate<0.01?2:1):'—'));
+  const dCell=numCell('');appendDelta(dCell,delta);
+  tr.append(el('td',{},label),numCell(fmtInt(cur)),numCell(fmtInt(prev)),dCell,numCell(isNum(rate)?fmtPct(rate,rate<0.01?2:1):'—'));
  }
  section.append(scroll);
  return section;
@@ -771,14 +890,12 @@ function analyticsNewReturningPanel(report){
    'aria-label':`New visitors ${newPct.toFixed(1)}%, returning visitors ${(100-newPct).toFixed(1)}%`});
   svg.append(svgEl('rect',{class:'analytics-split-secondary',x:0,y:0,width:100,height:12}));
   if(newPct>0)svg.append(svgEl('rect',{class:'analytics-split-primary',x:0,y:0,width:newPct.toFixed(2),height:12}));
-  const legend=make('div');
-  legend.className='analytics-legend';
+  const legend=el('div',{className:'analytics-legend'});
   for(const [cls,label,row] of [['is-primary','New',newRow],['is-secondary','Returning',retRow]]){
-   const item=make('span');
-   item.className='analytics-legend-item';
-   const swatch=make('span');swatch.className='analytics-legend-swatch '+cls;
+   const item=el('span',{className:'analytics-legend-item'});
+   const swatch=el('span',{className:'analytics-legend-swatch '+cls});
    const val=row?.metrics[0];
-   item.append(swatch,make('span',label+': '+fmtInt(val)+(isNum(val)&&totalUsers>0?' ('+fmtPct(val/totalUsers,1)+')':'')));
+   item.append(swatch,el('span',{},label+': '+fmtInt(val)+(isNum(val)&&totalUsers>0?' ('+fmtPct(val/totalUsers,1)+')':'')));
    legend.append(item);
   }
   section.append(svg,legend);
@@ -787,7 +904,7 @@ function analyticsNewReturningPanel(report){
  for(const item of entries){
   const label=item.dimensions[0];
   const tr=body.insertRow();
-  tr.append(make('td',label.charAt(0).toUpperCase()+label.slice(1)),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),
+  tr.append(el('td',{},label.charAt(0).toUpperCase()+label.slice(1)),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),
    numCell(fmtDuration(fmtDurationAvg(item.metrics[4],item.metrics[0]))),numCell(fmtPct(item.metrics[3],1)));
  }
  section.append(scroll);
@@ -798,14 +915,14 @@ function analyticsRankedTable(report,columns,renderRow,{limit=8,primaryIndex=0,m
  const notes=[];
  if(report.thresholded)notes.push('Google withheld some data for privacy.');
  if(report.privacyFiltered&&minCityUsers)notes.push(`Cities with fewer than ${minCityUsers} active visitors are omitted for privacy.`);
- if(notes.length){const p=make('p',notes.join(' '));p.className='analytics-note';fragment.append(p);}
+ if(notes.length){const p=el('p',{className:'analytics-note'},notes.join(' '));fragment.append(p);}
  const entries=report.rows.filter(item=>isNum(item.metrics[primaryIndex]));
  if(!entries.length){fragment.append(emptyState('No data for this period.'));return fragment;}
  const max=Math.max(1,...entries.map(item=>item.metrics[primaryIndex]));
  const total=entries.reduce((sum,item)=>sum+item.metrics[primaryIndex],0);
  let expanded=false;
  const {scroll,body}=createDataTable(columns);
- const toggle=entries.length>limit?make('button',`Show all (${entries.length})`):null;
+ const toggle=entries.length>limit?el('button',{},`Show all (${entries.length})`):null;
  if(toggle){toggle.type='button';toggle.className='small-btn analytics-toggle-more';}
  const draw=()=>{
   body.replaceChildren();
@@ -819,14 +936,11 @@ function analyticsRankedTable(report,columns,renderRow,{limit=8,primaryIndex=0,m
  return fragment;
 }
 function rankedCell(label,value,max,badge=null){
- const td=make('td');
- td.className='analytics-label-cell';
- const box=make('div');
- box.className='analytics-bar-row';
- const top=make('span',label);
+ const td=el('td',{className:'analytics-label-cell'});
+ const box=el('div',{className:'analytics-bar-row'});
+ const top=el('span',{},label);
  if(badge?.total){
-  const pill=make('span',badge.total+' conv.');
-  pill.className='analytics-conv-badge';
+  const pill=el('span',{className:'analytics-conv-badge'},badge.total+' conv.');
   if(badge.events.length)pill.title=badge.events.join(' · ');
   top.append(pill);
  }
@@ -835,8 +949,7 @@ function rankedCell(label,value,max,badge=null){
  return td;
 }
 function numCell(text){
- const td=make('td',text);
- td.className='is-num';
+ const td=el('td',{className:'is-num'},text);
  return td;
 }
 function analyticsBreakdownCard(title,report,columns,renderRow,options={}){
@@ -844,28 +957,30 @@ function analyticsBreakdownCard(title,report,columns,renderRow,options={}){
  section.append(analyticsRankedTable(report,columns,renderRow,options));
  return section;
 }
+function makeSwitcher(title,field,choices,select){
+ const group=el('div',{className:'analytics-switch'});
+ group.setAttribute('role','group');
+ group.setAttribute('aria-label',title);
+ for(const [id,label] of choices){
+  const control=el('button',{type:'button'},label);
+  control.dataset[field]=id;
+  control.addEventListener('click',()=>select(id));
+  group.append(control);
+ }
+ return group;
+}
 function analyticsTabbedCard(title,tabs){
  const available=tabs.filter(tab=>tab.report);
  if(!available.length)return null;
  const {section,header}=analyticsPanel(title);
- const switcher=make('div');
- switcher.className='analytics-switch';
- switcher.setAttribute('role','group');
- switcher.setAttribute('aria-label',title);
- const body=make('div');
+ const switcher=makeSwitcher(title,'tab',available.map(tab=>[tab.id,tab.label]),id=>{activeId=id;draw();});
+ const body=el('div');
  let activeId=available[0].id;
  const draw=()=>{
   for(const btn of switcher.children)btn.setAttribute('aria-pressed',String(btn.dataset.tab===activeId));
   const current=available.find(tab=>tab.id===activeId)||available[0];
   body.replaceChildren(current.render());
  };
- for(const tab of available){
-  const btn=make('button',tab.label);
-  btn.type='button';
-  btn.dataset.tab=tab.id;
-  btn.addEventListener('click',()=>{activeId=tab.id;draw();});
-  switcher.append(btn);
- }
  header.append(switcher);
  section.append(body);
  draw();
@@ -900,6 +1015,75 @@ function analyticsWeekdaysPanel(report){
  section.append(svg);
  return section;
 }
+const visits=['Sessions','Active visitors'];
+const engagement=[...visits,'Engagement rate'];
+const engagementSeconds='Total engagement (s)';
+const ANALYTICS_SPECS=[
+ {key:'newVsReturning',title:'New vs returning',dims:['Segment'],metrics:['Active visitors', 'Sessions', 'Page views', 'Engagement rate', engagementSeconds]},
+ {key:'channels',title:'Channels',dims:['Channel'],metrics:engagement,group:'Acquisition',
+  headers:[['Channel',false],['Sessions',true],['Share',true],['Eng. rate',true]],label:item=>item.dimensions[0]==='(not set)'?'Unattributed':item.dimensions[0],convs:'channel',cols:[['int',0],'share',['pct',2]]},
+ {key:'channelConversions',title:'Channel conversions',dims:['Channel', 'Event'],metrics:['Completions']},
+ {key:'sources',title:'Sources & medium',dims:['Source / medium'],metrics:engagement,group:'Acquisition',
+  headers:[['Source / medium',false],['Sessions',true],['Visitors',true],['Eng. rate',true]],cols:[['int',0],['int',1],['pct',2]]},
+ {key:'referrals',title:'Referrals',dims:['Referrer'],metrics:visits,group:'Acquisition',
+  headers:[['Referrer',false],['Sessions',true],['Visitors',true]],cols:[['int',0],['int',1]]},
+ {key:'campaigns',title:'Traffic campaigns',dims:['Campaign'],metrics:engagement,group:'Acquisition',
+  headers:[['Campaign',false],['Sessions',true],['Eng. rate',true]],convs:'campaign',cols:[['int',0],['pct',2]]},
+ {key:'campaignConversions',title:'Campaign conversions',dims:['Campaign', 'Event'],metrics:['Completions']},
+ {key:'pages',title:'Top pages',dims:['Page path'],metrics:['Page views', 'Active visitors', engagementSeconds],group:'Content',
+  headers:[['Page',false],['Views',true],['Visitors',true],['Avg. eng.',true]],cols:[['int',0],['int',1],['dur',2,1]]},
+ {key:'landingPages',title:'Landing pages',dims:['Landing page'],metrics:[...engagement, engagementSeconds],group:'Content',
+  headers:[['Landing page',false],['Sessions',true],['Eng. rate',true],['Avg. eng.',true]],cols:[['int',0],['pct',2],['dur',3,1]]},
+ {key:'countries',title:'Countries',dims:['Country'],metrics:visits,group:'Geography',
+  tab:'Country',headers:[['Country',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']},
+ {key:'regions',title:'Regions',dims:['Region', 'Country'],metrics:visits,group:'Geography',
+  tab:'Region',headers:[['Region',false],['Sessions',true],['Visitors',true],['Share',true]],label:item=>[item.dimensions[0],item.dimensions[1]].filter(Boolean).join(', '),cols:[['int',0],['int',1],'share']},
+ {key:'cities',title:'Cities',dims:['City', 'Region', 'Country'],metrics:visits,group:'Geography',
+  tab:'City',headers:[['City',false],['Sessions',true],['Visitors',true]],label:item=>[item.dimensions[0],item.dimensions[1],item.dimensions[2]].filter(Boolean).join(', '),cols:[['int',0],['int',1]],cityPrivacy:true},
+ {key:'devices',title:'Devices',dims:['Device'],metrics:engagement,group:'Technology',
+  tab:'Devices',headers:[['Device',false],['Sessions',true],['Share',true],['Eng. rate',true]],label:item=>item.dimensions[0].charAt(0).toUpperCase()+item.dimensions[0].slice(1),cols:[['int',0],'share',['pct',2]]},
+ {key:'browsers',title:'Browsers',dims:['Browser'],metrics:visits,group:'Technology',
+  tab:'Browsers',headers:[['Browser',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']},
+ {key:'systems',title:'Operating systems',dims:['Operating system'],metrics:visits,group:'Technology',
+  tab:'OS',headers:[['Operating system',false],['Sessions',true],['Visitors',true],['Share',true]],cols:[['int',0],['int',1],'share']},
+ {key:'weekdays',title:'Activity by weekday',dims:['Weekday'],metrics:visits},
+];
+const reportLabels={daily:'Daily trend',conversions:'Website outcomes',
+ ...Object.fromEntries(ANALYTICS_SPECS.map(({key,title})=>[key,title]))};
+function analyticsRow(item,max,total,{label=item.dimensions[0],badge,cols}){
+ const tr=el('tr');
+ tr.append(rankedCell(label,item.metrics[0],max,badge));
+ for(const col of cols){
+  const v=col==='share'?(total>0?fmtPct(item.metrics[0]/total,1):'—')
+   :col[0]==='int'?fmtInt(item.metrics[col[1]])
+   :col[0]==='pct'?fmtPct(item.metrics[col[1]],1)
+   :fmtDuration(fmtDurationAvg(item.metrics[col[1]],item.metrics[col[2]]));
+  tr.append(numCell(v));
+ }
+ return tr;
+}
+function analyticsBreakdownSpec(spec,data,convs){
+ const report=data.reports[spec.key];
+ if(!report)return null;
+ return {
+  id:spec.key,label:spec.tab||spec.title,report,
+  render:(asTable)=> (asTable?analyticsRankedTable:analyticsBreakdownCard.bind(null,spec.title))(
+   report,spec.headers,
+   (item,max,total)=>analyticsRow(item,max,total,{
+    label:spec.label?spec.label(item):item.dimensions[0],
+    badge:spec.convs?convs[spec.convs]?.get(item.dimensions[0]):undefined,
+    cols:spec.cols
+   }),
+   spec.cityPrivacy?{minCityUsers:data.minCityUsers||5}:undefined
+  )
+ };
+}
+function analyticsBreakdownGrid(output,title,specs,data,convs){
+ const cards=specs.map(s=>analyticsBreakdownSpec(s,data,convs)?.render(false)).filter(Boolean);
+ if(!cards.length)return;
+ output.append(Object.assign(el('h4',{},title),{className:'analytics-section-title'}));
+ const grid=el('div',{className:'analytics-grid-2'});grid.append(...cards);output.append(grid);
+}
 function exportAnalyticsCsv(data){
  if(!data?.available)return;
  const [selected,previous]=data.dateRanges;
@@ -929,37 +1113,15 @@ function exportAnalyticsCsv(data){
  }
  if(data.reports.conversions){
   const conv=data.reports.conversions;
-  const curSessions=summary?.rows.find(r=>r.dimensions.includes('current'))?.metrics[1]??null;
-  const find=(ev,per)=>outcomeCount(conv,ev,per);
   push('Website outcomes');
   if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
   push('Event','Selected','Previous','Change','Rate per session');
-  for(const [ev,label] of Object.entries(conversionLabels)){
-   const c=find(ev,'current'),p=find(ev,'previous');
-   const rate=!conv.thresholded&&isNum(c)&&isNum(curSessions)&&curSessions>0?((c/curSessions)*100).toFixed(2)+'%':'';
-   push(label,c??'',p??'',deltaBadge(c,p,'pct')?.text||'',rate);
+  for(const {label,cur,prev,delta,rate} of outcomeRows(conv,summary)){
+   push(label,cur??'',prev??'',delta?.text||'',isNum(rate)?(rate*100).toFixed(2)+'%':'');
   }
   lines.push('');
  }
- const sections=[
-  ['newVsReturning','New vs returning',['Segment'],['Active visitors','Sessions','Page views','Engagement rate','Total engagement (s)']],
-  ['channels','Channels',['Channel'],['Sessions','Active visitors','Engagement rate']],
-  ['channelConversions','Channel conversions',['Channel','Event'],['Completions']],
-  ['sources','Sources & medium',['Source / medium'],['Sessions','Active visitors','Engagement rate']],
-  ['referrals','Referrals',['Referrer'],['Sessions','Active visitors']],
-  ['campaigns','Traffic campaigns',['Campaign'],['Sessions','Active visitors','Engagement rate']],
-  ['campaignConversions','Campaign conversions',['Campaign','Event'],['Completions']],
-  ['pages','Top pages',['Page path'],['Page views','Active visitors','Total engagement (s)']],
-  ['landingPages','Landing pages',['Landing page'],['Sessions','Active visitors','Engagement rate','Total engagement (s)']],
-  ['countries','Countries',['Country'],['Sessions','Active visitors']],
-  ['regions','Regions',['Region','Country'],['Sessions','Active visitors']],
-  ['cities','Cities',['City','Region','Country'],['Sessions','Active visitors']],
-  ['devices','Devices',['Device'],['Sessions','Active visitors','Engagement rate']],
-  ['browsers','Browsers',['Browser'],['Sessions','Active visitors']],
-  ['systems','Operating systems',['Operating system'],['Sessions','Active visitors']],
-  ['weekdays','Activity by weekday',['Weekday'],['Sessions','Active visitors']]
- ];
- for(const [key,title,dims,mets] of sections){
+ for(const {key,title,dims,metrics:mets} of ANALYTICS_SPECS){
   const report=data.reports[key];
   if(!report)continue;
   push(title);
@@ -974,12 +1136,7 @@ function exportAnalyticsCsv(data){
   lines.push('');
  }
  const safeDate=v=>/^\d{4}-\d\d-\d\d$/.test(String(v||''))?v:'report';
- const url=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
- const link=make('a');
- link.href=url;
- link.download=`tmc-analytics-${safeDate(selected.startDate)}-to-${safeDate(selected.endDate)}.csv`;
- link.click();
- setTimeout(()=>URL.revokeObjectURL(url),1000);
+ downloadBlob(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),`tmc-analytics-${safeDate(selected.startDate)}-to-${safeDate(selected.endDate)}.csv`,1000);
 }
 let analyticsGeneration=0,realtimeGeneration=0,lastAnalyticsReport=null;
 function resetRealtime(){
@@ -1034,8 +1191,7 @@ async function analytics(){
  exportBtn.disabled=true;
  output.setAttribute('aria-busy','true');
  status.textContent='Loading Google Analytics…';
- const loading=make('div','Loading report…');
- loading.className='analytics-loading';
+ const loading=el('div',{className:'analytics-loading'},'Loading report…');
  output.replaceChildren(loading);
  let data;
  try{
@@ -1062,11 +1218,10 @@ async function analytics(){
  exportBtn.disabled=false;
  const [selected,previous]=data.dateRanges;
  const fmtRange=item=>reportDate.formatRange(new Date(item.startDate),new Date(item.endDate));
- const meta=make('div');
- meta.className='analytics-meta-strip';
- meta.append(make('p',fmtRange(selected)+' vs '+fmtRange(previous)));
+ const meta=el('div',{className:'analytics-meta-strip'});
+ meta.append(el('p',{},fmtRange(selected)+' vs '+fmtRange(previous)));
  const thresholdCount=Object.values(data.reports).filter(r=>r?.thresholded).length;
- if(thresholdCount)meta.append(make('p','Privacy thresholds applied by Google to some sections'));
+ if(thresholdCount)meta.append(el('p',{},'Privacy thresholds applied by Google to some sections'));
  output.replaceChildren(meta);
  if(data.reports.summary)output.append(analyticsKpis(data.reports.summary));
  if(data.reports.daily)output.append(analyticsTrendChart(data.reports.daily,selected));
@@ -1074,87 +1229,27 @@ async function analytics(){
  if(data.reports.conversions)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions,data.reports.summary));
  if(data.reports.newVsReturning)outcomesRow.push(analyticsNewReturningPanel(data.reports.newVsReturning));
  if(outcomesRow.length){
-  const grid=make('div');grid.className='analytics-grid-2';grid.append(...outcomesRow);output.append(grid);
+  const grid=el('div',{className:'analytics-grid-2'});grid.append(...outcomesRow);output.append(grid);
  }
- const channelConvs=summarizeConversions(data.reports.channelConversions,0);
- const campaignConvs=summarizeConversions(data.reports.campaignConversions,0);
- const acquisitionCards=[];
- if(data.reports.channels)acquisitionCards.push(analyticsBreakdownCard('Channels',data.reports.channels,[['Channel',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
-  const name=item.dimensions[0]==='(not set)'?'Unattributed':item.dimensions[0];
-  const tr=make('tr');
-  tr.append(rankedCell(name,item.metrics[0],max,channelConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(data.reports.sources)acquisitionCards.push(analyticsBreakdownCard('Sources & medium',data.reports.sources,[['Source / medium',false],['Sessions',true],['Visitors',true],['Eng. rate',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(data.reports.referrals)acquisitionCards.push(analyticsBreakdownCard('Referrals',data.reports.referrals,[['Referrer',false],['Sessions',true],['Visitors',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));
-  return tr;
- }));
- if(data.reports.campaigns)acquisitionCards.push(analyticsBreakdownCard('Traffic campaigns',data.reports.campaigns,[['Campaign',false],['Sessions',true],['Eng. rate',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max,campaignConvs.get(item.dimensions[0])),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)));
-  return tr;
- }));
- if(acquisitionCards.length){
-  output.append(Object.assign(make('h4','Acquisition'),{className:'analytics-section-title'}));
-  const grid=make('div');grid.className='analytics-grid-2';grid.append(...acquisitionCards);output.append(grid);
- }
- const contentCards=[];
- if(data.reports.pages)contentCards.push(analyticsBreakdownCard('Top pages',data.reports.pages,[['Page',false],['Views',true],['Visitors',true],['Avg. eng.',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(fmtDuration(fmtDurationAvg(item.metrics[2],item.metrics[1]))));
-  return tr;
- }));
- if(data.reports.landingPages)contentCards.push(analyticsBreakdownCard('Landing pages',data.reports.landingPages,[['Landing page',false],['Sessions',true],['Eng. rate',true],['Avg. eng.',true]],(item,max)=>{
-  const tr=make('tr');
-  tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtPct(item.metrics[2],1)),numCell(fmtDuration(fmtDurationAvg(item.metrics[3],item.metrics[1]))));
-  return tr;
- }));
- if(contentCards.length){
-  output.append(Object.assign(make('h4','Content'),{className:'analytics-section-title'}));
-  const grid=make('div');grid.className='analytics-grid-2';grid.append(...contentCards);output.append(grid);
- }
- const geoCard=analyticsTabbedCard('Geography',[
-  {id:'countries',label:'Country',report:data.reports.countries,render:()=>analyticsRankedTable(data.reports.countries,[['Country',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'regions',label:'Region',report:data.reports.regions,render:()=>analyticsRankedTable(data.reports.regions,[['Region',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const label=[item.dimensions[0],item.dimensions[1]].filter(Boolean).join(', ');
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'cities',label:'City',report:data.reports.cities,render:()=>analyticsRankedTable(data.reports.cities,[['City',false],['Sessions',true],['Visitors',true]],(item,max)=>{
-   const label=[item.dimensions[0],item.dimensions[1],item.dimensions[2]].filter(Boolean).join(', ');
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])));return tr;
-  },{minCityUsers:data.minCityUsers||5})}
- ]);
- const techCard=analyticsTabbedCard('Technology',[
-  {id:'devices',label:'Devices',report:data.reports.devices,render:()=>analyticsRankedTable(data.reports.devices,[['Device',false],['Sessions',true],['Share',true],['Eng. rate',true]],(item,max,total)=>{
-   const label=item.dimensions[0].charAt(0).toUpperCase()+item.dimensions[0].slice(1);
-   const tr=make('tr');tr.append(rankedCell(label,item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'),numCell(fmtPct(item.metrics[2],1)));return tr;
-  })},
-  {id:'browsers',label:'Browsers',report:data.reports.browsers,render:()=>analyticsRankedTable(data.reports.browsers,[['Browser',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })},
-  {id:'systems',label:'OS',report:data.reports.systems,render:()=>analyticsRankedTable(data.reports.systems,[['Operating system',false],['Sessions',true],['Visitors',true],['Share',true]],(item,max,total)=>{
-   const tr=make('tr');tr.append(rankedCell(item.dimensions[0],item.metrics[0],max),numCell(fmtInt(item.metrics[0])),numCell(fmtInt(item.metrics[1])),numCell(total>0?fmtPct(item.metrics[0]/total,1):'—'));return tr;
-  })}
- ]);
- const audienceCards=[geoCard,techCard].filter(Boolean);
+ const convs={
+  channel:summarizeConversions(data.reports.channelConversions,0),
+  campaign:summarizeConversions(data.reports.campaignConversions,0)
+ };
+ const group=name=>ANALYTICS_SPECS.filter(spec=>spec.group===name);
+ for(const title of ['Acquisition','Content'])analyticsBreakdownGrid(output,title,group(title),data,convs);
+ const audienceCards=['Geography','Technology'].map(title=>{
+  const tabs=group(title).map(spec=>analyticsBreakdownSpec(spec,data,convs)).filter(Boolean);
+  return analyticsTabbedCard(title,tabs.map(tab=>({...tab,render:()=>tab.render(true)})));
+ }).filter(Boolean);
  if(audienceCards.length||data.reports.weekdays){
-  output.append(Object.assign(make('h4','Audience & timing'),{className:'analytics-section-title'}));
+  output.append(Object.assign(el('h4',{},'Audience & timing'),{className:'analytics-section-title'}));
   if(audienceCards.length){
-   const grid=make('div');grid.className='analytics-grid-2';grid.append(...audienceCards);output.append(grid);
+   const grid=el('div',{className:'analytics-grid-2'});grid.append(...audienceCards);output.append(grid);
   }
   if(data.reports.weekdays)output.append(analyticsWeekdaysPanel(data.reports.weekdays));
  }
  if(data.unavailableReports?.length){
-  const missing=make('p','Unavailable sections: '+data.unavailableReports.map(key=>reportLabels[key]||key).join(', ')+'.');
-  missing.className='analytics-note';
+  const missing=el('p',{className:'analytics-note'},'Unavailable sections: '+data.unavailableReports.map(key=>reportLabels[key]||key).join(', ')+'.');
   output.append(missing);
  }
 }
@@ -1163,32 +1258,31 @@ async function seo(){
  const {rows}=await editor('seo');
  const output=$('seo-report');
  output.replaceChildren();
- const summary=make('div');
- summary.className='website-analytics-metrics';
+ const summary=el('div',{className:'website-analytics-metrics'});
  for(const [label,value] of [['Published pages',rows.length],['Sitemap included',rows.filter(p=>p.indexable).length],['Pages to review',rows.filter(p=>p.issues.length).length]]){
-  const card=make('div');const dl=make('dl');dl.append(make('dt',label),make('dd',String(value)));card.append(dl);summary.append(card);
+  const card=el('div');const dl=el('dl');dl.append(el('dt',{},label),el('dd',{},String(value)));card.append(dl);summary.append(card);
  }
- const toolbar=make('div');toolbar.className='hub-fields website-fields';
- const searchLabel=make('label','Search pages');const search=make('input');search.type='search';search.placeholder='Page, title or description';searchLabel.append(search);
- const filterLabel=make('label','Show');const filter=make('select');
+ const toolbar=el('div',{className:'hub-fields website-fields'});
+ const searchLabel=el('label',{},'Search pages');const search=el('input');search.type='search';search.placeholder='Page, title or description';searchLabel.append(search);
+ const filterLabel=el('label',{},'Show');const filter=el('select');
  for(const [value,label] of [['all','All pages'],['issues','Needs review'],['excluded','Excluded from sitemap']])filter.add(new Option(label,value));
  filterLabel.append(filter);toolbar.append(searchLabel,filterLabel);
- const list=make('div');list.className='website-seo-list';
+ const list=el('div',{className:'website-seo-list'});
  const render=()=>{
   list.replaceChildren();
   const query=search.value.trim().toLowerCase();
   const matching=rows.filter(p=>[p.path,p.title,p.description].some(v=>String(v||'').toLowerCase().includes(query))&&(filter.value==='all'||(filter.value==='issues'?p.issues.length:!p.indexable)));
   for(const item of matching){
-   const card=make('article');card.className='website-seo-card';
-   const header=make('div');header.className='website-seo-card-heading';
-   const heading=make('div');heading.append(make('h4',item.title||item.path),make('p',item.path));
-   const edit=make('a','Edit page');edit.href='/api/website/?page='+encodeURIComponent(item.id);edit.className='small-btn';
+   const card=el('article',{className:'website-seo-card'});
+   const header=el('div',{className:'website-seo-card-heading'});
+   const heading=el('div');heading.append(el('h4',{},item.title||item.path),el('p',{},item.path));
+   const edit=el('a',{},'Edit page');edit.href='/api/website/?page='+encodeURIComponent(item.id);edit.className='small-btn';
    header.append(heading,edit);
-   const badges=make('div');badges.className='website-actions';badges.append(pill(item.indexable?'Sitemap included':'Sitemap excluded'),pill(item.issues.length?'Needs review':'No metadata issues'));
-   const fields=make('dl');fields.className='website-seo-fields';
-   for(const [label,value] of [['Description',item.description||'No description'],['Canonical URL',item.canonical||'Not set']]){const field=make('div');field.append(make('dt',label),make('dd',value));fields.append(field);}
+   const badges=el('div',{className:'website-actions'});badges.append(pill(item.indexable?'Sitemap included':'Sitemap excluded'),pill(item.issues.length?'Needs review':'No metadata issues'));
+   const fields=el('dl',{className:'website-seo-fields'});
+   for(const [label,value] of [['Description',item.description||'No description'],['Canonical URL',item.canonical||'Not set']]){const field=el('div');field.append(el('dt',{},label),el('dd',{},value));fields.append(field);}
    card.append(header,badges,fields);
-   if(item.issues.length){const issues=make('ul');for(const issue of item.issues)issues.append(make('li',issue));card.append(issues);}
+   if(item.issues.length){const issues=el('ul');for(const issue of item.issues)issues.append(el('li',{},issue));card.append(issues);}
    list.append(card);
   }
   if(!matching.length)list.append(emptyState('No matching pages.'));
@@ -1204,16 +1298,16 @@ async function scanStatus(){
  if(generation!==scanGeneration||!authenticated()||!canDo('website'))return;
  if(scan.running)scanTimer=setTimeout(()=>{if(authenticated()&&canDo('website')&&!$('seo').hidden)void action('seo-status',scanStatus)();},3000);
  const output=$('scan-output');
- output.replaceChildren(make('h3','Broken link scan'));
- if(scan.running)output.append(make('p','Scan running since '+date(scan.started)+'.'));
- if(scan.failure)output.append(make('p',scan.failure));
+ output.replaceChildren(el('h3',{},'Broken link scan'));
+ if(scan.running)output.append(el('p',{},'Scan running since '+date(scan.started)+'.'));
+ if(scan.failure)output.append(el('p',{},scan.failure));
  if(!scan.result){
   if(!scan.running&&!scan.failure)output.append(emptyState('No scan results yet.'));
   return;
  }
  const data=scan.result;
- output.append(make('p',`Last completed ${date(scan.completed)}. ${data.checked} links checked, including ${data.externalChecked} of ${data.externalTotal} external destinations.`));
- if(!data.results.length){output.append(make('p','The checked links returned no issues.'));return;}
+ output.append(el('p',{},`Last completed ${date(scan.completed)}. ${data.checked} links checked, including ${data.externalChecked} of ${data.externalTotal} external destinations.`));
+ if(!data.results.length){output.append(el('p',{},'The checked links returned no issues.'));return;}
  output.append(reportTable('Links to review',['Result','Destination','Pages','Detail'],data.results.map(item=>[
   item.state==='broken'?'Broken':item.state==='temporary'?'Temporary error':'Unverified',
   item.url,item.pages.join(', '),item.detail
@@ -1233,8 +1327,7 @@ function renderRedirects(start=0){
  for(let i=start;i<Math.min(total,redirectLimit);i++){
   const type=i<manual.length?'manual':'automatic';
   const item=i<manual.length?manual[i]:automatic[i-manual.length];
-  const actions=make('div');
-  actions.className='website-actions';
+  const actions=el('div',{className:'website-actions'});
   if(type==='manual')actions.append(button('Edit',()=>{
    $('redirect-editor').open=true;
    redirectForm.elements.source.value=item.source;
@@ -1312,11 +1405,11 @@ function editBuiltin(item){
  const controls=$('builtin-controls');
  $('builtin-title').textContent=item.name;
  function field(name,title,type,value){
-  const label=make('label',title);
-  const input=make(type==='textarea'?'textarea':'input');
+  const label=el('label',{},title);
+  const input=el(type==='textarea'?'textarea':'input');
   input.name=name;
   if(type==='checkbox'){
-   input.type=type;input.checked=value;label.className='hub-check';label.replaceChildren(input,make('span',title));
+   input.type=type;input.checked=value;label.className='hub-check';label.replaceChildren(input,el('span',{},title));
   }else{
    if(type==='textarea')input.rows=name==='steps'?6:3;
    else input.type=type;
@@ -1383,15 +1476,13 @@ $('builtin-cancel').onclick=()=>{
 };
 function renderBuiltins(items){
  closeBuiltin();
- const list=$('builtin-list');
- list.replaceChildren();
- for(const item of items){
+ renderTable('builtin-list',null,items,item=>{
   const trigger=item.timing?item.timing+' '+(item.timing===1?item.trigger.replace(/^(day|hour)s/,'$1'):item.trigger):item.trigger;
   const edit=button('Edit',()=>editBuiltin(item));
   edit.dataset.kind=item.kind;
   edit.setAttribute('aria-label','Edit '+item.name);
-  row(list,[item.name,trigger,item.action||'Email',pill(item.enabled?'enabled':'disabled'),canDo('automations')||item.email?edit:'—']);
- }
+  return [item.name,trigger,item.action||'Email',pill(item.enabled?'enabled':'disabled'),canDo('automations')||item.email?edit:'—'];
+ });
 }
 const automationForm=$('automation-form');
 let automationId=null,automationEmail=false;
@@ -1425,28 +1516,22 @@ async function loadAutomations(){
  $('custom-automations').hidden=!canDo('automations');
  if(!canDo('automations'))return;
  automationEmail=data.emailAvailable;
- const list=$('automation-rules');
- list.replaceChildren();
  $('automation-status').textContent=data.runner?
   (data.emailAvailable?'':'Email delivery for custom rules is unavailable in this configuration.'):
   'Rules can be prepared in preview. Executions are disabled here.';
  automationForm.elements.event.replaceChildren(...Object.entries(data.events).map(([id,label])=>new Option(label,id)));
  $('automation-save').disabled=false;
  editAutomation();
- const tableWrap=list.closest('.website-table-wrap');
- tableWrap.hidden=!data.rules.length;
- $('automation-empty').hidden=Boolean(data.rules.length);
- for(const item of data.rules){
-  const actions=make('div');
-  actions.className='hub-tools';
+ renderTable('automation-rules','automation-empty',data.rules,item=>{
+  const actions=el('div',{className:'hub-tools'});
   actions.append(button('Edit',()=>{editAutomation(item);automationForm.scrollIntoView({block:'nearest'});}));
   if(item.enabled_at)actions.append(button('Disable',action('automation-status',async()=>{
    await request('automations',{id:item.id,enabled:false});
    await loadAutomations();
   })));
-  row(list,[item.name,data.events[item.event]||item.event,item.action==='portal'?'Portal notification':'Administrator email',
-   pill(item.enabled_at?'enabled':'disabled'),actions]);
- }
+  return [item.name,data.events[item.event]||item.event,item.action==='portal'?'Portal notification':'Administrator email',
+   pill(item.enabled_at?'enabled':'disabled'),actions];
+ });
  const history=reportTable('Recent executions',['Rule','Trigger','Scheduled','Status','Attempts'],
   data.jobs.map(item=>[item.name,data.events[item.event]||item.event,date(item.run_at),item.state,String(item.attempts)]));
  if(!data.jobs.length){
@@ -1531,12 +1616,7 @@ redirectForm.onsubmit=action('redirect-status',async()=>{
  $('redirect-status').textContent='Redirect saved.';
 });
 $('redirect-export').onclick=()=>{
- const url=URL.createObjectURL(new Blob([JSON.stringify(redirects,null,2)],{type:'application/json'}));
- const link=make('a');
- link.href=url;
- link.download='tmc-website-redirects.json';
- link.click();
- setTimeout(()=>URL.revokeObjectURL(url),1000);
+ downloadBlob(new Blob([JSON.stringify(redirects,null,2)],{type:'application/json'}),'tmc-website-redirects.json',1000);
 };
 $('automation-load').onclick=action('automation-status',loadAutomations);
 $('automation-new').onclick=()=>{editAutomation();$('automation-title').focus();};

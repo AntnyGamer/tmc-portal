@@ -1,8 +1,8 @@
 'use strict';
+const {PGlite,withServer,assertActivityPagination}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
 const {schema,registerPortalFeatures}=require('../src/portal/portal-features');
 const {schema:profileSchema}=require('../src/portal/member-profile');
 async function setup(t){
@@ -48,9 +48,7 @@ async function setup(t){
   }});
  app.use('/api',(req,res)=>res.status(404).json({error:'API endpoint not found.'}));
  app.use((err,req,res,next)=>res.status(err.status||500).json({error:err.message}));
- const server=app.listen(0);
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const base='http://127.0.0.1:'+server.address().port;
+ const base=await withServer(t,app);
  const req=async(path,role,method='GET',body)=>{
   const response=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...(role?{'X-Account':role}:{})},
    body:body===undefined?undefined:JSON.stringify(body)});
@@ -182,30 +180,7 @@ test('acknowledgment reports include every active viewer but not deactivated mem
 
 test('resource activity orders newest timestamps first across pages',async t=>{
  const {req,pg}=await setup(t);
- await pg.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
-  SELECT 1,'Admin','resource_added','Chronological resource '||i,'',
-   TIMESTAMPTZ '2099-01-01T00:00:00Z' - i*INTERVAL '1 microsecond'
-  FROM generate_series(1,35) AS i`);
- const expected=(await pg.query("SELECT id::text FROM activity_log WHERE subject LIKE 'Chronological resource %' ORDER BY created_at DESC,id DESC")).rows.map(x=>x.id);
- const first=await req('/api/resources/activity','admin');
- assert.equal(first.status,200);
- assert.deepEqual(first.body.items.map(x=>x.id),expected.slice(0,30));
- assert.equal(first.body.items.some(x=>Object.hasOwn(x,'cursor_at')),false);
- assert.ok(first.body.nextCursor);
- const second=await req('/api/resources/activity?before='+encodeURIComponent(first.body.nextCursor),'admin');
- assert.equal(second.status,200);
- assert.deepEqual(second.body.items.map(x=>x.id),expected.slice(30));
- assert.equal(second.body.nextCursor,null);
- assert.equal((await req('/api/resources/activity?before=not-a-cursor','admin')).status,400);
- await pg.exec(`INSERT INTO activity_log(actor_id,actor_name,action,subject,detail,created_at)
-  SELECT 1,'Admin','resource_added','Tied resource '||i,'',
-   TIMESTAMPTZ '2100-01-01T00:00:00Z' FROM generate_series(1,35) AS i`);
- const ties=(await pg.query("SELECT id::text FROM activity_log WHERE subject LIKE 'Tied resource %' ORDER BY created_at DESC,id DESC")).rows.map(x=>x.id);
- const tieFirst=await req('/api/resources/activity','admin');
- const tieSecond=await req('/api/resources/activity?before='+encodeURIComponent(tieFirst.body.nextCursor),'admin');
- assert.deepEqual(tieFirst.body.items.map(x=>x.id),ties.slice(0,30));
- assert.deepEqual(tieSecond.body.items.slice(0,5).map(x=>x.id),ties.slice(30));
- assert.equal(new Set([...tieFirst.body.items,...tieSecond.body.items].slice(0,35).map(x=>x.id)).size,35);
+ await assertActivityPagination(pg,url=>req(url,'admin'),{actor:'Admin',action:'resource_added',resource:true});
  assert.equal((await req('/api/resources/activity','volunteer')).status,403);
 });
 

@@ -1,11 +1,9 @@
 'use strict';
+const {PGlite,withServer,signSvixWebhook}=require('./helpers/server-harness');
 
 const assert=require('node:assert/strict');
-const {createHmac}=require('node:crypto');
-const {once}=require('node:events');
 const {test}=require('node:test');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
 const {registerNewsletterExclusions}=require('../src/portal/resend-newsletter');
 const {schema,recordApplicationConsent}=require('../src/portal/newsletter-consent');
 
@@ -32,18 +30,14 @@ test('signed Resend withdrawals are sticky, idempotent and confined to approved 
  app.use('/live',live);
  app.use('/preview',preview);
  app.use('/disabled',disabled);
- const server=app.listen(0,'127.0.0.1');
- await once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base=await withServer(t,app);
 
  const payload={type:'contact.updated',created_at:time,data:{email:'Fixture@Example.test',unsubscribed:true}};
  function submit(event,{scope='live',age=0,modify=false}={}){
   const body=JSON.stringify(event);
-  const message='msg_newsletter_fixture';
-  const seconds=String(Math.floor(Date.now()/1000)-age);
-  const signature=createHmac('sha256',key).update(message+'.'+seconds+'.'+body).digest('base64');
-  return fetch('http://127.0.0.1:'+server.address().port+'/'+scope+'/api/newsletter/resend-events',{
-   method:'POST',headers:{'content-type':'application/json','svix-id':message,'svix-timestamp':seconds,'svix-signature':'v1,'+signature},
+  const headers=signSvixWebhook(key,body,{message:'msg_newsletter_fixture',age});
+  return fetch(base+'/'+scope+'/api/newsletter/resend-events',{
+   method:'POST',headers,
    body:modify?body+' ':body
   });
  }

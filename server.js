@@ -2,23 +2,24 @@
 const express = require('express');
 const {schema:POS_SCHEMA}=require('./src/portal/pos-store');
 const {registerPos}=require('./src/portal/pos');
-const {terminalConfig}=require('./src/portal/pos-terminal');
+const {squareConfig}=require('./src/portal/pos-square');
+const {gmailConfig}=require('./src/portal/pos-gmail');
+const {startPollingWorker}=require('./src/process-utils');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
-const {schema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations}=require('./src/portal/bot-integration-controls');
-const {schema:BAILEYS_SESSION_SCHEMA,createBaileysManager,registerBaileysAdmin}=require('./src/portal/baileys-session');
-const {schema:BAILEYS_COMMAND_SCHEMA,createBaileysCommandHandler,registerBaileysAccount}=require('./src/portal/baileys-commands');
-const {commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
+const {integrationSchema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations,commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const {schema:BAILEYS_SESSION_SCHEMA,createBaileysManager,registerBaileysAdmin}=require('./src/portal/baileys-session');
+const {schema:BAILEYS_COMMAND_SCHEMA,createBaileysCommandHandler,registerBaileysAccount}=require('./src/portal/baileys-commands');
 const {Transform}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
 const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
-const {canDelegate,delegable,allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
+const {activeAccountSql,canDelegate,delegable,allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
@@ -51,7 +52,7 @@ const {createMemoryReservation}=require('./src/portal/memory-reservation');
 const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
-const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails}=require('./src/notifications/email-delivery');
+const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails,checkEmailQueue}=require('./src/notifications/email-delivery');
 const {renderEmail}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,generateKeys:generatePushKeys,validEndpoint,validEncryptionKeys,sendPendingPushes,checkPushQueue}=require('./src/notifications/push-alerts');
@@ -98,8 +99,8 @@ const discordConfig=isPreview()?null:discordConfiguration(),whatsappConfig=isPre
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
 registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
 // Signature verification must receive the exact bytes, before JSON parsing.
-app.post('/api/pos/stripe-webhook',express.raw({type:'application/json',limit:'256kb'}),
- (req,res)=>posTerminal?posTerminal.webhook(req,res,initDb):res.sendStatus(404));
+app.post('/api/pos/square-webhook',express.raw({type:'application/json',limit:'256kb'}),
+ (req,res)=>posServices?.square?posServices.square.webhook(req,res,initDb):res.sendStatus(404));
 const eventWritePath=/^\/api\/hub\/events(?:\/[1-9][0-9]{0,17}(?:\/recap)?)?\/?$/i;
 const eventJson=express.json({limit:'420kb'});
 const applicationJson=express.json({limit:'32kb'});
@@ -545,6 +546,10 @@ function visibleGroup(user){return user.level==='admin'||allowed(user,'assignmen
 function personalProfileId(user){return user.gateType==='other'&&user.level!=='admin'&&!allowed(user,'assignments')?user.personId:null;}
 function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
+async function hasOtherAdmin(client,id){
+ const result=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[id]);
+ return result.rowCount>0;
+}
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
 function sameId(a,b){return a!=null&&b!=null&&String(a)===String(b);}
 
@@ -614,7 +619,7 @@ function syncMemoryReservation(){
   try{
    const {rows}=await pool.query(`SELECT s.memory_reservation_enabled FROM portal_host_settings s
     JOIN people p ON p.id=s.owner_person_id
-    WHERE p.id=$1 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL`,[hostOwnerId]);
+    WHERE p.id=$1 AND p.is_admin AND ${activeAccountSql('p')}`,[hostOwnerId]);
    memoryReservation.setEnabled(rows[0]?.memory_reservation_enabled===true);
   }catch(error){
    memoryReservation.setEnabled(false);
@@ -634,7 +639,8 @@ const integrationHealth=createIntegrationHealth(()=>{
  return [
   ...Object.entries(resourceDrives).map(([scope,drive])=>[scope==='member'?'Member resources':'Administrator resources',Boolean(previewResources||driveCredentials),
    ()=>previewResources?'Simulated':checked(drive.checkAccess,'Access verified')]),
-  ['Stripe Terminal',Boolean(posTerminal)],
+  ['Square POS',Boolean(posServices.square),()=>checked(posServices.square.checkAccess,'Access verified')],
+  ['Transfer email monitor',Boolean(posServices.gmail),()=>checked(posServices.gmail.checkAccess,'Access verified')],
   ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
@@ -664,28 +670,7 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Email alerts',Boolean(env.RESEND_API_KEY||env.EMAIL_FROM||previewEmailSimulated()),async()=>{
    if(previewEmailSimulated())return 'Simulated';
    if(!emailAvailable())throw Error('Email configuration is incomplete.');
-   const {rowCount}=await pool.query(`SELECT 1 FROM notification_recipients r
-    JOIN task_notifications n ON n.id=r.notification_id
-    JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
-    JOIN people p ON p.id=r.person_id
-    WHERE r.email_sent_at IS NULL
-    AND ((r.email_attempts=0 OR n.created_at>NOW()-INTERVAL '23 hours')
-      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,n.created_at)<NOW()-INTERVAL '10 minutes'))
-    AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
-    AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})
-    AND p.is_active AND p.password_hash IS NOT NULL AND p.email_enabled AND p.email_address IS NOT NULL
-    AND n.created_at>=p.email_enabled_at AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
-    UNION ALL SELECT 1 FROM portal_announcement_email_recipients r
-    JOIN portal_announcements a ON a.id=r.announcement_id JOIN people p ON p.id=r.person_id
-    WHERE r.email_sent_at IS NULL
-    AND ((r.email_attempts=0 OR a.created_at>NOW()-INTERVAL '23 hours')
-      AND (r.email_attempts>=3 OR COALESCE(r.email_next_retry_at,a.updated_at)<NOW()-INTERVAL '10 minutes'))
-    AND (r.email_claimed_at IS NULL OR r.email_claimed_at<NOW()-INTERVAL '90 seconds')
-    AND NOT a.archived AND p.is_active AND p.password_hash IS NOT NULL AND p.email_announcements_enabled
-    AND p.email_address IS NOT NULL AND a.created_at>=p.email_announcements_enabled_at
-    AND (p.is_admin OR a.audience='all' OR a.audience=p.portal_type) LIMIT 1`);
-   if(rowCount)throw Error('Email delivery needs attention.');
-   return 'No queue issues';
+   return checkEmailQueue(pool);
   }],
   ['Push alerts',Boolean(env.VAPID_PUBLIC_KEY||env.VAPID_PRIVATE_KEY||previewPushSimulated()),async()=>{
    if(previewPushSimulated())return 'Simulated';
@@ -866,8 +851,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
   if(!await verifyPassword(req.body.password,account.password_hash))return {status:403,error:'Incorrect personal password.'};
   if(isHostOwner(req.user))return {status:409,error:'The Portal owner must remain active.'};
   if(account.is_admin){
-   const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[req.user.personId]);
-   if(!other.rowCount)return {status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
+   if(!await hasOtherAdmin(client,req.user.personId))return {status:409,error:'Another active administrator with a password is required before you can deactivate your account.'};
   }
   await client.query(`UPDATE people SET is_active=FALSE,email_enabled=FALSE,email_enabled_at=NULL,
     email_announcements_enabled=FALSE,email_announcements_enabled_at=NULL,email_inactivity_enabled=FALSE,email_pending_inactivity=FALSE,portal_last_visit_at=NULL,email_pending=NULL,email_verify_hash=NULL,email_verify_expires=NULL,
@@ -1169,8 +1153,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
    if(conflict.rowCount)return {status:409,body:{error:'Another person already uses that name. Verify the account before renaming it.'}};
   }
   if(!isAdmin&&previous.is_admin&&previous.is_active&&previous.has_password){
-   const other=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[id]);
-   if(!other.rowCount)return {status:400,body:{error:'At least one active administrator with a password must remain.'}};
+   if(!await hasOtherAdmin(client,id))return {status:400,body:{error:'At least one active administrator with a password must remain.'}};
   }
   portalType=portalType??previous.portal_type;
   if(portalType==='other'&&ranks.length)return {status:400,body:{error:'Leadership roles belong in the Leadership area.'}};
@@ -1279,6 +1262,11 @@ app.delete('/api/people/:id',session,requireMember,requirePermission('members'),
  });
  res.status(result.status).json(result.body);
 });
+function taskId(req){
+ const value=safeId(req.params.id);
+ if(!value)throw Object.assign(Error('Invalid task.'),{status:400});
+ return value;
+}
 function parseTask(b,existing={}){
  const title=cleanString(b?.title,180),notes=cleanString(b?.notes,1200),status=cleanString(b?.status,12),personId=safeId(b?.person_id),dueDate=b?.due_date||null;
  if(!title||!['current','future','completed'].includes(status)||!personId)return {error:'Provide a title, person, and status.'};
@@ -1319,7 +1307,7 @@ app.post('/api/tasks',session,requireMember,requirePermission('assignments'),asy
  });res.status(result.status).json(result.body);
 }catch(err){if(err.code==='23503')return res.status(400).json({error:'Person not found.'});next(err);}});
 app.patch('/api/tasks/:id',session,requireMember,requirePermission('assignments'),async(req,res,next)=>{try{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  const result=await permissionWrite('assignments')(req.user,async client=>{
   await advanceTaskCycles(client,id);
   const before=await client.query("SELECT person_id::text,title,notes,status,to_char(due_date,'YYYY-MM-DD') AS due_date,due_at,goal_count,progress_count,repeat_days,cycle_started_at,repeat_at FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
@@ -1421,7 +1409,7 @@ app.post('/api/tasks/:id/blocked',session,requireMember,async(req,res)=>{
 });
 
 app.post('/api/tasks/:id/undo',session,requireMember,async(req,res)=>{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  const {rows}=await pool.query(`WITH undone AS (
   UPDATE tasks t SET status=COALESCE(t.completed_from,'current'),completed_from=NULL,
     completed_at=NULL,completion_notified=FALSE,progress_version=t.progress_version+1,
@@ -1455,7 +1443,7 @@ app.patch('/api/tasks/:id/progress',session,requireMember,async(req,res)=>{
  res.status(409).json({error:'This task has changed. Check its current progress and try again.'});
 });
 app.get('/api/tasks/:id/history',session,requireMember,async(req,res)=>{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  let cursor;
  try{cursor=parseTimestampCursor(req.query.before);}catch{return res.status(400).json({error:'Invalid history cursor.'});}
  const group=visibleGroup(req.user),self=personalProfileId(req.user);
@@ -1472,13 +1460,13 @@ app.get('/api/tasks/:id/history',session,requireMember,async(req,res)=>{
  res.json({cycles,nextCursor});
 });
 app.post('/api/tasks/:id/complete',session,requireMember,async(req,res)=>{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  const r=await completeTask(pool,id,req.user.personId);
  if(!r.rowCount)return res.status(403).json({error:'Only the assigned person can complete this task, or it has already been completed or blocked.'});
  res.json({ok:true});
 });
 app.delete('/api/tasks/:id',session,requireMember,requirePermission('assignments'),async(req,res)=>{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  const result=await permissionWrite('assignments')(req.user,async client=>{
   const r=await client.query('UPDATE tasks SET deleted_at=NOW(),deleted_by_id=$2,updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING title',[id,req.user.personId]);
   if(r.rowCount)await recordActivity(client,req.user,'task_trashed',r.rows[0].title,'Task moved to 30-day trash');
@@ -1498,7 +1486,7 @@ app.get('/api/trash',session,requireMember,requirePermission('assignments'),asyn
  res.json(paginateTimestampRows(rows,30));
 });
 app.post('/api/tasks/:id/recover',session,requireMember,requirePermission('assignments'),async(req,res)=>{
- const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid task.'});
+ const id=taskId(req);
  const result=await permissionWrite('assignments')(req.user,async client=>{
   const {rows}=await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_by_id=NULL,updated_at=NOW()
    WHERE id=$1 AND deleted_at IS NOT NULL AND deleted_at>=NOW()-INTERVAL '30 days'
@@ -1867,48 +1855,45 @@ async function purgeOldVideoAssets(){
   catch(error){console.error('Stale video cleanup failed:',error.code||error.name);}
  }
 }
-const staleVideoTimer=setInterval(()=>{void purgeOldVideoAssets();void reapLocalVideos();},15*60_000);
-staleVideoTimer.unref?.();
 
-app.get('/api/resources/:id/video-ticket',session,requireMember,async(req,res)=>{
- const viewId=validViewId(req.query.view);
- if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
- const {scope,drive}=resourceContext(req);
- const {source,preferCompatible}=await drive.videoSourceInfo(req.params.id);
- if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
- // A prior server crash can leave orphaned copies. Clean them opportunistically.
- void purgeOldVideoAssets();
- issueVideoLinks(req,res,scope,source,viewId,localVideos.get(scope,source),preferCompatible);
-});
+function videoRoute(viewIdFrom,serve){
+ return async(req,res)=>{
+  const viewId=validViewId(viewIdFrom(req));
+  if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
+  const {scope,drive}=resourceContext(req);
+  const {source,preferCompatible}=await drive.videoSourceInfo(req.params.id);
+  if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
+  const key=await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
+  return serve(req,res,{scope,drive,source,preferCompatible,key,viewId,assets:localVideos.get(scope,source)});
+ };
+}
+app.get('/api/resources/:id/video-ticket',session,requireMember,videoRoute(req=>req.query.view,
+ (req,res,{scope,source,viewId,assets,preferCompatible})=>{
+  void purgeOldVideoAssets();
+  issueVideoLinks(req,res,scope,source,viewId,assets,preferCompatible);
+ }));
 
-app.post('/api/resources/:id/video-compatible',session,requireMember,async(req,res)=>{
- const viewId=validViewId(req.body?.view_id);
- if(!viewId)return res.status(400).json({error:'Invalid video view identifier.'});
- const {scope,drive}=resourceContext(req);
- const {source}=await drive.videoSourceInfo(req.params.id);
- if(!isVideo(source))return res.status(415).json({error:'Video playback is unavailable for this file type.'});
- const key=await videoViews.remember(scope,localViewStores[scope],source,req.user.sid,viewId);
- const assets=localVideos.get(scope,source);
- if(assets.playback)return issueVideoLinks(req,res,scope,source,viewId,assets);
- if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
- if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
- const controller=new AbortController();
- const state=requestVideoPreparation(key,String(req.user.personId),
-  async()=>{
-   if(!videoViews.hasViewers(key))return;
-   const storage=await localVideos.reserve(source.size);
-   if(!videoViews.hasViewers(key))return;
-   await drive.prepareVideoCopy(source,{
-    ...storage,signal:controller.signal,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
-   });
-  },()=>videoViews.finishWork(key),controller.signal);
- if(state==='queued')videoViews.startWork(key,controller);
- if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
- if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
-  .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
- res.status(202).set('Retry-After','3').json({preparing:true});
-});
+app.post('/api/resources/:id/video-compatible',session,requireMember,videoRoute(req=>req.body?.view_id,
+ async(req,res,{scope,drive,source,key,viewId,assets})=>{
+  if(assets.playback)return issueVideoLinks(req,res,scope,source,viewId,assets);
+  if(!/^[a-f0-9]{32}$/.test(source.md5Checksum||''))return res.status(503).json({error:'Google Drive is still processing this video. Try again shortly.'});
+  if(Number(source.size)>MAX_SOURCE_BYTES)return res.status(415).json({error:'This video is too large for automatic conversion. You can still download the original.'});
+  const controller=new AbortController();
+  const state=requestVideoPreparation(key,String(req.user.personId),
+   async()=>{
+    if(!videoViews.hasViewers(key))return;
+    const storage=await localVideos.reserve(source.size);
+    if(!videoViews.hasViewers(key))return;
+    await drive.prepareVideoCopy(source,{
+     ...storage,signal:controller.signal,publish:(localPath,extension,signal)=>localVideos.publish(scope,source,localPath,extension,signal)
+    });
+   },()=>videoViews.finishWork(key),controller.signal);
+  if(state==='queued')videoViews.startWork(key,controller);
+  if(state==='failed')return res.status(503).json({error:'The playable copy could not be prepared yet. Try again in a minute.'});
+  if(state==='busy'||state==='limited')return res.status(429).set('Retry-After',state==='busy'?'20':'3600')
+   .json({error:state==='busy'?'Video conversion is busy. Try again shortly.':'Too many conversions for this account. Try again in an hour.'});
+  res.status(202).set('Retry-After','3').json({preparing:true});
+ }));
 
 app.post('/api/resources/:id/video-keepalive',session,requireMember,(req,res)=>{
  const {scope}=resourceContext(req),viewId=validViewId(req.body?.view_id);
@@ -2007,7 +1992,7 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  if(scope==='member')try{
   await pool.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
-   SELECT id,'resource',$1,'added' FROM people WHERE id<>$2 AND is_active AND password_hash IS NOT NULL
+   SELECT id,'resource',$1,'added' FROM people WHERE id<>$2 AND ${activeAccountSql()}
    ON CONFLICT DO NOTHING`,[file.id,req.user.personId]);
  }catch(error){console.error('Resource notification could not be recorded:',error.code||error.name);}
  res.status(201).json({file});
@@ -2076,7 +2061,7 @@ app.post('/api/notifications/:id/open',session,requireMember,async(req,res)=>{
 registerMemberHub(app,{pool,session,requireMember,requireAdmin:requirePermission('members'),safeId,resourceContext,recordActivity,sendAssignmentNotice,signingKey:SESSION_KEY});
 const access=(...keys)=>[session,requireMember,requirePermission(...keys)];
 registerWebsiteManagement(app,{session,requireMember,requireAdmin:requirePermission('website'),previewAccess:requirePermission('campaigns','automations','automationEmail'),campaignAccess:requirePermission('campaigns')});
-const posTerminal=registerPos(app,{pool,access,permissionWrite,config:terminalConfig()});
+const posServices=registerPos(app,{pool,access,permissionWrite,config:squareConfig(process.env,SESSION_KEY),gmailConfig:gmailConfig()});
 registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
 registerSubscribers(app,{pool,access:access('campaigns')});
@@ -2107,21 +2092,62 @@ if(require.main===module)initDb().then(()=>{
   :app.listen(PORT,process.env.NODE_ENV==='production'?'127.0.0.1':'0.0.0.0',()=>console.log(`TMC Portal listening on ${PORT}`));
  server.requestTimeout=UPLOAD_TIMEOUT;
  serverMetrics.start();
- const reservationTimer=hostOwnerId?setInterval(()=>{void syncMemoryReservation();},60_000):null;
- reservationTimer?.unref();
- if(hostOwnerId)void syncMemoryReservation();
- const stopIntegrationMonitor=startIntegrationMonitor(pool,integrationHealth);
- const stopCalendarSync=startGoogleCalendarSync(pool);
- const stopMembershipDelivery=startMembershipDelivery(pool,SESSION_KEY);
- const stopCampaignDelivery=startCampaignDelivery(pool);
- const stopNewsletterVerification=startNewsletterVerification(pool,SESSION_KEY);
- const stopEventDelivery=startPublicEventDelivery(pool,SESSION_KEY);
- const stopAutomations=startAutomations(pool);
- const stopDiscord=isPreview()?()=>{}:startDiscord(pool);
- if(!isPreview())void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
- const emailTick=()=>{void sendPendingEmails(pool);void sendInactivityReminders(pool);};
- const emailTimer=emailAvailable()?setInterval(emailTick,30_000):null;
- let resourceScanRunning=false,stopping=false;
+ const stoppers=[
+  startIntegrationMonitor(pool,integrationHealth),
+  startGoogleCalendarSync(pool),
+  startMembershipDelivery(pool,SESSION_KEY),
+  startCampaignDelivery(pool),
+  startNewsletterVerification(pool,SESSION_KEY),
+  startPublicEventDelivery(pool,SESSION_KEY),
+  startAutomations(pool)
+ ];
+ function poll(intervalMs,task,errorLabel,enabled=true,initialDelayMs=intervalMs){
+  stoppers.push(startPollingWorker({intervalMs,initialDelayMs,task,errorLabel,enabled}));
+ }
+ poll(60_000,()=>syncMemoryReservation(),'Memory reservation failed:',Boolean(hostOwnerId),0);
+ async function syncRegisterDonations(){
+  // Claim with a short lease so slow Google Sheets HTTP calls never sit inside an open DB transaction.
+  const sale=await withTransaction(pool,async db=>{
+   const {rows:[row]}=await db.query(`WITH candidate AS (
+     SELECT d.sale FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale
+     WHERE NOT s.sandbox AND d.revision<>s.revision AND d.retry_at<=now()
+       AND (d.lease_until IS NULL OR d.lease_until<now())
+     ORDER BY d.retry_at,s.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+    )
+    UPDATE pos_donation_sync d SET lease_until=now()+interval '45 seconds',attempts=d.attempts+1
+    FROM candidate c JOIN pos_sales s ON s.id=c.sale
+    WHERE d.sale=c.sale
+    RETURNING s.*,d.attempts AS sync_attempts`);
+   return row||null;
+  });
+  if(!sale)return;
+  try{
+   await donationSheet.syncDonation(sale);
+   await pool.query(
+    'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1',
+    [sale.id,sale.revision]
+   );
+   donationChange=crypto.randomUUID();
+  }catch(error){
+   const delayMins=Math.min(60,2**Math.max(0,(sale.sync_attempts||1)-1));
+   await pool.query(
+    "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1",
+    [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160)]
+   );
+   console.error('Register donation synchronization failed:',error.code||error.name);
+  }
+ }
+ poll(5000,syncRegisterDonations,'Register donation worker failed:',
+  process.env.NODE_ENV==='production'&&productionMain()&&Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),0);
+ poll(20_000,()=>posServices.gmail.scan(),'Transfer email monitor failed:',Boolean(posServices.gmail));
+ poll(5*60_000,()=>posServices.square.reconcileOpen(10),'Square reconciliation failed:',Boolean(posServices.square));
+ if(!isPreview()){
+  stoppers.push(startDiscord(pool));
+  void Promise.resolve().then(()=>baileysManager.start()).catch(error=>console.error('Linked-device startup failed:',error.code||error.name));
+ }
+ poll(30_000,()=>sendPendingEmails(pool),'Email worker failed:',emailAvailable(),2000);
+ poll(30_000,()=>sendInactivityReminders(pool),'Inactivity reminders failed:',emailAvailable(),2000);
+ let stopping=false;
  const warmCursor=new Map(),warmChecked=new Map(),warming=new Set();
  async function warmResource(key,drive,id){
   if(stopping||warming.has(key)||Date.now()<(warmChecked.get(key)||0))return;
@@ -2135,17 +2161,12 @@ if(require.main===module)initDb().then(()=>{
    while(warmChecked.size>4096)warmChecked.delete(warmChecked.keys().next().value);
   }
  }
- let uploadWarmRunning=false;
- async function warmUploads(){
-  if(uploadWarmRunning||stopping||!newResourcePreviews.size)return;
-  uploadWarmRunning=true;
-  try{
-   const [key,job]=newResourcePreviews.entries().next().value;
-   newResourcePreviews.delete(key);
-   await warmResource(key,resourceDrives[job.scope],job.id);
-  }finally{uploadWarmRunning=false;}
- }
- const uploadWarmTimer=setInterval(()=>{void warmUploads();},15000);uploadWarmTimer.unref();
+ poll(15_000,async()=>{
+  if(!newResourcePreviews.size)return;
+  const [key,job]=newResourcePreviews.entries().next().value;
+  newResourcePreviews.delete(key);
+  await warmResource(key,resourceDrives[job.scope],job.id);
+ },'Upload preview failed:');
  async function warmResources(scope,drive){
   const {rows}=await pool.query(`SELECT file_id FROM portal_resource_seen WHERE scope=$1 AND present
    AND file_id>$2 ORDER BY file_id LIMIT 8`,[scope,warmCursor.get(scope)||'']);
@@ -2158,70 +2179,45 @@ if(require.main===module)initDb().then(()=>{
  }
  // Prewarming is separate from discovery so slow downloads cannot delay
  // first-availability counts or the regular Drive scan.
- let warmScanRunning=false;
- async function warmScanTick(){
-  if(stopping||warmScanRunning)return;
-  warmScanRunning=true;
-  try{
-   for(const [scope,drive] of Object.entries(resourceDrives)){
-    if(stopping)break;
-    if(drive.enabled())await warmResources(scope,drive);
-   }
-  }catch(error){console.error('Background resource warming failed:',error.code||error.name);}
-  finally{warmScanRunning=false;}
- }
- const warmScanTimer=setInterval(()=>{void warmScanTick();},60_000);warmScanTimer.unref();
- async function resourceScanTick(){
-  if(resourceScanRunning||stopping)return;
-  resourceScanRunning=true;
-  try{
+ function scanDrives(work,label){
+  return async()=>{
    for(const [scope,drive] of Object.entries(resourceDrives)){
     if(stopping)break;
     if(!drive.enabled())continue;
-    try{await resourceRecency.recentCount(scope);}
-    catch(error){console.error('Background resource scan failed:',error.code||error.name);}
+    try{await work(scope,drive);}
+    catch(error){console.error(label,error.code||error.name);}
    }
-  }finally{resourceScanRunning=false;}
+  };
  }
- let resourceScanTimer;
- async function scheduleResourceScan(){
-  await resourceScanTick();
-  if(!stopping){resourceScanTimer=setTimeout(scheduleResourceScan,5*60_000);resourceScanTimer.unref();}
- }
- resourceScanTimer=setTimeout(scheduleResourceScan,10000);resourceScanTimer.unref();
- let remindersRunning=false;
- async function reminderTick(){
-  if(remindersRunning||stopping)return;
-  remindersRunning=true;
+ poll(60_000,scanDrives(warmResources,'Background resource warming failed:'));
+ poll(5*60_000,scanDrives(scope=>resourceRecency.recentCount(scope),'Background resource scan failed:'),null,true,10_000);
+ poll(60_000,async()=>{
   try{
    await advanceTaskCycles(pool);
    const push=pushAvailable();
-   if(push||emailAvailable()){
-    await Promise.all([queueDeadlineReminders(pool),...(push?[queueEventReminders(pool)]:[])]);
-   }
+   if(push||emailAvailable())await Promise.all([queueDeadlineReminders(pool),...(push?[queueEventReminders(pool)]:[])]);
   }catch(error){console.error('Notification reminder check failed:',error.code||error.name||'Error');}
-  finally{remindersRunning=false;}
- }
- const notificationTick=async()=>{
-  if(stopping)return;
-  await reminderTick();
   if(!stopping)await sendPendingPushes(pool);
- };
- const reminderTimer=setInterval(notificationTick,60_000);
- const pushTimer=pushAvailable()?setInterval(()=>{if(!stopping)void sendPendingPushes(pool);},15_000):null;pushTimer?.unref();
- reminderTimer.unref();
- const initialReminder=setTimeout(notificationTick,5000);initialReminder.unref();
- emailTimer?.unref();
- const initialEmail=emailAvailable()?setTimeout(emailTick,2000):null;initialEmail?.unref();
- const reapUploads=()=>reapAbandonedUploads().catch(error=>console.error('Abandoned upload cleanup failed:',error.code||error.name));
- void reapUploads();
- const cleanup=setInterval(()=>{
-   void reapUploads();
-   pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()').catch(error=>console.error('Session cleanup failed:',error.code||error.name));
-   pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'").catch(error=>console.error('Trash cleanup failed:',error.code||error.name));
-  },15*60_000);cleanup.unref();
- const stop=()=>{if(stopping)return;stopping=true;const baileysStopped=Promise.resolve().then(()=>baileysManager.stop()).catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));serverMetrics.stop();clearInterval(reservationTimer);memoryReservation.stop();clearTimeout(resourceScanTimer);clearTimeout(initialReminder);clearTimeout(initialEmail);clearInterval(staleVideoTimer);stopMembershipDelivery();stopCampaignDelivery();stopCalendarSync();stopIntegrationMonitor();clearInterval(cleanup);clearInterval(pushTimer);clearInterval(uploadWarmTimer);clearInterval(warmScanTimer);if(emailTimer)clearInterval(emailTimer);if(reminderTimer)clearInterval(reminderTimer);server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));setTimeout(()=>process.exit(1),25000).unref();};
- const shutdown=()=>{stopNewsletterVerification();stopEventDelivery();stopAutomations();stopDiscord();stop();};
+ },'Reminder delivery failed:',true,5000);
+ poll(15_000,()=>sendPendingPushes(pool),'Push delivery failed:',pushAvailable());
+ const quarterHour=15*60_000;
+ poll(quarterHour,purgeOldVideoAssets,'Stale video cleanup failed:');
+ poll(quarterHour,reapLocalVideos,'Local video cleanup failed:');
+ poll(quarterHour,()=>reapAbandonedUploads(),'Abandoned upload cleanup failed:',true,0);
+ poll(quarterHour,()=>pool.query('DELETE FROM portal_sessions WHERE expires_at<=NOW()'),'Session cleanup failed:');
+ poll(quarterHour,()=>pool.query("DELETE FROM tasks WHERE deleted_at < NOW()-INTERVAL '30 days'"),'Trash cleanup failed:');
+
+ function shutdown(){
+  if(stopping)return;
+  stopping=true;
+  for(const stop of stoppers)stop();
+  serverMetrics.stop();
+  memoryReservation.stop();
+  const baileysStopped=Promise.resolve().then(()=>baileysManager.stop())
+   .catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));
+  server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));
+  setTimeout(()=>process.exit(1),25000).unref();
+ }
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }).catch(error=>{console.error('Portal initialization failed:',error.code||error.name);process.exit(1);});
 module.exports={app,RANKS,encodePassword,verifyPassword,sign,unsign,validRoles,sortedRoles,initializeDatabase};

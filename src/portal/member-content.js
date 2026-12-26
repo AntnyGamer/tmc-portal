@@ -1,5 +1,5 @@
 'use strict';
-const {permissionSql}=require('./permissions');
+const {activeAccountSql,permissionSql}=require('./permissions');
 const {deploymentBranch,isPreview}=require('./deployment-env');
 const path=require('node:path');
 const {isDeepStrictEqual}=require('node:util');
@@ -9,7 +9,7 @@ const {problem,field}=require('./member-hub-common');
 const defaultRules=require('../../content/member-rules.json');
 const defaultOffers=Object.freeze([{id:'recruitment',title:'Membership recruitment drive'},{id:'donation',title:'Fundraising promo'}]);
 const DEFAULT_OFFERS_BY_ID=new Map(defaultOffers.map(x=>[x.id,x]));
-const PNG_MAGIC=Buffer.from('89504e470d0a1a0a','hex');
+const {uploadedImageType}=require('../data/media-sniff');
 const schema=`
  CREATE TABLE IF NOT EXISTS portal_member_content (
   scope TEXT NOT NULL,
@@ -41,9 +41,7 @@ function validateImage(value){
  if(typeof value!=='string'||value.length>Math.ceil(MAX_IMAGE/3)*4)throw problem('Choose a PNG, JPEG or WebP image up to 4 MB.');
  const bytes=Buffer.from(value,'base64');
  if(!bytes.length||bytes.length>MAX_IMAGE||bytes.toString('base64')!==value)throw problem('Invalid image.');
- const mime=bytes.length>=24&&bytes.subarray(0,8).equals(PNG_MAGIC)&&bytes.toString('ascii',12,16)==='IHDR'?'image/png':
-  bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217?'image/jpeg':
-  bytes.length>=16&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+ const mime=uploadedImageType(bytes);
  if(!mime)throw problem('Choose a PNG, JPEG or WebP image.');
  return {image:value,mime};
 }
@@ -60,7 +58,7 @@ function checkRevision(body,current){
 }
 async function saveContent(pool,scope,kind,current,body,token,user){
  const result=await pool.query(`INSERT INTO portal_member_content(scope,kind,revision,body,ack_token)
- SELECT $1,$2,$3+1,$4::jsonb,$5 WHERE EXISTS(SELECT 1 FROM people WHERE id=$6 AND ${permissionSql('content')} AND is_active AND password_hash IS NOT NULL AND credential_version=$7)
+ SELECT $1,$2,$3+1,$4::jsonb,$5 WHERE EXISTS(SELECT 1 FROM people WHERE id=$6 AND ${permissionSql('content')} AND ${activeAccountSql()} AND credential_version=$7)
  ON CONFLICT(scope,kind) DO UPDATE SET revision=EXCLUDED.revision,body=EXCLUDED.body,ack_token=EXCLUDED.ack_token
  WHERE portal_member_content.revision=$3 RETURNING revision`,[scope,kind,current.revision,JSON.stringify(body),token,user.personId,user.version]);
  if(!result.rowCount)throw problem('The page changed or your administrator access was revoked. Refresh and try again.',409);
@@ -71,7 +69,7 @@ function registerMemberContent(app,{pool,member,admin,changes}){
   const version=rulesVersion(await getRulesToken(pool,scope));
   const {rows}=await pool.query(`SELECT p.id::text,p.name,p.portal_type,k.acknowledged_at FROM people p
    LEFT JOIN portal_acknowledgments k ON k.person_id=p.id AND k.kind='rules' AND k.item_id=$2 AND k.revision=$1
-   WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL ORDER BY p.name`,[version,ackId]);
+   WHERE ${activeAccountSql('p')} ORDER BY p.name`,[version,ackId]);
   res.json({people:rows,version});
  });
  app.get(['/api/rules','/api/hub/rules'],...member,async(req,res)=>{

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 import json
-import os
-import tempfile
 import urllib.request
 from pathlib import Path
+from reconcile import atomic_json
 
 
 TARGET = Path('/etc/tmc-preview/github-oidc-jwks.json')
@@ -23,18 +22,7 @@ def main():
     if any(key.get('kty') != 'RSA' or key.get('use') != 'sig' or not key.get('kid') for key in keys):
         raise ValueError('invalid_jwks')
 
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix='.github-oidc-jwks.', dir=TARGET.parent)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump(value, stream, separators=(',', ':'))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temp_name, 0o644)
-        os.replace(temp_name, TARGET)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
+    atomic_json(TARGET, value)
 
 
 if __name__ == '__main__':

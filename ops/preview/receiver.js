@@ -113,13 +113,15 @@ async function writeStatus(stateDirectory,value){
  if(Number.isInteger(pullRequest))status.pull_request=pullRequest;
  if(validSha(value.sha))status.sha=value.sha.toLowerCase();
  if(typeof value.detail==='string')status.detail=value.detail;
- const directory=path.join(stateDirectory,'status');
- await fs.promises.mkdir(directory,{recursive:true,mode:0o750});
- const target=path.join(directory,'latest.json');
+ return writeAtomicJson(path.join(stateDirectory,'status','latest.json'),status,0o750);
+}
+
+async function writeAtomicJson(target,value,directoryMode){
+ await fs.promises.mkdir(path.dirname(target),{recursive:true,mode:directoryMode});
  const temporary=`${target}.${crypto.randomUUID()}.tmp`;
+ const flag=fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW;
  try{
-  const handle=await fs.promises.open(temporary,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
-  try{await handle.writeFile(JSON.stringify(status));await handle.sync();}finally{await handle.close();}
+  await fs.promises.writeFile(temporary,JSON.stringify(value),{flag,mode:0o600,flush:true});
   await fs.promises.rename(temporary,target);
  }finally{await fs.promises.unlink(temporary).catch(()=>{});}
 }
@@ -146,15 +148,8 @@ async function removeOlderUploads(directory,runId,runAttempt){
  }
 }
 
-async function enqueue(stateDirectory,manifest){
- const directory=path.join(stateDirectory,'inbox');
- await fs.promises.mkdir(directory,{recursive:true,mode:0o700});
- const target=path.join(directory,`${manifest.job_id}.ready`);
- const temporary=`${target}.${crypto.randomUUID()}.tmp`;
- try{
-  await fs.promises.writeFile(temporary,JSON.stringify(manifest),{flag:'wx',mode:0o600});
-  await fs.promises.rename(temporary,target);
- }finally{await fs.promises.unlink(temporary).catch(()=>{});}
+function enqueue(stateDirectory,manifest){
+ return writeAtomicJson(path.join(stateDirectory,'inbox',`${manifest.job_id}.ready`),manifest,0o700);
 }
 
 function response(res,status,value){

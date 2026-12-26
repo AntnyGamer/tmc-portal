@@ -1,14 +1,14 @@
 'use strict';
+const {loadServiceWorker}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {readFileSync}=require('node:fs');
-const {runInNewContext}=require('node:vm');
-const {join}=require('node:path');
 const origin='https://portal.example';
-const source=readFileSync(join(__dirname,'../public/sw.js'),'utf8');
 function worker(clients=[],skip=Promise.resolve()){
- const handlers=new Map(),opened=[];
- runInNewContext(source,{URL,self:{location:{origin},addEventListener:(name,fn)=>handlers.set(name,fn),skipWaiting:()=>skip,clients:{matchAll:async()=>clients,openWindow:async url=>{opened.push(url);}}}});
+ const opened=[];
+ const handlers=loadServiceWorker({
+  location:{origin},skipWaiting:()=>skip,
+  clients:{matchAll:async()=>clients,openWindow:async url=>{opened.push(url);}}
+ });
  return {handlers,opened};
 }
 function click(w,destination){

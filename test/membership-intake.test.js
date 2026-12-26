@@ -1,9 +1,9 @@
 'use strict';
+const {PGlite,withServer,createPool}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
 const intake=require('../src/portal/membership-intake');
 const {processMembershipDelivery}=require('../src/portal/membership-delivery');
 const SITE='https://www.themoralcoalition.org';
@@ -12,6 +12,15 @@ const candidate={firstName:'Example',lastName:'Member',email:' Example@Example.i
  birthdate:'2000-10-11',reason:'I would like to volunteer.',acceptTerms:'2026-11-28-v8',
  subscribe:true,referral:'abcdefgh',captcha:'synthetic-token'};
 const ok=data=>({ok:true,json:async()=>data});
+const PEOPLE_FULL=`CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,participation_mode VARCHAR(9),
+ email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);`;
+const PEOPLE_STATUS='CREATE TABLE people(id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);';
+async function createIntakeDb(t,{peopleSql=PEOPLE_STATUS,extraSql=''}={}){
+ const db=new PGlite();
+ t.after(()=>db.close());
+ await db.exec(peopleSql+'\n'+extraSql);
+ return {db,pool:createPool(db)};
+}
 
 test('preview and nonproduction processes cannot enable public membership intake',()=>{
  const fixture={TMC_DEPLOYMENT_BRANCH:'main',NODE_ENV:'production',TMC_PORTAL_APPLICATIONS_ENABLED:'true',
@@ -38,15 +47,7 @@ test('preview and nonproduction processes cannot enable public membership intake
 });
 
 test('verifies, reviews, approves and provisions exactly one portal member with durable work',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec(`
-  CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,participation_mode VARCHAR(9),
-   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
-  ${require('../src/portal/builtin-automations').schema}
-  ${intake.schema}
- `);
- const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const {db,pool}=await createIntakeDb(t,{peopleSql:PEOPLE_FULL,extraSql:require('../src/portal/builtin-automations').schema+'\n'+intake.schema});
  const posted=intake.parseApplication(candidate);
  assert.equal(posted.email,'example@example.invalid');
  assert.equal(posted.details.referral,'ABCDEFGH');
@@ -206,10 +207,7 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
    return ok({success:true,hostname:'example.invalid',action:'membership_apply'});
   }});
  app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.message}));
- const server=app.listen(0,'127.0.0.1');
- await new Promise(resolve=>server.once('listening',resolve));
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port;
+ const origin=await withServer(t,app);
  const endpoint=origin+intake.APPLY;
  const options=await fetch(endpoint,{method:'OPTIONS',headers:{Origin:SITE}});
  assert.equal(options.status,204);
@@ -234,38 +232,31 @@ test('public intake has scoped CORS and rejects missing or mismatched Turnstile 
 });
 
 test('expired delivery claims are not shown as currently sending',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
-  ${intake.schema}
+ const {db}=await createIntakeDb(t,{extraSql:`${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
    VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
     '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours');
   INSERT INTO membership_delivery(application_id,kind,generation,attempts,claimed_until)
-   VALUES('11111111-1111-4111-8111-111111111111','verify','22222222-2222-4222-8222-222222222222',1,NOW()-INTERVAL '2 minutes')`);
+   VALUES('11111111-1111-4111-8111-111111111111','verify','22222222-2222-4222-8222-222222222222',1,NOW()-INTERVAL '2 minutes')`});
  const view=await intake.listPortalApplications({query:db.query.bind(db)});
  assert.equal(view.unverified[0].verifyStatus,'Retrying');
  assert.notEqual(view.unverified[0].verifyStatus,'Sending');
 });
 
 test('application review keeps its place when another reviewer clears earlier applications',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT); ${intake.schema}
+ const {db}=await createIntakeDb(t,{extraSql:`${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at,verified_at)
   SELECT ('11111111-1111-4111-8111-'||lpad(n::text,12,'0'))::uuid,
    n||'@example.invalid','{"first":"Applicant","last":"Example"}','pending',NOW(),
    CASE WHEN n<=18 THEN '2026-12-03T21:00:00.123456Z'::timestamptz END
-  FROM generate_series(1,23) n`);
+  FROM generate_series(1,23) n`});
  const app=express(),pass=(req,res,next)=>next();
  intake.registerMembershipIntake(app,{pool:{query:db.query.bind(db)},key:KEY,ensureDatabase:pass,
   throttle:()=>pass,session:pass,requireMember:pass,requireAdmin:pass,urlencoded:express.urlencoded({extended:false}),
   config:()=>({review:true})});
  app.use((error,req,res,next)=>res.sendStatus(error.status||500));
- const server=app.listen(0,'127.0.0.1');
- await new Promise(resolve=>server.once('listening',resolve));
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const endpoint='http://127.0.0.1:'+server.address().port+'/api/hub/portal-applications';
+ const base=await withServer(t,app);
+ const endpoint=base+'/api/hub/portal-applications';
  const request=query=>fetch(endpoint+query);
  const lastNumber=({id})=>Number(id.slice(-12));
  const first=await (await request('')).json();
@@ -284,13 +275,10 @@ test('application review keeps its place when another reviewer clears earlier ap
 });
 
 test('schema initialization preserves existing delivery history idempotently',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec(`CREATE TABLE people (id BIGSERIAL PRIMARY KEY,password_hash TEXT,is_active BOOLEAN,email_address TEXT);
-  ${intake.schema}
+ const {db}=await createIntakeDb(t,{extraSql:`${intake.schema}
   INSERT INTO membership_applications(id,email,details,status,verify_expires_at)
    VALUES('11111111-1111-4111-8111-111111111111','applicant@example.invalid',
-    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours')`);
+    '{"first":"Applicant","last":"Example"}','unverified',NOW()+INTERVAL '24 hours')`});
  const generation=crypto.randomUUID();
  await db.query(`INSERT INTO membership_delivery(application_id,kind,generation,sent_at)
   VALUES($1,'verify',$2,NOW()-INTERVAL '3 minutes')`,['11111111-1111-4111-8111-111111111111',generation]);
@@ -306,15 +294,7 @@ test('schema initialization preserves existing delivery history idempotently',as
 });
 
 test('rejected applicants can reapply with fresh verification while blocked applicants remain blocked',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec(`
-  CREATE TABLE people(id BIGSERIAL PRIMARY KEY,name TEXT,rank TEXT,roles TEXT[],portal_type TEXT,other_label TEXT,participation_mode VARCHAR(9),
-   email_address TEXT,activation_hash TEXT,activation_expires_at TIMESTAMPTZ,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT,member_since DATE);
-  ${require('../src/portal/builtin-automations').schema}
-  ${intake.schema}
- `);
- const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const {db,pool}=await createIntakeDb(t,{peopleSql:PEOPLE_FULL,extraSql:require('../src/portal/builtin-automations').schema+'\n'+intake.schema});
  const events=[];
  const admin={id:'1',personId:null,level:'admin'};
  const adminWrite=(user,fn)=>fn(db);
@@ -362,19 +342,13 @@ test('rejected applicants can reapply with fresh verification while blocked appl
 
 
 test('the first email verification relays a signed outcome without applicant details',async t=>{
- const db=new PGlite();
- t.after(()=>db.close());
- await db.exec('CREATE TABLE people(id BIGSERIAL PRIMARY KEY,email_address TEXT);'+intake.schema);
- const pool={query:db.query.bind(db),connect:async()=>({query:db.query.bind(db),release(){}})};
+ const {db,pool}=await createIntakeDb(t,{extraSql:intake.schema});
  const app=express();
  app.use((_req,res,next)=>{res.set('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; frame-src 'self'; form-action 'self'");next();});
  const noop=(_req,_res,next)=>next();
  intake.registerMembershipIntake(app,{pool,key:KEY,urlencoded:express.urlencoded({extended:false}),ensureDatabase:noop,
   throttle:()=>noop,session:noop,requireMember:noop,requireAdmin:noop,productionAnalytics:true,analyticsKey:KEY});
- const server=app.listen(0,'127.0.0.1');
- await require('node:events').once(server,'listening');
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port;
+ const origin=await withServer(t,app);
  const confirm=body=>fetch(origin+intake.CONFIRM,{method:'POST',body:new URLSearchParams({token:body})});
  const scenarios=[{email:'new@example.invalid',state:null,flag:'2'},{email:'blocked@example.invalid',state:'suppressed',flag:'1'},
   {email:'existing@example.invalid',state:'subscribed',flag:'1'}];

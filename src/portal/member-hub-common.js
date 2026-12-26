@@ -1,8 +1,10 @@
 'use strict';
 const {httpError:problem}=require('../http-error');
-const {allowed}=require('./permissions');
+const {activeAccountSql,allowed}=require('./permissions');
 const {withTransaction}=require('../data/transaction');
 
+const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const UUID_INSENSITIVE=new RegExp(UUID.source,'i');
 const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
 const publicCalendarFeed = () => (process.env.TMC_PUBLIC_CALENDAR ?? 'true') === 'true' ? PUBLIC_CALENDAR_PATH : null;
 
@@ -61,7 +63,7 @@ function transaction(pool, user, work, area) {
  return withTransaction(pool, async db => {
   const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, extra_permissions, roles,
    portal_type AS "gateType" FROM people WHERE id=$1 AND credential_version=$2
-   AND is_active AND password_hash IS NOT NULL FOR SHARE`, [user.personId, user.version]);
+   AND ${activeAccountSql()} FOR SHARE`, [user.personId, user.version]);
   if (!actor) throw problem('Please sign in again.', 401);
   actor.level = actor.is_admin ? 'admin' : 'member';
   if (area && !canManage(actor, area)) throw problem('You do not have permission to manage this section.', 403);
@@ -106,5 +108,5 @@ function zonedInstant(value, zone, occurrence = 'earlier', optional = false) {
  return new Date(occurrence === 'later' ? matches.at(-1) : matches[0]);
 }
 
-module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
+module.exports = {UUID, UUID_INSENSITIVE, problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
  publicCalendarFeed, PUBLIC_CALENDAR_PATH, managerRoles};

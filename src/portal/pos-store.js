@@ -1,13 +1,19 @@
 'use strict';
-const {createHash}=require('node:crypto');
+const {createHash,randomBytes}=require('node:crypto');
 const {httpError}=require('../http-error');
+const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
 const {isPreview}=require('./deployment-env');
-const qrCode=require('qrcode-generator');
+const {makeQR}=require('./qr');
+const WINDOW_BEFORE_MS=2*60_000;
+const WINDOW_AFTER_MS=24*60*60_000;
 
 // Keep immutable sale snapshots even if an account or a product later disappears.
-// The ledger projects one row per sale, never a second copy in the shared sheet.
+// The ledger is authoritative; the donation sheet is a separate projection.
+const CARD_MIN_CENTS=100;
 const generalId='00000000-0000-4000-8000-000000000001';
+const REF_ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const REF_TOKEN=/\bTMC-[A-HJ-NP-Z2-9]{8}\b/gi;
 const schema=`
  CREATE TABLE IF NOT EXISTS pos_fundraisers (
   id UUID PRIMARY KEY, name VARCHAR(90) NOT NULL, active BOOLEAN NOT NULL,
@@ -24,16 +30,27 @@ const schema=`
   amount INTEGER NOT NULL CHECK(amount BETWEEN 1 AND 99999999),
   tendered INTEGER CHECK(tendered>=amount),
   reference TEXT, reader TEXT, sandbox BOOLEAN NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','paid','refund_pending','partial','refunded','void')),
+  status TEXT NOT NULL CHECK(status IN ('pending','awaiting_transfer','paid','refund_pending','partial','refunded','void')),
   fee INTEGER CHECK(fee>=0), refunded INTEGER NOT NULL DEFAULT 0 CHECK(refunded BETWEEN 0 AND amount),
   paid_at TIMESTAMPTZ, refund_key UUID, refund_id TEXT, revision INTEGER NOT NULL DEFAULT 1,
+  donor JSONB, provider TEXT, payment_ref TEXT, verification TEXT, square_order_id TEXT, reconciled_at TIMESTAMPTZ,
   CHECK(method='card' OR fee IS NOT NULL),
   CHECK(status NOT IN ('paid','partial','refunded','refund_pending') OR paid_at IS NOT NULL)
  );
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS donor JSONB;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS provider TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS payment_ref TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS verification TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS square_order_id TEXT;
+ ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ;
+ ALTER TABLE pos_sales DROP CONSTRAINT IF EXISTS pos_sales_status_check;
+ ALTER TABLE pos_sales ADD CONSTRAINT pos_sales_status_check
+  CHECK(status IN ('pending','awaiting_transfer','paid','refund_pending','partial','refunded','void'));
+ DROP INDEX IF EXISTS pos_reader_pending;
  CREATE UNIQUE INDEX IF NOT EXISTS pos_reference ON pos_sales(method,sandbox,lower(reference)) WHERE reference IS NOT NULL AND (method='card' OR status<>'void');
  CREATE UNIQUE INDEX IF NOT EXISTS pos_transfer_refund ON pos_sales(method,sandbox,lower(refund_id))
   WHERE method IN ('cashapp','zelle') AND refund_id IS NOT NULL;
- CREATE UNIQUE INDEX IF NOT EXISTS pos_reader_pending ON pos_sales(reader,sandbox) WHERE method='card' AND status='pending';
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_payment_ref ON pos_sales(payment_ref) WHERE payment_ref IS NOT NULL;
  CREATE INDEX IF NOT EXISTS pos_history ON pos_sales(sandbox,created_at DESC,id);
  CREATE INDEX IF NOT EXISTS pos_fund_history ON pos_sales(fundraiser,created_at DESC);
  CREATE TABLE IF NOT EXISTS pos_audit (
@@ -41,9 +58,55 @@ const schema=`
   actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
  CREATE INDEX IF NOT EXISTS pos_audit_sale ON pos_audit(sale,id);
- CREATE OR REPLACE VIEW pos_ledger AS
- SELECT *, CASE WHEN status IN ('void','pending') THEN 0 ELSE amount END AS gross,
-   CASE WHEN status IN ('void','pending') THEN 0 ELSE amount-refunded-fee END AS net
+ CREATE TABLE IF NOT EXISTS pos_payment_events (
+  id BIGSERIAL PRIMARY KEY,
+  gmail_message_id TEXT NOT NULL UNIQUE,
+  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','unknown')),
+  amount INTEGER CHECK(amount BETWEEN 1 AND 99999999),
+  provider_tx_id TEXT,
+  payment_ref TEXT,
+  destination TEXT,
+  received_at TIMESTAMPTZ NOT NULL,
+  auth_ok BOOLEAN NOT NULL,
+  match_state TEXT NOT NULL CHECK(match_state IN ('matched','reconciled','unmatched','conflict','ignored')),
+  matched_sale UUID REFERENCES pos_sales,
+  match_reason VARCHAR(160) NOT NULL DEFAULT '',
+  raw_sha256 TEXT NOT NULL,
+  resolved_by TEXT,
+  resolved_at TIMESTAMPTZ,
+  resolution_note VARCHAR(300),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_event_provider_tx
+  ON pos_payment_events(method,lower(provider_tx_id)) WHERE provider_tx_id IS NOT NULL;
+ CREATE UNIQUE INDEX IF NOT EXISTS pos_event_sale
+  ON pos_payment_events(matched_sale) WHERE matched_sale IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS pos_event_state ON pos_payment_events(match_state,received_at DESC);
+ CREATE TABLE IF NOT EXISTS pos_donation_sync (
+  sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
+  retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts INTEGER NOT NULL DEFAULT 0, last_error VARCHAR(160), lease_until TIMESTAMPTZ
+ );
+ ALTER TABLE pos_donation_sync ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+ ALTER TABLE pos_donation_sync ADD COLUMN IF NOT EXISTS last_error VARCHAR(160);
+ ALTER TABLE pos_donation_sync ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+ CREATE OR REPLACE FUNCTION queue_pos_donation() RETURNS trigger LANGUAGE plpgsql AS $queue$
+ BEGIN
+  IF NOT NEW.sandbox AND NEW.kind='donation' AND NEW.paid_at IS NOT NULL AND NEW.status<>'void'
+   AND (TG_OP='INSERT' OR OLD.paid_at IS NULL OR OLD.kind<>'donation') THEN
+   INSERT INTO pos_donation_sync(sale) VALUES(NEW.id) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+ END;
+ $queue$;
+ CREATE OR REPLACE TRIGGER pos_donation_queue AFTER INSERT OR UPDATE ON pos_sales FOR EACH ROW EXECUTE FUNCTION queue_pos_donation();
+ DROP VIEW IF EXISTS pos_ledger;
+ CREATE VIEW pos_ledger AS
+ SELECT id,request_hash,fundraiser,title,operator_id,operator_name,created_at,kind,items,method,amount,tendered,
+   reference,reader,sandbox,status,fee,refunded,paid_at,refund_key,refund_id,revision,
+   provider,payment_ref,verification,reconciled_at,
+   CASE WHEN status IN ('void','pending','awaiting_transfer') THEN 0 ELSE amount END AS gross,
+   CASE WHEN status IN ('void','pending','awaiting_transfer') THEN 0 ELSE amount-refunded-fee END AS net
  FROM pos_sales;
 `;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -64,9 +127,55 @@ function cents(value,min=1,max=99999999){
  return value;
 }
 function transferId(value){
- const ref=field(value,80);
+ const ref=field(value,80).replace(/^#/,'');
  check(/^[\w.-]{3,80}$/.test(ref)&&!/(?:\d[._-]*){13}/.test(ref),'Use the transfer ID only. Never enter card numbers.');
  return ref;
+}
+function generatePaymentRef(){
+ const bytes=randomBytes(8);
+ let code='';
+ for(let i=0;i<8;i++)code+=REF_ALPHABET[bytes[i]&31];
+ return 'TMC-'+code;
+}
+function extractPaymentRefs(text){
+ const matches=String(text||'').match(REF_TOKEN)||[];
+ return [...new Set(matches.map(v=>v.toUpperCase()))];
+}
+function transferPaymentUrl(method,rawUrl,amount){
+ if(!rawUrl)return '';
+ const parsed=URL.parse(rawUrl);
+ if(!parsed||parsed.protocol!=='https:'||parsed.username||parsed.password)return '';
+ if(method==='cashapp'){
+  // Cash App officially pre-fills amount via https://cash.app/$cashtag/<amount>; notes are unsupported via URL.
+  const host=parsed.hostname.toLowerCase();
+  const tag=/^\/(\$[A-Za-z][A-Za-z0-9_]{0,29})\/?$/.exec(parsed.pathname)?.[1];
+  if((host==='cash.app'||host==='www.cash.app')&&tag&&Number.isSafeInteger(amount)&&amount>0){
+   return `https://cash.app/${tag}/${(amount/100).toFixed(2)}`;
+  }
+ }
+ // Preserve Zelle URLs verbatim because banking apps do not reliably support custom amount/memo fields.
+ return parsed.href;
+}
+function transferTargets(config){
+ const zelleUrl=config?.instructions?.zelle?.url||'';
+ const cashappUrl=config?.instructions?.cashapp?.url||'';
+ let zelle=null,cashapp=null;
+ if(zelleUrl){
+  const parsed=URL.parse(zelleUrl);
+  const dataParam=parsed?.hostname?.toLowerCase()==='enroll.zellepay.com'?parsed.searchParams.get('data'):null;
+  if(dataParam){
+   try{
+    const decoded=JSON.parse(Buffer.from(dataParam,'base64').toString('utf8'));
+    if(typeof decoded?.token==='string'&&decoded.token.trim())zelle=decoded.token.trim().toLowerCase();
+   }catch{}
+  }
+ }
+ if(cashappUrl){
+  const parsed=URL.parse(cashappUrl);
+  const tag=/^\/(\$[A-Za-z][A-Za-z0-9_]{0,29})/.exec(parsed?.pathname||'')?.[1];
+  if(tag&&['cash.app','www.cash.app'].includes(parsed?.hostname?.toLowerCase()))cashapp=tag.toLowerCase();
+ }
+ return {zelle,cashapp};
 }
 function configuration(body){
  const name=field(body.name,90);
@@ -80,7 +189,7 @@ function configuration(body){
  const enabled=methods.filter(v=>body.methods.includes(v));
  const instructions={};
  for(const key of ['zelle','cashapp']){
-  const text=field(body.instructions?.[key]?.text??'',300,enabled.includes(key));
+  const text=field(body.instructions?.[key]?.text??'',300,false);
   const url=field(body.instructions?.[key]?.url??'',350,false);
   if(url){
    const target=URL.parse(url);
@@ -94,24 +203,43 @@ function configuration(body){
 const canSell=(user,fund)=>fund.active&&(allowed(user,'fundraisers')||allowed(user,'register')&&
  (!fund.config.operators.length||fund.config.operators.includes(user.personId)));
 function paymentQR(value){
- const qr=qrCode(0,'M');
- qr.addData(value,'Byte');
- qr.make();
- return qr.createDataURL(7);
+ return makeQR(value).createDataURL(7);
 }
-function catalog(fund,terminal){
+
+function uniqueConflict(message,constraint='pos_reference'){
+ return error=>{
+  if(error.code==='23505'&&error.constraint===constraint)check(false,message,409);
+  throw error;
+ };
+}
+function catalog(fund,square){
  const {presets,products,methods,instructions}=fund.config;
  const transfer={};
  for(const key of ['zelle','cashapp']){
   if(!methods.includes(key))continue;
-  const {text,url}=instructions[key];
+  const {text,url}=instructions[key]||{text:'',url:''};
   transfer[key]={text};
-  if(url&&!isPreview())transfer[key].qr=paymentQR(new URL(url).href);
+  if(url&&!isPreview()){
+   transfer[key].qr=paymentQR(new URL(url).href);
+   transfer[key].hasLink=true;
+  }
  }
- return {id:fund.id,name:fund.name,version:fund.version,presets,products,methods:methods.filter(key=>key!=='card'||terminal),instructions:transfer};
+ return {id:fund.id,name:fund.name,version:fund.version,presets,products,methods:methods.filter(key=>key!=='card'||square),instructions:transfer};
 }
-async function audit(db,row,user,action,detail=''){
- const actor=user?user.personName+' (#'+user.personId+')':'Stripe';
+function transferDisplay(fund,sale){
+ const cfg=fund?.config?.instructions?.[sale.method];
+ if(!cfg||isPreview())return null;
+ const url=transferPaymentUrl(sale.method,cfg.url,sale.amount);
+ return {
+  text:cfg.text||'',
+  url:url||null,
+  qr:url?paymentQR(url):null,
+  amountPrefilled:sale.method==='cashapp'&&!!url&&url.endsWith('/'+(sale.amount/100).toFixed(2)),
+  memoSupported:false
+ };
+}
+async function audit(db,row,user,action,detail='',actorLabel='Square'){
+ const actor=user?user.personName+' (#'+user.personId+')':actorLabel;
  await db.query('INSERT INTO pos_audit(sale,fundraiser,actor,action,detail) VALUES($1,$2,$3,$4,$5)',
   [row.id,row.fundraiser,actor,action,detail]);
 }
@@ -121,23 +249,34 @@ async function findSale(db,key,user,lock=false){
  return sale;
 }
 function receipt(row){
- const {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox}=row;
- return {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox};
+ const {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox,provider,payment_ref,verification,reconciled_at}=row;
+ return {id,fundraiser,title,created_at,paid_at,items,kind,method,amount,tendered,status,refunded,sandbox,provider,payment_ref,verification,reconciled_at};
 }
-async function checkout(db,user,body,terminal){
+async function checkout(db,user,body,square){
  const key=id(body.id),fundraiser=id(body.fundraiser);
  const {kind,method,version}=body;
  check(['donation','purchase'].includes(kind)&&methods.includes(method),'Select a transaction type and payment method.');
  const amount=cents(body.amount),custom=cents(body.custom,0);
  const tendered=method==='cash'?cents(body.tendered,amount):null;
- check(method==='card'||body.confirmed===true,'Confirm receipt of payment first.');
- const reference=['zelle','cashapp'].includes(method)?transferId(body.reference):null;
+ const card=method==='card';
+ const transfer=!card&&method!=='cash';
+ const deferTransfer=transfer&&!isPreview()&&body.awaitTransfer===true;
+ check(card||deferTransfer||body.confirmed===true,'Confirm receipt of payment first.');
+ const reference=transfer&&!deferTransfer?transferId(body.reference):null;
  check(Array.isArray(body.items)&&body.items.length<=30&&(!body.items.length||kind==='purchase'),'Products must be recorded as a purchase.');
  const lines=body.items.map(item=>[cents(item?.index,0,29),cents(item.quantity,1,99)]);
  check(new Set(lines.map(([index])=>index)).size===lines.length&&Number.isInteger(version));
- const card=method==='card';
- if(card)check(terminal&&body.cardMode===(terminal.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
- const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference])).digest('hex');
+ if(card)check(square&&body.cardMode===(square.live?'live':'sandbox'),'Card settings changed. Reopen the register.',409);
+ const raw=kind==='donation'?body.donor:null;
+ let donor=null;
+ if(raw!=null){
+  check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Check donor details.');
+  donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
+  check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
+  check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
+  if(!Object.values(donor).some(Boolean))donor=null;
+ }
+ const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,deferTransfer,...(donor?[donor]:[])])).digest('hex');
  const {rows:[existing]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
  if(existing){
   check(existing.request_hash===digest,'This checkout ID is already in use.',409);
@@ -152,19 +291,29 @@ async function checkout(db,user,body,terminal){
   return {name:product.name,price:product.price,quantity};
  });
  check(amount===items.reduce((total,p)=>total+p.price*p.quantity,custom),'Total changed. Check the amounts.');
- if(card)check(amount>=50,'Card payments need a configured reader and at least $0.50.');
+ if(card)check(amount>=CARD_MIN_CENTS,'Card payments require at least $1.00.');
+ const status=card?'pending':deferTransfer?'awaiting_transfer':'paid';
+ const provider=card?'square':null;
+ const verification=status==='paid'?'manual':null;
+ const paymentRef=(card||transfer)?generatePaymentRef():null;
  const {rows:[sale]}=await db.query(`INSERT INTO pos_sales
-  (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END)
+  (id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,reference,reader,sandbox,status,fee,paid_at,donor,provider,payment_ref,verification)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17,$18,$19,$20)
   ON CONFLICT DO NOTHING RETURNING *`,
   [key,digest,fundraiser,fund.name,user.personId,user.personName,kind,JSON.stringify(items),method,amount,tendered,reference,
-   card?terminal.reader:null,card?!terminal.live:isPreview(),card?'pending':'paid',card?null:0]);
+   card?square.locationId:null,card?!square.live:isPreview(),status,card?null:0,donor?JSON.stringify(donor):null,
+   provider,paymentRef,verification]);
  if(!sale){
   const {rows:[retry]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
   if(retry?.request_hash===digest)return retry;
-  throw httpError(card?'Reader has an unfinished payment. Check the current sale.':'Payment reference or checkout ID already used.',409);
+  throw httpError('Payment reference or checkout ID already used.',409);
  }
- await audit(db,sale,user,card?'Card requested':'Payment confirmed',method+' · '+amount+' cents');
+ await audit(db,sale,user,card?'Card requested':deferTransfer?'Transfer awaiting payment':'Payment confirmed',
+  `${method} · ${amount} cents${paymentRef?' · '+paymentRef:''}`);
  return sale;
 }
-module.exports={generalId,schema,check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout};
+module.exports={
+ generalId,CARD_MIN_CENTS,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,uniqueConflict,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
+ transferPaymentUrl,transferTargets,configuration,canSell,catalog,transferDisplay,
+ paymentQR,audit,findSale,receipt,checkout
+};

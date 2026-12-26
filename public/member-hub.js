@@ -14,7 +14,7 @@
  const labels = {going:'Going',maybe:'Maybe',declined:'Can’t go',approved:'Confirmed',pending:'Waiting for approval',
   withdrawn:'Withdrawn',denied:'Not approved',
   submitted:'Submitted',reviewing:'In review',planned:'Planned',closed:'Closed'};
- const audience = {all:'Everyone',leadership:'Leadership',other:'Members & volunteers'};
+ const audience=AUDIENCE_LABELS;
  const idPattern = /^[1-9][0-9]{0,17}$/;
  const resourcePattern = /^[A-Za-z0-9_-]{10,120}$/;
  const entryHash = /^#(task|event-registration|event|opportunity|notice|hub-notice|resource|announcement)-([A-Za-z0-9_-]{1,120})$/;
@@ -101,7 +101,10 @@
  const esc = escapeHtml;
  const calendarWeekdays=Array.from({length:7},(_,i)=>`<span>${esc(calendarWeekdayFormat.format(new Date(Date.UTC(2026,0,4+i))))}</span>`).join('');
  const apiRoot = '/api/hub/';
- const request = (path,method,body) => api(apiRoot + path,{method,body:body === undefined ? undefined : JSON.stringify(body),...(/^portal-applications\b/.test(path)||path==='offers'&&method==='PATCH'?{timeoutMs:30000}:{})});
+ function request(path,method,body){
+  const slow=/^portal-applications\b/.test(path)||path==='offers'&&method==='PATCH';
+  return apiJson(apiRoot+path,method,body,slow?{timeoutMs:30000}:undefined);
+ }
  const empty = text => '<p class="muted hub-empty'+(text==='Loading assignments…'||text==='Use the section link to try again.'?'':' portal-empty-state')+'">' + esc(text) + '</p>';
  const button = (action,text,id='',value='',style='small-btn',icon='') => `<button type="button" class="${style}${icon?' icon-control':''}" data-hub="${action}" data-item="${esc(id)}" data-value="${esc(value)}"${icon?' aria-label="'+esc(text)+'" title="'+esc(text)+'"':''}>${icon?controlIcon(icon):esc(text)}</button>`;
  const iconButton = (action,text,icon,id='',value='') => button(action,text,id,value,'small-btn',icon);
@@ -219,9 +222,9 @@
   const rows=agenda.slice(0,4).map(entry=>entry.row);
   if(requiredAnnouncement)rows.unshift(dashboardRow('announcement',requiredAnnouncement.title,requiredAnnouncement.id,'Acknowledgment required'));
   if(nextAssignment&&!tasks.includes(nextAssignment)&&(!agenda.length||overdueAt()(nextAssignment))){
-   rows.unshift(dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,overdueAt()(nextAssignment)?'Overdue':'Next assignment · '+assignmentCaption(nextAssignment)));
+   rows.unshift(dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,overdueAt()(nextAssignment)?'Overdue':'Next assignment: '+assignmentCaption(nextAssignment)));
   }
-  if(!agenda.length&&dashboard)rows.unshift('<div class="day-clear"><p>Your schedule is clear today.</p><button type="button" class="text-btn" data-hub="socials"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg>Connect with members</button><button type="button" class="text-btn" data-hub="opportunities"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 14c1.5-1.5 4-3.5 4-6a3.5 3.5 0 0 0-6-2.5A3.5 3.5 0 0 0 10 8c0 2.5 2.5 4.5 6 7.5M4 17l3-3h5a2 2 0 0 1 0 4H9m3 0h3l4-3a2 2 0 0 1 3 2l-6 5H7l-3-2z"/></svg>Explore ways to get involved</button></div>');
+  if(!agenda.length&&dashboard)rows.unshift('<div class="day-clear"><p>Your schedule is clear today.</p><button type="button" class="text-btn" data-hub="socials"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-4 M16 3a4 4 0 0 1 0 8"/></svg>Connect with members</button><button type="button" class="text-btn" data-hub="opportunities"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 14c1.5-1.5 4-3.5 4-6a3.5 3.5 0 0 0-6-2.5A3.5 3.5 0 0 0 10 8c0 2.5 2.5 4.5 6 7.5M4 17l3-3h5a2 2 0 0 1 0 4H9m3 0h3l4-3a2 2 0 0 1 3 2l-6 5H7l-3-2V17"/></svg>Explore ways to get involved</button></div>');
   if(agenda.length>4)rows.push('<details><summary>Show '+(agenda.length-4)+' more today</summary>'+agenda.slice(4).map(entry=>entry.row).join('')+'</details>');
   $('hubPriority').hidden=false;
   cardList($('hubPriorityAction'),rows.join(''),'Loading today’s schedule…');
@@ -372,7 +375,7 @@
    status('');
    if(registration&&data.canManage&&data.item){
     await openRegistration(data.item.id);
-    return;
+    return token;
    }
    if(registration)showPortalPage(dialog,section,'#event-'+id,true);
    if (focused) {
@@ -389,6 +392,7 @@
     content.innerHTML=section==='diagnostics'?diagnosticsActions(retry):retry;
    }
   }
+  return token;
  }
 
  function adjacentMonth(date,delta) {
@@ -623,22 +627,20 @@
     else if(photoMime.test(file.mimeType))photos.push(file);
    }
    const path=result.path?.length?result.path:[{id:'',name:'Resources'},...(folder?[{id:folder,name:'Folder'}]:[])];
-   const nav='<nav class="resources-path" aria-label="Photo directory">'+path.map((entry,index)=>{
-    const name=esc(index?entry.name:'Shared Resources');
-    return (index?'<span class="separator" aria-hidden="true">/</span>':'')+
-     (index===path.length-1?'<span aria-current="location">'+name+'</span>':
-      '<button type="button" class="text-btn" data-photo-folder="'+esc(index?entry.id:'')+'">'+name+'</button>');
-   }).join('')+'</nav>';
+   const nav=el('nav',{className:'resources-path'});
+   nav.setAttribute('aria-label','Photo directory');
+   renderResourceBreadcrumb(nav,path,'Shared Resources',{photo:true});
    const row=(file,isFolder)=>'<button type="button" class="hub-photo-file" '+(isFolder?'data-photo-folder':'data-photo-resource')+'="'+esc(file.id)+'"'+(!isFolder?' aria-pressed="false"':'')+' aria-label="'+(isFolder?'Open folder: ':'Select photo: ')+esc(file.name)+'">'+
     (!isFolder?'<span class="hub-photo-thumbnail">':'')+'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+
     (isFolder?'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>':
      '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>')+
     '</svg>'+(!isFolder?'<img src="/api/resources/'+encodeURIComponent(file.id)+'/thumbnail?scope=member" alt="" loading="lazy" decoding="async"'+(file.mimeType==='image/gif'?'':' data-original-preview')+'></span>':'')+'<span>'+esc(file.name)+'</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 18 6-6-6-6"/></svg></button>';
-   list.innerHTML=nav+
+   list.innerHTML=
     (folders.length||photos.length?'<div class="hub-photo-directory">'+folders.map(file=>row(file,true)).join('')+photos.map(file=>row(file,false)).join('')+'</div>':
      '<p class="portal-empty-state">No compatible photos here.</p>')+
     (page?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'">First page</button>':'')+
     (result.nextPageToken?'<button type="button" class="text-btn" data-photo-folder="'+esc(folder)+'" data-photo-page="'+esc(result.nextPageToken)+'">Next page</button>':'');
+   list.prepend(nav);
    syncPhotoHighlight(panel.closest('form'));
   }catch(error){if(list.isConnected&&list.dataset.load===token){list.textContent=error.message;list.dataset.retry='true';}}
  }
@@ -646,10 +648,7 @@
  root.addEventListener('error',event=>{
   const img=event.target;
   if(img.matches?.('.hub-photo-thumbnail img')){
-   if(img.hasAttribute('data-original-preview')){
-    img.removeAttribute('data-original-preview');
-    img.src=img.getAttribute('src').replace('/thumbnail?','/preview?');
-   }else img.remove();
+   if(!img.hasAttribute('data-original-preview')||!retryImagePreview(img))img.remove();
   }else if(img.matches?.('[data-photo-preview]'))img.hidden=true;
  },true);
  root.addEventListener('toggle',event=>{
@@ -907,8 +906,8 @@
   };
   if (taskDialog.open) taskDialog.close();
   let task=target.completedTask||cached();
-  if (!task && target.status!=='completed' && overviewRequest) {
-   await overviewRequest.catch(()=>{});
+  if (!task && target.status!=='completed' && inFlight.overview) {
+   await inFlight.overview.catch(()=>{});
    if (!current()) return;
    task=cached();
   }
@@ -922,15 +921,15 @@
    if (!current()) return;
    if (detail.status==='completed') task=detail;
    else {
-    if (!activeTask()) await (overviewRequest||reload({background:true}));
+    if (!activeTask()) await (inFlight.overview||reload({background:true}));
     if (!current()) return;
     task=activeTask();
    }
   }
   if (!task) throw Error('This assignment is unavailable.');
   let row;
-  if (task.status==='completed' && !overviewLoaded && overviewRequest) {
-   await overviewRequest.catch(()=>{});
+  if (task.status==='completed' && !overviewLoaded && inFlight.overview) {
+   await inFlight.overview.catch(()=>{});
    if (!current()) return;
   }
   if (highlightedTaskId) $('assignment-'+highlightedTaskId)?.classList.remove('hub-highlight');
@@ -1316,7 +1315,7 @@
      select('campaign_id','Campaign',{'':'Select campaign',...Object.fromEntries(campaigns.map(c=>[c.id,c.title]))},''),'Assign',item.referred_id)):'')+
     (!item.rewarded_at&&item.reward_ready?button('reward-referral','Mark reward delivered',item.referred_id):'')+
     (data.canDisqualify?button('referral-review','Disqualify',item.referred_id,'rejected'):''):'';
-   const label=item.referred_name?item.referred_name+' · Referred by: '+item.referrer_name:item.campaign||'Membership referral';
+   const label=item.referred_name?item.referred_name+' — Referred by: '+item.referrer_name:item.campaign||'Membership referral';
    return `<article class="hub-entry"><strong>${esc(label)}</strong><p class="muted">${esc(item.status==='rejected'?'Disqualified':'Approved')} · ${esc(dateString(item.created_at))}${item.rewarded_at?' · Reward delivered':''}</p>
     ${item.status!=='rejected'&&!item.rewarded_at&&item.reward_eligible_at?`<p class="muted">${item.reward_ready?'Reward eligible':'Reward requirements pending'} · Eligible no earlier than: ${esc(dateTimeString(item.reward_eligible_at))}${item.minimum_visits?` · ${esc(item.visit_days)}/${esc(item.minimum_visits)} visit days`:''}</p>`:''}
     ${actions?'<div class="hub-tools">'+actions+'</div>':''}</article>`;
@@ -1385,8 +1384,8 @@
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
  function diagnosticPanel(title,values,footer='',format=esc){
-  const rows=values.map(([name,value])=>`<div><dt>${esc(name)}</dt><dd>${format(value??'Not reported')}</dd></div>`);
-  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3><dl class="hub-diagnostics-list">${rows.join('')}</dl>${footer}</section>`;
+  const details=renderDl('hub-diagnostics-list',values,{format:value=>format(value??'Not reported')});
+  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3>${details}${footer}</section>`;
  }
  function diagnostics(){
   const n=navigator,ua=n.userAgentData;
@@ -1548,7 +1547,7 @@
   const group=(items,label)=>items.length?'<section class="hub-roster-group" data-roster-group><div class="hub-roster-heading" aria-hidden="true"><span>'+label+'</span><span>'+(items.some(item=>item.other_label==='volunteer')?'Date joined':'Member since')+'</span></div><ul aria-label="'+label+'">'+items.map(row).join('')+'</ul></section>':'';
   const applicantRow=item=>{
    const unverified=item.status==='unverified';
-   const statusLabel=unverified?'Awaiting email verification':'Verified · awaiting review';
+   const statusLabel=unverified?'Awaiting email verification':'Verified, awaiting review';
    const badgeClass='hub-verify-badge '+(unverified?'is-pending':'is-sent');
    const submitted=item.submitted_at?'<span>Applied '+esc(dateString(item.submitted_at))+'</span>':'';
    return '<div class="hub-roster-applicant" data-roster-applicant data-roster-applicant-name="'+esc(item.name)+'" data-roster-applicant-email="'+esc(item.email||'')+'">'+
@@ -1560,7 +1559,8 @@
    (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted portal-empty-state" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applicationFields(item,fields){
-  return '<dl class="hub-application-fields">'+fields.map(([label,key])=>'<div class="hub-application-field"><dt>'+esc(label)+'</dt><dd>'+esc(key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided')+'</dd></div>').join('')+'</dl>';
+  const values=fields.map(([label,key])=>[label,key==='submitted'&&item[key]?dateTimeString(item[key]):item[key]||'Not provided']);
+  return renderDl('hub-application-fields',values,{rowClass:'hub-application-field'});
  }
  function verifyTone(status){
   if(status==='Delivery failed')return 'is-failed';
@@ -1795,10 +1795,27 @@
   return data?.items?.find(item=>same(item.id,id))||(includeOther&&data?.otherAccounts?.find(item=>same(item.id,id)));
  }
  async function reopenWithStatus(token,version,args,message,timeout=0,guard=()=>true){
-  await open(...args);
-  if(fresh(token+1,version)&&guard()&&!$('hubStatus').textContent)status(message,timeout);
+  if(!fresh(token,version))return;
+  const opened=await open(...args);
+  if(fresh(opened,version)&&guard()&&!$('hubStatus').textContent)status(message,timeout);
+  return opened;
  }
- async function action({hub:code,item:id,value},target) {
+ const quickActions={
+  announcements:()=>$('shortcutUpdates').click(),
+  library:()=>$('shortcutResources').click(),
+  preferences:()=>$('openSettings').click(),
+  task:({item})=>openTask(item),
+  'task-workspace':({item,value})=>goToAssignment(item,{status:value}),
+  resource:({item})=>openResource(item,resources.scope),
+  notice:({hub,item})=>openNotice(hub,item),
+  'hub-notice':({hub,item})=>openNotice(hub,item),
+  'older-hub':()=>loadNotices(true),
+  print:()=>window.print(),
+  participants:({item},target)=>participants(item,target),
+  'download-qr':()=>downloadReferralQR(data.qr)
+ };
+ async function action(details,target) {
+  const {hub:code,item:id,value}=details;
   if(view==='roster'&&canAccessRoster()&&['roster-add','roster-edit','roster-dashboard'].includes(code)){
    if(code==='roster-add'){if(canDo('members'))openPerson();return;}
    const item=findRosterRecord(id,canDo('members'));
@@ -1867,7 +1884,7 @@
   }
   if(code==='rules-acknowledge'&&view==='rules'&&!data?.acknowledged){
    const token=revision,version=sessionVersion;
-   await api('/api/rules/acknowledge',{method:'POST',body:JSON.stringify({version:data.version})});
+   await apiJson('/api/rules/acknowledge','POST',{version:data.version});
    if(version===sessionVersion){void window.TMCContent?.refreshRules(true);void refreshDashboard(true);}
    if(fresh(token,version))await open('rules');
    return;
@@ -1910,8 +1927,8 @@
    const token=revision,version=sessionVersion;
    const resend=await request('portal-applications/'+id+'/resend','POST',{kind:'verify'});
    if(fresh(token,version)&&canDo('members')){
-    await reopenWithStatus(token,version,['applications'],resend?.simulated?'Verification email queued (simulated in preview).':'Verification email queued for delivery.',5000,()=>canDo('members'));
-    if(fresh(token+1,version)&&view==='applications'&&canDo('members')){
+    const opened=await reopenWithStatus(token,version,['applications'],resend?.simulated?'Verification email queued (simulated in preview).':'Verification email queued for delivery.',5000,()=>canDo('members'));
+    if(fresh(opened,version)&&view==='applications'&&canDo('members')){
      const card=[...content.querySelectorAll('button[data-hub="application-resend"]')].find(b=>b.dataset.item===id)?.closest('details');
      if(card){card.closest('.hub-application-waiting').open=true;card.open=true;}
     }
@@ -1944,12 +1961,7 @@
    toggleNotifications(false);
    return window.TMCContent?.focusAnnouncement(id,true);
   }
-  if (code==='announcements') return $('shortcutUpdates').click();
-  if (code==='library') return $('shortcutResources').click();
-  if (code==='preferences') return $('openSettings').click();
-  if (code==='task') return openTask(id);
-  if (code==='task-workspace') return goToAssignment(id,{status:value});
-  if (code==='resource') return openResource(id,resources.scope);
+  if(Object.hasOwn(quickActions,code))return quickActions[code](details,target);
   if (code==='more-favorites') {
    const token=revision,version=sessionVersion;
    const page=await request('resources?scope='+resources.scope+'&offset='+encodeURIComponent(value));
@@ -1959,20 +1971,17 @@
    content.querySelector('[data-hub="more-favorites"]')?.focus();
    return;
   }
-  if (code==='notice'||code==='hub-notice') return openNotice(code,id);
-  if (code==='older-hub') return loadNotices(true);
   if (code==='favorite') {
    const scope=resources.scope,version=sessionVersion;
    const favorite=target.getAttribute('aria-pressed')!=='true';
    await request('resources/'+id+'?scope='+scope,'PATCH',{favorite});
    if (version!==sessionVersion||scope!==resources.scope||!authenticated())return;
    if (favorite) resources.favoriteIds?.add(id);else resources.favoriteIds?.delete(id);
-   if (scope==='member') memberResourcesRequest=null;
+   if (scope==='member') inFlight.resources=null;
    const current=$('resource-'+id)?.querySelector('[data-hub="favorite"]');
    if(current){current.setAttribute('aria-pressed',String(favorite));current.title=favorite?'Remove favorite':'Add favorite';}
    return;
   }
-  if (code==='print') return window.print();
   if (code==='activity-calendar') {
    const now=displayDateParts(new Date());
    past=false;month=new Date(Date.UTC(now.year,now.month-1,1));
@@ -1986,15 +1995,11 @@
    month=null;past=code!=='activity-list';
    return open(view,'',true);
   }
-  if (code==='participants') return participants(id,target);
-  if (code==='download-qr') return downloadReferralQR(data.qr);
   if (code==='copy-link'||code==='copy-referral'||code==='copy-calendar') {
    const feed=code==='copy-calendar'?$('hubCalendarUrl'):null;
    const text=feed?feed.value:code==='copy-link'?data.link:data.code;
    const token=revision,version=sessionVersion;
-   if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text);if(fresh(token,version))status('Copied.');return; } catch {}
-   }
+   if (await copyText(text)) { if(fresh(token,version))status('Copied.'); return; }
    if(!fresh(token,version)||!target.isConnected)return;
    if (feed) { feed.focus();feed.select();status('Calendar URL selected.'); }
    else window.prompt('Copy this text',text);
@@ -2017,9 +2022,9 @@
   else if (code==='archive') await request(section+'/'+id,'DELETE');
   else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id)
    await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});
-  else if (code==='attendance'||code==='decision') {
+  else if (code==='decision') {
    const [activity,person]=id.split('/');
-   await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});
+   await request(section+'/'+activity+'/participants/'+person,'PATCH',{response:value});
    if (fresh(token,version)) await participants(activity);
    void refreshDashboard(true);
    return;
@@ -2081,14 +2086,6 @@
    rosterSearchCache.set(row,cached);
   }
   return cached;
- }
- function syncChildOrder(parent,nodes,anchor=null){
-  let next=anchor;
-  for(let i=nodes.length-1;i>=0;i--){
-   const node=nodes[i];
-   if(node.nextElementSibling!==next)parent.insertBefore(node,next);
-   next=node;
-  }
  }
  function updateRoster(){
   if(view!=='roster')return;
@@ -2283,11 +2280,6 @@
   element.querySelector('.hub-form-error').textContent=(label?label+': ':'')+event.target.validationMessage;
  },true);
 
- function temporarilyDisable(buttons){
-  const enabled=[...buttons].filter(button=>!button.disabled);
-  for(const button of enabled)button.disabled=true;
-  return ()=>{for(const button of enabled)if(button.isConnected)button.disabled=false;};
- }
  const applicationActions='button[data-hub="application-dismiss"],button[data-hub="application-resend"],button[data-hub="application-decision"],button[data-hub="applications-next"],button[data-hub="applications"],button[data-hub="roster-email"]';
  const reviewActions='button[data-hub="review-opportunity"]';
  document.addEventListener('click',async event=>{
@@ -2319,6 +2311,18 @@
   } finally { restore(); }
  });
 
+ const formRequests={
+  campaign:({id,body,checked})=>request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{
+   ...body,minimum_days:Number(body.minimum_days),minimum_visits:Number(body.minimum_visits),archived:checked('archived')
+  }),
+  'referral-campaign':({id,body})=>request('recruitment/referrals/'+id,'PATCH',{status:'approved',campaign_id:body.campaign_id||null}),
+  poll:({body,checked,fields})=>request('polls','POST',{
+   ...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)
+  }),
+  vote:({id,body})=>request('polls/'+id+'/vote','POST',{option:Number(body.option)}),
+  suggestion:({body})=>request('suggestions','POST',body),
+  moderate:({id,body})=>request('suggestions/'+id,'PATCH',body)
+ };
  content.addEventListener('submit',async event=>{
   const element=event.target;
   if (!element.dataset.hubForm) return;
@@ -2380,14 +2384,12 @@
      id?'Changes saved.':section==='events'?'Event created.':result.item.review_status==='pending'?'Submitted for approval.':'Opportunity posted.',
      0,()=>view===section&&focused===nextId);
     return;
-   }
-   if (mode==='minutes') {
+   }else if(mode==='minutes'){
     const [activity,person]=id.split('/');
     await request(section+'/'+activity+'/participants/'+person,'PATCH',{minutes:Number(body.minutes)});
     if (fresh(token,version)) await participants(activity);
     return;
-   }
-   if (mode==='onboarding') {
+   }else if(mode==='onboarding'){
     const preferences={interests:body.interests.trim(),skills:body.skills.trim(),participation:body.participation||null,
      recognition_enabled:checked('recognition_enabled')};
     await request('profile','PATCH',preferences);
@@ -2395,16 +2397,10 @@
     Object.assign(data.profile,preferences);
     status('Preferences saved.');
     return;
-   } else if (mode==='campaign') await request('recruitment/campaigns'+(id?'/'+id:''),id?'PATCH':'POST',{...body,minimum_days:Number(body.minimum_days),minimum_visits:Number(body.minimum_visits),archived:checked('archived')});
-   else if (mode==='referral-campaign') await request('recruitment/referrals/'+id,'PATCH',{status:'approved',campaign_id:body.campaign_id||null});
-   else if (mode==='poll') await request('polls','POST',{...body,anonymous:checked('anonymous'),options:fields.getAll('options').map(s=>s.trim()).filter(Boolean)});
-   else if (mode==='vote') await request('polls/'+id+'/vote','POST',{option:Number(body.option)});
-   else if (mode==='suggestion') await request('suggestions','POST',body);
-   else if (mode==='moderate') await request('suggestions/'+id,'PATCH',body);
-   if (fresh(token,version)) {
-    await open(section,focus,true);
-    if (sessionVersion===version && dialog.open && view===section && !$('hubStatus').textContent) status('Saved.');
-   }
+   }else if(Object.hasOwn(formRequests,mode)){
+    await formRequests[mode]({id,body,fields,checked});
+   }else return;
+   await reopenWithStatus(token,version,[section,focus,true],'Saved.',0,()=>view===section);
   } catch(error) {
    if(fresh(token,version)&&element.isConnected){
     if(errorField)errorField.textContent=error.message;else status(error.message);
@@ -2432,8 +2428,7 @@
   const control=name=>content.querySelector('[name='+name+']');
   const values=filters.map(name=>control(name)?.value);
   const [query,sort,participation]=values;
-  const token=revision+1,version=sessionVersion;
-  await open('roster');
+  const version=sessionVersion,token=await open('roster');
   if(!fresh(token,version)||view!=='roster')return;
   filters.forEach((name,i)=>{
    const input=control(name),value=values[i];

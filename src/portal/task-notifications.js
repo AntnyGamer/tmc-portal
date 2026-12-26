@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 const builtins=require('./builtin-automations');
 
 // Completion and delivery happen in the same database statement as the task write.
@@ -46,7 +47,7 @@ async function saveTaskProgress(database,id,personId,count,version){
 
 async function queueDeadlineReminders(database,personId=null){
  // Insert in task order so concurrent checks acquire conflicting reminder keys in the same order.
- const audience=personId===null?`p.is_active=TRUE AND p.password_hash IS NOT NULL
+ const audience=personId===null?`${activeAccountSql('p')}
   AND ((p.email_enabled AND p.email_address IS NOT NULL)
    OR EXISTS(SELECT 1 FROM web_push_subscriptions s WHERE s.person_id=p.id AND s.tasks_enabled=TRUE
     AND s.push_p256dh IS NOT NULL AND s.push_auth IS NOT NULL))`:
