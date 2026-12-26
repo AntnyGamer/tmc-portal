@@ -507,7 +507,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  });
  app.post('/api/pos/transfer-events/:eventId/dismiss',...manage,async(req,res)=>{
   const eventId=transferEventId(req);
-  const reason=field(req.body?.reason,300);
+  const reason=field(req.body?.reason??'',300,false);
   const event=await write(req,db=>dismissEvent(db,req.user,eventId,reason));
   res.json({event});
  });

@@ -633,7 +633,7 @@
      <button type="submit" class="primary small-btn">Match payment</button>
     </form>`:''}
     <form class="fin-review-row" data-dismiss-event="${e(ev.id)}">
-     <input name="reason" maxlength="300" placeholder="Note (e.g. Logged outside register)" required aria-label="Review note">
+     <input name="reason" maxlength="300" placeholder="Optional note" aria-label="Optional review note">
      <button type="submit" class="small-btn">Mark reviewed</button>
     </form>
    </div>`;
