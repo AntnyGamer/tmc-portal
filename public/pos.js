@@ -83,7 +83,7 @@
   history.replaceState?.(null,'',location.pathname);
   return {saleId,callback:payload};
  }
- let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt;
+ let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt,summarySelections=new Map();
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
   try{if(key)sessionStorage.setItem(storageKey(),key);else sessionStorage.removeItem(storageKey());}catch{}
@@ -319,18 +319,6 @@
   }
   downloadBlob(new Blob([text],{type:'text/plain'}),'tmc-'+sale.id+'.txt');
  }
- const copyTimers=new WeakMap();
- async function copyRef(btn){
-  if(!sale?.payment_ref)return;
-  const ok=await copyText(sale.payment_ref);
-  if(btn&&ok){
-   const prev=btn.dataset.prevLabel||btn.textContent;
-   btn.dataset.prevLabel=prev;btn.textContent='Copied';
-   clearTimeout(copyTimers.get(btn));
-   copyTimers.set(btn,setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;delete btn.dataset.prevLabel;},1500));
-  }
- }
- const refBox=row=>row.payment_ref?`<div class="pos-ref"><span>Reference <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:'';
  const manualVerifyForm=({title,id,label,name,min,max,submit})=>`<details><summary>${title}</summary>
   <form id="${id}" class="pos-stack">
    <label>${label}<input name="${name}" autocomplete="off" required minlength="${min}" maxlength="${max}"></label>
@@ -339,7 +327,8 @@
  </details>`;
  function schedulePoll(row){
   clearTimeout(timer);
-  if(row.status==='awaiting_transfer'&&row.gmailMode==='configured')timer=setTimeout(()=>run(pollSale),4500);
+  const autoTransfer=row.status==='awaiting_transfer'&&(row.gmailMode==='configured'||(row.method==='zelle'&&row.plaidMode==='configured'));
+  if(autoTransfer)timer=setTimeout(()=>run(pollSale),4500);
   else if(row.status==='pending'&&isSquareCard(row)&&!row.sandbox&&row.processing)
    timer=setTimeout(()=>run(()=>checkSale('check')),3500);
  }
@@ -359,20 +348,23 @@
    }else{
     actions=`<p role="status">${row.processing?'Processing in Square. Do not collect again.':row.declined?'Payment did not go through. Try again or cancel.':row.errorCode&&/cancel/i.test(row.errorCode)?'Square checkout canceled. Try again or cancel.':appHref?'Tap below to open Square Tap to Pay.':'Open this checkout on a phone with Square Tap to Pay.'}</p>
      ${appHref?`<a class="primary" href="${e(appHref)}">Open Square Tap to Pay</a>`:''}
-     ${refBox(row)}
      ${button('check','Check Square status')}
      ${manualVerifyForm({title:'Verify by Square ID',id:'posSquareHint',label:'Square payment or order ID',name:'hintId',min:8,max:192,submit:'Verify with Square'})}
      ${button('cancel','Cancel payment')}`;
    }
   }else if(awaiting){
    const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
+   const watching=row.gmailMode==='configured'||(row.method==='zelle'&&row.plaidMode==='configured');
    actions=`${t.qr?`<img class="pos-qr" alt="${names[row.method]} QR code" src="${e(t.qr)}">`:''}
     ${payUrl&&row.method==='cashapp'?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open Cash App (${money(row.amount)})</a>`:''}
-    ${refBox(row)}
-    ${t.text?`<p class="pos-instructions">${e(t.text)}</p>`:''}
-    <p role="status">${row.gmailMode==='configured'?'Watching for this payment automatically. Ask the payer to include the reference in the note.':'Ask the payer to include the reference in the note, then confirm below once received.'}</p>
-    ${button('check',row.gmailMode==='configured'?'Check now':'Refresh status','primary')}
-    ${manualVerifyForm({title:'Confirm manually',id:'posConfirmTransfer',label:names[row.method]+' confirmation ID',name:'reference',min:3,max:80,submit:'Confirm '+names[row.method]+' received'})}
+    <p role="status">${watching?'Waiting to detect payment…':'Confirm below once payment is received.'}</p>
+    ${button('check',watching?'Check now':'Refresh status','primary')}
+    <details><summary>Confirm manually</summary>
+     <form id="posConfirmTransfer" class="pos-stack">
+      <label>${names[row.method]} confirmation ID (optional)<input name="reference" autocomplete="off" maxlength="80"></label>
+      <button type="submit" class="small-btn">Confirm ${names[row.method]} received</button>
+     </form>
+    </details>
     ${button('cancel','Cancel checkout')}`;
   }else{
    if(row.status==='paid'&&row.method==='cash'&&row.tendered!=null)actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
@@ -432,25 +424,54 @@
     ${pinned?'<small>Managed by server</small>':button('toggle-account',a.included?'Included':'Include',a.included?'small-btn fin-included':'primary',`data-account="${e(a.account_id)}" data-included="${!a.included}"`)}
    </div>`).join('')}</div>`;
  }
+ const monthLabel=key=>{
+  const [y,m]=key.split('-').map(Number);
+  return new Intl.DateTimeFormat('en-US',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,1)));
+ };
+ function periodOptions(periods,selectedYear){
+  const keys=Object.keys(periods).sort().reverse();
+  const annual=keys.filter(k=>!/^\d{4}-\d{2}$/.test(k));
+  const monthly=keys.filter(k=>/^\d{4}-\d{2}$/.test(k));
+  const years=[...new Set([
+   ...monthly.map(k=>k.slice(0,4)),
+   ...annual.map(k=>k.match(/(\d{4})/)?.[1]).filter(Boolean)
+  ])].sort().reverse();
+  const year=years.includes(selectedYear)?selectedYear:(years[0]||'');
+  const matching=keys.filter(k=>!year||k.startsWith(year)||k.endsWith(year)||k.includes(year));
+  return {years,year,periods:matching.length?matching:keys};
+ }
+ function summaryTotalsHtml(periodData){
+  if(!periodData)return '<small>No activity for this period.</small>';
+  return `<div class="fin-summary-totals">${Object.entries(periodData).map(([label,value])=>`<div class="pos-line"><span>${e(label)}</span><strong>${money(value)}</strong></div>`).join('')}</div>`;
+ }
  function financialReviews(reviews=[]){
   if(!reviews.length)return '';
   const count=reviews.reduce((total,r)=>total+(r.unavailable?1:r.report?.count||0),0);
   const entries=reviews.map(({source,checked_at,unavailable,report})=>{
    const stamp=checked_at?' · '+dateTimeString(checked_at):'';
-   if(unavailable)return '<p>'+e(source)+' unavailable. '+(report?.configError?e(report.configError):'Check the connection and column headers.')+'</p>';
-   const periods=Object.keys(report.periods).sort().reverse();
-   const totals=periods.map(period=>'<details><summary>'+e(period)+'</summary>'+
-    Object.entries(report.periods[period]).map(([label,value])=>'<div class="pos-line"><span>'+e(label)+'</span><strong>'+money(value)+'</strong></div>').join('')+'</details>').join('');
-   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through fiscal year ending '+e(item.end)+' · '+money(item.gross)+
-    (item.excess?'. Check NJ registration now. Register-only 30-day estimate · '+e(item.excess):'. Review NJ registration eligibility before exceeding $10,000.')+'</p>').join('');
+   if(unavailable)return '<section class="fin-summary-source"><h4>'+e(source)+'</h4><p>Unavailable. '+(report?.configError?e(report.configError):'Check connection and headers.')+'</p></section>';
+   const saved=summarySelections.get(source)||{};
+   const {years,year,periods}=periodOptions(report.periods||{},saved.year);
+   const activePeriod=periods.includes(saved.period)?saved.period:(periods[0]||'');
+   if(year||activePeriod)summarySelections.set(source,{year,period:activePeriod});
+   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through FY ending '+e(item.end)+' · '+money(item.gross)+
+    (item.excess?'. Check NJ registration now (est. '+e(item.excess)+').':'. Approaching $10,000 threshold.')+'</p>').join('');
    const issues=report.issues.map(note=>'<li>'+e(note)+'</li>').join('');
-   return '<section><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small>'+
-    thresholds+(source!=='Register'?'<p>'+report.linked+' matching register records</p>':'')+
+   const picker=periods.length
+    ?`<div class="fin-period-picker">
+      ${years.length>1?`<label>Year<select data-summary-year="${e(source)}">${years.map(y=>`<option value="${e(y)}"${selected(y===year)}>${e(y)}</option>`).join('')}</select></label>`:''}
+      <label>Period<select data-summary-period="${e(source)}">${periods.map(p=>`<option value="${e(p)}"${selected(p===activePeriod)}>${e(/^\d{4}-\d{2}$/.test(p)?monthLabel(p):p)}</option>`).join('')}</select></label>
+     </div>
+     <div data-summary-body="${e(source)}">${summaryTotalsHtml(report.periods[activePeriod])}</div>`
+    :'<small>No periods recorded yet.</small>';
+   return '<section class="fin-summary-source"><div class="fin-summary-head"><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small></div>'+
+    thresholds+
     (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+
-     (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+totals+'</section>';
+     (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
+    picker+'</section>';
   });
   return '<details><summary>Monthly & annual summaries'+(count?' · '+count+' to check':'')+'</summary>'+
-   '<p>Eastern payment dates. Bank deposits and register payments may overlap; review each source separately.</p>'+entries.join('')+'</details>';
+   '<div class="pos-stack">'+entries.join('')+'</div></details>';
  }
  function bankRowHtml(t){
   const cls=t.amount>0?'fin-in':'fin-out';
@@ -497,7 +518,7 @@
    ${bankCard}
    ${reviewBanner}
    <section class="pos-report-block">
-    <div class="pos-line"><div><h3>Register & donations</h3><small>Tracked separately from bank balance — never added together</small></div>${button('goto-reg-tx','View all')}</div>
+    <div class="pos-line"><h3>Register & donations</h3>${button('goto-reg-tx','View all')}</div>
     <div class="pos-stats">
      <div><small>Collected (30d)</small><strong>${money(r.summary.gross)}</strong></div>
      <div><small>Fees</small><strong>${r.summary.unsettled?'Pending':money(r.summary.fees)}</strong></div>
@@ -638,8 +659,8 @@
   return `<div class="pos-stack">
    ${fin.status.preview?sandboxLabel:''}
    <div class="pos-line"><h3>Active & past fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
-   ${customFunds.length?`<div class="fin-fund-grid">${customFunds.map(card).join('')}</div>`:'<div class="pos-report-block"><p class="portal-empty-state">No fundraisers yet. Create one to track raised money, expenses, and net proceeds.</p></div>'}
-   ${general?`<section class="pos-report-block"><div class="pos-line"><div><strong>Default register settings</strong><small>Used for general payments not tied to a fundraiser · ${general.config.methods.map(k=>names[k]).join(', ')}</small></div>${button('edit',icon('edit'),'small-btn','aria-label="Edit register settings" title="Edit register settings" data-id="'+general.id+'"')}</div></section>`:''}
+   ${customFunds.length?`<div class="fin-fund-grid">${customFunds.map(card).join('')}</div>`:'<div class="pos-report-block"><p class="portal-empty-state">No fundraisers yet.</p></div>'}
+   ${general?`<section class="pos-report-block"><div class="pos-line"><div><strong>Default register settings</strong><small>${general.config.methods.map(k=>names[k]).join(', ')}</small></div>${button('edit',icon('edit'),'small-btn','aria-label="Edit register settings" title="Edit register settings" data-id="'+general.id+'"')}</div></section>`:''}
   </div>`;
  }
  function renderWorkspace(){
@@ -729,9 +750,10 @@
     <div id="posProducts">${data.products.map(productRow).join('')}</div>${button('add-product','Add product')}</details>
    <details><summary>Payment links & QR codes</summary>
     <div class="pos-stack">
+     <small>Built-in Cash App and Zelle QR codes are displayed automatically.</small>
      ${['zelle','cashapp'].map(k=>`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
-      <label>${names[k]} instructions<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
-      <label>${names[k]} link for QR code<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`).join('')}
+      <label>${names[k]} note (optional)<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
+      <label>${names[k]} link (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`).join('')}
     </div>
    </details>
    <details ${general?'hidden':''}><summary>Limit register access</summary>
@@ -880,6 +902,25 @@
   if(target.id==='posFund'){fund=info.funds.find(f=>f.id===target.value);fresh(attempt||sale?undefined:remembered());}
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
+  if(target.dataset.summaryYear||target.dataset.summaryPeriod){
+   const source=target.dataset.summaryYear||target.dataset.summaryPeriod;
+   const review=(fin?.reviews||[]).find(r=>r.source===source);
+   if(!review?.report?.periods)return;
+   const saved=summarySelections.get(source)||{};
+   if(target.dataset.summaryYear){
+    const {year,periods}=periodOptions(review.report.periods,target.value);
+    const activePeriod=periods[0]||'';
+    summarySelections.set(source,{year,period:activePeriod});
+    const periodSelect=panel.querySelector(`[data-summary-period="${CSS.escape(source)}"]`);
+    if(periodSelect)periodSelect.innerHTML=periods.map(p=>`<option value="${e(p)}"${selected(p===activePeriod)}>${e(/^\d{4}-\d{2}$/.test(p)?monthLabel(p):p)}</option>`).join('');
+    const body=panel.querySelector(`[data-summary-body="${CSS.escape(source)}"]`);
+    if(body)body.innerHTML=summaryTotalsHtml(review.report.periods[activePeriod]);
+   }else{
+    summarySelections.set(source,{...saved,period:target.value});
+    const body=panel.querySelector(`[data-summary-body="${CSS.escape(source)}"]`);
+    if(body)body.innerHTML=summaryTotalsHtml(review.report.periods[target.value]);
+   }
+  }
  });
  panel.addEventListener('input',({target})=>{
   if(target.dataset.donor)cart.donor[target.dataset.donor]=target.type==='checkbox'?target.checked:target.value;
@@ -928,7 +969,6 @@
     case 'method':return payment(method);
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
-    case 'copy-ref':return copyRef(control);
     case 'retry':return submitPayment();
     case 'check':case 'simulate':case 'cancel':return checkSale(action);
     case 'edit':return edit(id);

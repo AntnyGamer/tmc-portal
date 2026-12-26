@@ -57,7 +57,7 @@ for(const [label,keys,group] of moreGroups){
  $('portalMore').append(section);
 }
 const providerTemplate=$('phoneProviderTemplate');
-for(const provider of ['whatsapp','baileys']){
+for(const provider of ['baileys','whatsapp']){
  const copy=providerTemplate.content.cloneNode(true);
  for(const field of copy.querySelectorAll('[id]'))field.id=field.id.replace(/^whatsapp/,provider);
  if(provider==='baileys')copy.querySelector('.whatsapp-link-details p').textContent=

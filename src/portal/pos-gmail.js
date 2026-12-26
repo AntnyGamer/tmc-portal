@@ -366,16 +366,77 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');
   if(event.refs.length>1)return conflict('Multiple checkout references found in email');
   if(!paymentRef){
-   const {rows}=await db.query(
-    `SELECT id FROM pos_sales
-     WHERE sandbox=false AND method=$1 AND status='awaiting_transfer' AND amount=$2
-       AND created_at <= $3::timestamptz + interval '2 minutes'
-       AND created_at >= $3::timestamptz - interval '24 hours'
-     LIMIT 2`,
-    [event.method,event.amount,event.receivedAt]
-   );
-   if(rows.length>1)return unmatched('Multiple open checkouts match this amount; reference missing');
-   return unmatched(rows.length?'Reference missing; confirm manually':'No matching open checkout');
+   if(event.method==='cashapp'||event.method==='zelle'){
+    // Auto-match by authenticated email, method, exact amount, and time window only when unambiguous.
+    const {rows:openCandidates}=await db.query(
+     `SELECT s.* FROM pos_sales s
+      WHERE s.sandbox=false AND s.method=$1 AND s.status='awaiting_transfer' AND s.amount=$2
+        AND s.created_at <= $3::timestamptz + interval '2 minutes'
+        AND s.created_at >= $3::timestamptz - interval '24 hours'
+        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
+      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
+     [event.method,event.amount,event.receivedAt]
+    );
+    if(openCandidates.length>1)return unmatched('Multiple open checkouts match this amount; review manually');
+    const {rows:competingEvents}=await db.query(
+     `SELECT id FROM pos_payment_events
+      WHERE method=$1 AND amount=$2 AND match_state IN ('unmatched','conflict')
+        AND received_at >= $3::timestamptz - interval '24 hours'
+        AND received_at <= $3::timestamptz + interval '2 minutes'
+      LIMIT 1`,
+     [event.method,event.amount,event.receivedAt]
+    );
+    if(competingEvents.length)return unmatched('Multiple notifications match this amount; review manually');
+    if(openCandidates.length===1){
+     const sale=openCandidates[0];
+     const reference=event.providerTxId||('EMAIL-'+(sale.payment_ref||event.gmailMessageId.slice(0,12)));
+     const {rows:[duplicate]}=await db.query(
+      "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
+      [event.method,reference,sale.id]
+     );
+     if(duplicate)return conflict('Transaction ID already linked to another sale');
+     const {rows:[updated]}=await db.query(
+      `UPDATE pos_sales SET status='paid',verification='email_detected',paid_at=$2,reference=$3,revision=revision+1
+       WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
+      [sale.id,event.receivedAt,reference]
+     );
+     if(!updated)return unmatched('Manual confirmation required');
+     await audit(db,updated,null,'Payment detected (email)',
+      `${event.method} · ${event.amount} cents · matched by method, amount & time${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
+     return {matchState:'matched',matchReason:'Matched by authenticated email, method, amount, and time',matchedSale:updated.id};
+    }
+    // Reconcile a single already-paid manual payment when no open checkout matched.
+    const {rows:paidCandidates}=await db.query(
+     `SELECT s.* FROM pos_sales s
+      WHERE s.sandbox=false AND s.method=$1 AND s.status IN ('paid','partial','refunded')
+        AND s.reconciled_at IS NULL AND s.amount=$2
+        AND s.paid_at >= $3::timestamptz - interval '24 hours'
+        AND s.paid_at <= $3::timestamptz + interval '10 minutes'
+        AND (s.reference IS NULL OR ($4::text IS NOT NULL AND lower(replace(s.reference,'#',''))=lower($4)))
+        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
+      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
+     [event.method,event.amount,event.receivedAt,event.providerTxId||null]
+    );
+    if(paidCandidates.length>1)return unmatched('Multiple recorded payments match this amount; review manually');
+    if(paidCandidates.length===1){
+     const sale=paidCandidates[0];
+     if(event.providerTxId){
+      const {rows:[duplicate]}=await db.query(
+       "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
+       [event.method,event.providerTxId,sale.id]
+      );
+      if(duplicate)return conflict('Transaction ID already linked to another sale');
+     }
+     await db.query(
+      `UPDATE pos_sales SET reference=COALESCE(reference,$2),reconciled_at=now(),revision=revision+1 WHERE id=$1`,
+      [sale.id,event.providerTxId||null]
+     );
+     await audit(db,sale,null,'Statement reconciled',
+      `${event.method} · ${event.amount} cents · email reconciled${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
+     return {matchState:'reconciled',matchReason:'Reconciled with recorded payment by method, amount, and time',matchedSale:sale.id};
+    }
+   }
+   return unmatched('No matching open checkout');
   }
 
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
