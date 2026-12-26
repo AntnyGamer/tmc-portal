@@ -5,8 +5,8 @@ const OWNER_EMAIL='themoralcoalition@gmail.com';
 
 function parseAuthorizedUser(credentialJson){
  const credentials=JSON.parse(credentialJson||'null');
- const valid=credentials?.type==='authorized_user'&&typeof credentials.refresh_token==='string'&&
-  typeof credentials.client_id==='string'&&typeof credentials.client_secret==='string';
+ const valid=credentials?.type==='authorized_user'&&typeof credentials.refresh_token==='string'&&Boolean(credentials.refresh_token)&&
+  typeof credentials.client_id==='string'&&Boolean(credentials.client_id)&&typeof credentials.client_secret==='string'&&Boolean(credentials.client_secret);
  return valid?credentials:null;
 }
 
@@ -57,10 +57,12 @@ function createGoogleOwnerClient({credentialJson,verifyIdentity,timeoutMs=10000,
    throw error;
   }
  }
- async function verify(){
-  if(verified)return;
-  try{await getClient();}
-  catch(error){reset();if(onError)throw onError(error);throw error;}
+ async function verify({force=false}={}){
+  if(verified&&!force)return;
+  try{
+   const connected=await getClient();
+   if(force&&verified)await verifyIdentity(connected);
+  }catch(error){reset();if(onError)throw onError(error);throw error;}
  }
  return {request,verify,reset,getClient,hasClient:()=>Boolean(clientPromise)};
 }

@@ -64,12 +64,12 @@ function allEmailAddresses(raw){
   .map(m=>(m[1]||m[2]).trim().toLowerCase());
 }
 
-function domainsAligned(a,b){
+function domainsAligned(a,b,{exact=false}={}){
  if(!a||!b)return false;
- return a===b||a.endsWith('.'+b)||b.endsWith('.'+a);
+ return exact?a===b:a===b||a.endsWith('.'+b)||b.endsWith('.'+a);
 }
 
-function verifyGmailAuth(headers,senderDomain){
+function verifyGmailAuth(headers,senderDomain,{exactDomain=false}={}){
  // Trust only Gmail's own Authentication-Results header (authserv-id mx.google.com).
  const results=headerValues(headers,'Authentication-Results').filter(v=>/^\s*mx\.google\.com(?:\s*;|\s|$)/i.test(v));
  if(!results.length)return {ok:false,reason:'Missing Gmail authentication results'};
@@ -80,19 +80,19 @@ function verifyGmailAuth(headers,senderDomain){
    const trimmed=part.trim().toLowerCase();
    if(/^dmarc=pass\b/.test(trimmed)){
     const hd=/\bheader\.from=([a-z0-9.-]+)/.exec(trimmed)?.[1];
-    if(!hd||domainsAligned(senderDomain,hd))dmarcPass=true;
+    if(hd&&domainsAligned(senderDomain,hd,{exact:exactDomain}))dmarcPass=true;
    }
    if(/^dkim=pass\b/.test(trimmed)){
     // Gmail emits header.i=@domain (observed on Cash App and Fulton Bank Zelle) and/or header.d=domain.
     const hd=/\bheader\.d=([a-z0-9.-]+)/.exec(trimmed)?.[1];
     const hiRaw=/\bheader\.i=([^\s;]+)/.exec(trimmed)?.[1]||'';
     const hi=hiRaw.includes('@')?hiRaw.slice(hiRaw.lastIndexOf('@')+1):hiRaw;
-    if(domainsAligned(senderDomain,hd)||domainsAligned(senderDomain,hi))dkimAligned=true;
+    if(domainsAligned(senderDomain,hd,{exact:exactDomain})||domainsAligned(senderDomain,hi,{exact:exactDomain}))dkimAligned=true;
    }
    if(/^spf=pass\b/.test(trimmed)){
     const mailfrom=/\bsmtp\.mailfrom=([^\s;]+)/.exec(trimmed)?.[1]||'';
     const spfDomain=mailfrom.includes('@')?mailfrom.slice(mailfrom.lastIndexOf('@')+1):mailfrom;
-    if(domainsAligned(senderDomain,spfDomain))spfAligned=true;
+    if(domainsAligned(senderDomain,spfDomain,{exact:exactDomain}))spfAligned=true;
    }
   }
  }
@@ -225,7 +225,7 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
  const providerTxId=normalizeTxId(txPattern.exec(section)?.[1]||null);
  const amount=centsFromTokens(section,/\bamount\s*\|?\s*:?\s*\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
   ??(fulton?null:centsFromTokens(subject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g))
-  ??centsFromTokens(section,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
+  ??centsFromTokens(section,fulton?/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g:/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
  let destination=null;
  if(fulton){
   // Extract only the masked account suffix (never personal/account-holder names).
@@ -250,7 +250,8 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
  }
  const delivered=[...headerValues(headers,'Delivered-To'),...headerValues(headers,'To')].flatMap(allEmailAddresses);
  if(!delivered.includes(OWNER_EMAIL))return {skip:true,reason:'Not delivered to portal mailbox'};
- const from=singleEmailAddress(headerValues(headers,'From')[0]);
+ const fromHeaders=headerValues(headers,'From');
+ const from=fromHeaders.length===1?singleEmailAddress(fromHeaders[0]):null;
  if(!from)return {skip:true,reason:'Invalid sender header'};
 
  const isCashApp=cashappSenders.includes(from.address);
@@ -265,7 +266,7 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
   :parseZelleReceipt(subject,parts,{fulton:from.address==='fultonbankzelle@customercenter.net'});
  if(parsed.skip)return parsed;
 
- const auth=verifyGmailAuth(headers,from.domain);
+ const auth=verifyGmailAuth(headers,from.domain,{exactDomain:isExactZelle});
  const internalMs=Number(message.internalDate);
  const receivedAt=Number.isFinite(internalMs)&&internalMs>0?new Date(internalMs).toISOString():new Date().toISOString();
  const rawSha256=createHash('sha256').update(JSON.stringify([message.id,from.address,subject,parsed.amount,parsed.providerTxId,parsed.refs,receivedAt])).digest('hex');
@@ -303,7 +304,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
  }
 
  async function checkAccess(){
-  if(!providedRequest)return ownerClient.verify();
+  if(!providedRequest)return ownerClient.verify({force:true});
   const {data}=await request({url:GMAIL_BASE+'/profile',method:'GET'});
   if(String(data?.emailAddress||'').toLowerCase()!==OWNER_EMAIL)throw Error('Wrong mailbox');
  }
@@ -335,7 +336,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   return withTransaction(pool,async db=>{
    const {rows:[existing]}=await db.query('SELECT id FROM pos_payment_events WHERE gmail_message_id=$1',[event.gmailMessageId]);
    if(existing)return {outcome:'duplicate'};
-   if(event.providerTxId){
+   if(event.authOk&&event.providerTxId){
     const {rows:[dupTx]}=await db.query(
      'SELECT id FROM pos_payment_events WHERE method=$1 AND lower(provider_tx_id)=lower($2) LIMIT 1',
      [event.method,event.providerTxId]
@@ -425,7 +426,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
    await db.query(
     `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
-    [event.gmailMessageId,event.method,event.amount,event.providerTxId,paymentRef,event.destination,event.receivedAt,event.authOk,matchState,matchedSale,matchReason,event.rawSha256]
+    [event.gmailMessageId,event.method,event.amount,event.authOk?event.providerTxId:null,paymentRef,event.destination,event.receivedAt,event.authOk,matchState,matchedSale,matchReason,event.rawSha256]
    );
    return {outcome:matchState,matchedSale};
   });
@@ -449,8 +450,12 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
     const {rows:known}=await pool.query('SELECT gmail_message_id FROM pos_payment_events WHERE gmail_message_id=ANY($1::text[])',[ids]);
     const seen=new Set(known.map(r=>r.gmail_message_id));
     const unseen=ids.filter(msgId=>!seen.has(msgId));
-    // Gmail returns newest messages first; once a page is completely seen, older pages were already processed.
-    if(!unseen.length)break;
+    // Check subsequent bounded pages too so a transiently failed older message is retried.
+    if(!unseen.length){
+     pageToken=list.data?.nextPageToken||null;
+     if(!pageToken)break;
+     continue;
+    }
     for(const msgId of unseen){
      const {data:full}=await request({url:GMAIL_BASE+'/messages/'+encodeURIComponent(msgId),method:'GET',params:{format:'full'}});
      scanned++;

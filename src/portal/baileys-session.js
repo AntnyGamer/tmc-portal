@@ -3,6 +3,7 @@ const crypto=require('node:crypto');
 const express=require('express');
 const {problem}=require('./member-hub-common');
 const {withTransaction}=require('../data/transaction');
+const {lockBotAdminSession}=require('./bot-commands');
 
 const schema=`
  CREATE TABLE IF NOT EXISTS baileys_settings (
@@ -306,8 +307,7 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    await release();status='needs_pairing';lastError='Unable to restore the connection. Disconnect and pair again.';
   }
  }
- const {lockBotAdminSession}=require('./bot-commands');
-async function assertActor(actor){
+ async function assertActor(actor){
   if(!actor?.sid||!actor.personId)throw problem('Please sign in again.',401);
   await lockBotAdminSession(getPool(),actor);
  }

@@ -2015,9 +2015,9 @@
   else if (code==='archive') await request(section+'/'+id,'DELETE');
   else if (code==='review-opportunity'&&section==='opportunities'&&data.canManage&&data.item?.id===id)
    await request(section+'/'+id+'/review','PATCH',{decision:value,revision:data.item.revision});
-  else if (code==='attendance'||code==='decision') {
+  else if (code==='decision') {
    const [activity,person]=id.split('/');
-   await request(section+'/'+activity+'/participants/'+person,'PATCH',code==='attendance'?{attended:value==='yes'}:{response:value});
+   await request(section+'/'+activity+'/participants/'+person,'PATCH',{response:value});
    if (fresh(token,version)) await participants(activity);
    void refreshDashboard(true);
    return;

@@ -7,7 +7,7 @@ const {releaseCommit}=require('../src/portal/deployment-env');
 const checkMode=process.argv.includes('--check');
 const publicDir=path.join(__dirname,'..','public');
 const modules=['content-features','member-hub','website-management','pos'];
-const pages=['index.html','roles.html'].filter(name=>fs.existsSync(path.join(publicDir,name)));
+const pages=['index.html','roles.html'];
 const markup=new Map(pages.map(name=>[name,fs.readFileSync(path.join(publicDir,name),'utf8')]));
 if(!checkMode)fs.mkdirSync(path.join(publicDir,'assets'),{recursive:true});
 for(const [name,extension] of [['app','js'],['style','css']]){

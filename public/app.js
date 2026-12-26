@@ -263,8 +263,11 @@ const numberFormatter=new Intl.NumberFormat();
 const formatNumber=value=>numberFormatter.format(Number(value));
 function downloadBlob(blob,filename,revokeMs=5000){
  const url=URL.createObjectURL(blob),link=document.createElement('a');
- link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();
- setTimeout(()=>URL.revokeObjectURL(url),revokeMs);
+ try{
+  link.href=url;link.download=filename;document.body.append(link);link.click();
+ }finally{
+  link.remove();setTimeout(()=>URL.revokeObjectURL(url),revokeMs);
+ }
 }
 async function copyText(value){
  try{await navigator.clipboard.writeText(value);return true;}
@@ -1697,7 +1700,6 @@ $('donationEdit').addEventListener('submit',async event=>{
   if(version===sessionVersion&&revision===donations.revision){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
  }catch(error){
   if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
-  return;
  }finally{
   if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
  }
@@ -2315,7 +2317,7 @@ $('resourcesList').addEventListener('click',async event=>{
  }
  const folderButton=event.target.closest('button[data-resource-open]');
  if(folderButton){
-  const folder=resources.fileById.get(folderButton.dataset.resourceOpen);
+  const folder=resources.fileById.get(decodeURIComponent(folderButton.dataset.resourceOpen));
   if(folder?.mimeType===RESOURCE_FOLDER_TYPE)void openResourceFolder(folder.id);
   return;
  }
@@ -2355,7 +2357,6 @@ $('resourcesList').addEventListener('error',event=>{
  img.remove();
  if(fallback)fallback.querySelector('span:last-child').textContent=kind==='video'?'Play video':'Preview unavailable';
 },true);
-window.addEventListener('pagehide',closeVideoView);
 $('resourcesDialog').addEventListener('close',()=>{
  if($('resourcesDialog').open)return;
  // A response started in an earlier dialog session must not populate a newly

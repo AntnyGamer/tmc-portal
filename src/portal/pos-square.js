@@ -278,23 +278,29 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    if(!cursor)break;
   }
   if(!matches.length){
-   const orderSearch=await api('POST','/v2/orders/search',{
-    location_ids:[locationId],
-    limit:100,
-    query:{
-     filter:{
-      date_time_filter:{created_at:{start_at:beginTime,end_at:endTime}},
-      state_filter:{states:['COMPLETED','OPEN']}
-     },
-     sort:{sort_field:'CREATED_AT',sort_order:'ASC'}
+   let orderCursor=null;
+   for(let page=0;page<5;page++){
+    const orderSearch=await api('POST','/v2/orders/search',{
+     location_ids:[locationId],
+     limit:100,
+     ...(orderCursor?{cursor:orderCursor}:{}),
+     query:{
+      filter:{
+       date_time_filter:{created_at:{start_at:beginTime,end_at:endTime}},
+       state_filter:{states:['COMPLETED','OPEN']}
+      },
+      sort:{sort_field:'CREATED_AT',sort_order:'ASC'}
+     }
+    });
+    for(const order of orderSearch?.orders||[]){
+     if(!collectRefs(null,order).includes(sale.payment_ref))continue;
+     const tender=(order.tenders||[]).find(t=>CARD_SOURCES.has(t.type)&&typeof t.payment_id==='string'&&SQUARE_ID.test(t.payment_id));
+     if(!tender)continue;
+     const payData=await api('GET','/v2/payments/'+encodeURIComponent(tender.payment_id),undefined,{allowNotFound:true});
+     if(payData?.payment)matches.push({order,payment:payData.payment});
     }
-   });
-   for(const order of orderSearch?.orders||[]){
-    if(!collectRefs(null,order).includes(sale.payment_ref))continue;
-    const tender=(order.tenders||[]).find(t=>CARD_SOURCES.has(t.type)&&typeof t.payment_id==='string'&&SQUARE_ID.test(t.payment_id));
-    if(!tender)continue;
-    const payData=await api('GET','/v2/payments/'+encodeURIComponent(tender.payment_id),undefined,{allowNotFound:true});
-    if(payData?.payment)matches.push({order,payment:payData.payment});
+    orderCursor=orderSearch?.cursor||null;
+    if(!orderCursor)break;
    }
   }
   const unique=new Map(matches.map(m=>[m.payment.id,m]));
@@ -337,9 +343,15 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   // Catch refunds initiated in the Square Dashboard if refund_ids lagged behind.
   if(reportedRefunded>completed&&!pending){
    const beginTime=new Date(new Date(payment.created_at||sale.paid_at||sale.created_at).getTime()-3600_000).toISOString();
-   const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,sort_order:'DESC',limit:'100'});
-   const list=await api('GET','/v2/refunds?'+params.toString());
-   for(const r of list?.refunds||[])if(r.payment_id===payment.id)await ingest(r);
+   let refundCursor=null;
+   for(let page=0;page<5;page++){
+    const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,sort_order:'DESC',limit:'100'});
+    if(refundCursor)params.set('cursor',refundCursor);
+    const list=await api('GET','/v2/refunds?'+params.toString());
+    for(const r of list?.refunds||[])if(r.payment_id===payment.id)await ingest(r);
+    refundCursor=list?.cursor||null;
+    if(!refundCursor)break;
+   }
   }
   check(completed<=sale.amount,'Reconcile this refund in Square.',409);
   if(reportedRefunded>completed&&!pending)check(false,'Reconcile this refund in Square.',409);
@@ -366,6 +378,12 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const {order,payment}=found;
   if(!payment)return {...sale,ready:live,awaitingSquare:true};
   verifyPayment(sale,payment,order,{requireRef:!lookupId});
+  if(!sale.reference&&!sale.square_order_id&&hintId&&payment.created_at){
+   const payMs=Date.parse(payment.created_at);
+   const createdMs=new Date(sale.created_at).getTime();
+   check(Number.isFinite(payMs)&&payMs>=createdMs-RECOVERY_WINDOW_BEFORE_MS&&payMs<=createdMs+RECOVERY_WINDOW_AFTER_MS,
+    'Square payment timestamp is outside this checkout window.',409);
+  }
   // Ensure this Square payment is not already bound to another sale.
   const {rows:[claimed]}=await pool.query(
    "SELECT id FROM pos_sales WHERE method='card' AND sandbox=$1 AND lower(reference)=lower($2) AND id<>$3 LIMIT 1",
@@ -465,7 +483,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
      const {rows:[reset]}=await db.query(
       `UPDATE pos_sales SET status=CASE WHEN refunded>0 THEN 'partial' ELSE 'paid' END,
        refund_key=NULL,revision=revision+1 WHERE id=$1 AND refund_key=$2 AND revision=$3 RETURNING *`,
-      [sale.id,sale.refund_key,sale.revision]
+      [sale.id,sale.refund_key,latest.revision]
      );
      if(reset)await audit(db,reset,null,'Refund rejected',error.squareCode||'Check Square');
     });

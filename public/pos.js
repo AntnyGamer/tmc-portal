@@ -301,10 +301,17 @@
   }
   downloadBlob(new Blob([text],{type:'text/plain'}),'tmc-'+sale.id+'.txt');
  }
+ const copyTimers=new WeakMap();
  async function copyRef(btn){
   if(!sale?.payment_ref)return;
   const ok=await copyText(sale.payment_ref);
-  if(btn&&ok){const prev=btn.textContent;btn.textContent='Copied';setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;},1500);}
+  if(btn&&ok){
+   const prev=btn.dataset.prevLabel||btn.textContent;
+   btn.dataset.prevLabel=prev;
+   btn.textContent='Copied';
+   clearTimeout(copyTimers.get(btn));
+   copyTimers.set(btn,setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;delete btn.dataset.prevLabel;},1500));
+  }
  }
  function showSale(row){
   clearTimeout(timer);sale=row;remember(row.id);

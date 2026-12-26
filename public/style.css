@@ -1038,7 +1038,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .dashboard-metric strong{font-size:18px;color:var(--portal-accent);font-variant-numeric:tabular-nums}
 #app .dashboard-metric span{color:var(--portal-muted);font-size:13px}
 #app .dashboard-notice{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 0}
-#app .hub-onboarding-tip{border:1px solid var(--portal-line);border-inline-start:4px solid var(--portal-accent);border-radius:7px;margin:18px 0 12px;padding:12px 14px;background:var(--portal-surface)}
+#app .hub-onboarding-tip{border:1px solid var(--portal-line);border-radius:7px;margin:18px 0 12px;padding:12px 14px;background:var(--portal-surface)}
 #app .page-heading :is(h1,h2){font-size:23px}
 #app .people-list{border-radius:14px;background:var(--portal-surface);border:1px solid var(--portal-line);padding:0 18px}
 #app #leaders .person:has(>.empty)>.empty{margin:0;padding:20px 8px;text-align:center;line-height:1.5;font-size:14px;color:var(--portal-muted)}
@@ -1469,6 +1469,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  border-width:1px;
  border-color:var(--surface-edge);
 }
+#app .hub-onboarding-tip{border-inline-start:4px solid var(--portal-accent)}
 #app :is(.dashboard-metric,.hub-tool-card,.portal-more-grid .portal-nav-item):where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus)}
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:1px;border-color:var(--control-edge)}
 :is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}

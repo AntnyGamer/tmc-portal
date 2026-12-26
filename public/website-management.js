@@ -900,47 +900,6 @@ function analyticsWeekdaysPanel(report){
  section.append(svg);
  return section;
 }
-function exportAnalyticsCsv(data){
- if(!data?.available)return;
- const [selected,previous]=data.dateRanges;
- const lines=[];
- const push=(...cells)=>lines.push(cells.map(csvField).join(','));
- push('TMC Website Analytics Export');
- push('Selected period',selected.startDate+' to '+selected.endDate);
- push('Comparison period',previous.startDate+' to '+previous.endDate);
- lines.push('');
- const summary=data.reports.summary;
- if(summary){
-  push('Summary');
-  if(summary.thresholded)push('Note','Google applied data thresholds to this report.');
-  push('Metric','Selected','Previous','Change');
-  for(const [label,c,p,,mode,csvFmt] of summaryMetricRows(summary)){
-   const csvLabel=label==='Avg. engagement'?'Avg. engagement time (s)':label==='Avg. session'?'Avg. session duration (s)':label;
-   push(csvLabel,csvFmt(c),csvFmt(p),deltaBadge(c,p,mode)?.text||'');
-  }
-  lines.push('');
- }
- if(data.reports.daily){
-  push('Daily trend');
-  if(data.reports.daily.thresholded)push('Note','Google applied data thresholds to this report.');
-  push('Date','Active visitors','New visitors','Sessions','Page views');
-  for(const r of data.reports.daily.rows)push(parseGaDate(r.dimensions[0]),r.metrics[0]??'',r.metrics[3]??'',r.metrics[1]??'',r.metrics[2]??'');
-  lines.push('');
- }
- if(data.reports.conversions){
-  const conv=data.reports.conversions;
-  const curSessions=summary?.rows.find(r=>r.dimensions.includes('current'))?.metrics[1]??null;
-  const find=(ev,per)=>outcomeCount(conv,ev,per);
-  push('Website outcomes');
-  if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
-  push('Event','Selected','Previous','Change','Rate per session');
-  for(const [ev,label] of Object.entries(conversionLabels)){
-   const c=find(ev,'current'),p=find(ev,'previous');
-   const rate=!conv.thresholded&&isNum(c)&&isNum(curSessions)&&curSessions>0?((c/curSessions)*100).toFixed(2)+'%':'';
-   push(label,c??'',p??'',deltaBadge(c,p,'pct')?.text||'',rate);
-  }
-  lines.push('');
- }
 const ANALYTICS_CSV_SECTIONS=[
  ['newVsReturning','New vs returning',['Segment'],['Active visitors','Sessions','Page views','Engagement rate','Total engagement (s)']],
  ['channels','Channels',['Channel'],['Sessions','Active visitors','Engagement rate']],
@@ -993,6 +952,47 @@ function analyticsBreakdownGrid(output,title,specs,data,convs){
  output.append(Object.assign(make('h4',title),{className:'analytics-section-title'}));
  const grid=make('div');grid.className='analytics-grid-2';grid.append(...cards);output.append(grid);
 }
+function exportAnalyticsCsv(data){
+ if(!data?.available)return;
+ const [selected,previous]=data.dateRanges;
+ const lines=[];
+ const push=(...cells)=>lines.push(cells.map(csvField).join(','));
+ push('TMC Website Analytics Export');
+ push('Selected period',selected.startDate+' to '+selected.endDate);
+ push('Comparison period',previous.startDate+' to '+previous.endDate);
+ lines.push('');
+ const summary=data.reports.summary;
+ if(summary){
+  push('Summary');
+  if(summary.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Metric','Selected','Previous','Change');
+  for(const [label,c,p,,mode,csvFmt] of summaryMetricRows(summary)){
+   const csvLabel=label==='Avg. engagement'?'Avg. engagement time (s)':label==='Avg. session'?'Avg. session duration (s)':label;
+   push(csvLabel,csvFmt(c),csvFmt(p),deltaBadge(c,p,mode)?.text||'');
+  }
+  lines.push('');
+ }
+ if(data.reports.daily){
+  push('Daily trend');
+  if(data.reports.daily.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Date','Active visitors','New visitors','Sessions','Page views');
+  for(const r of data.reports.daily.rows)push(parseGaDate(r.dimensions[0]),r.metrics[0]??'',r.metrics[3]??'',r.metrics[1]??'',r.metrics[2]??'');
+  lines.push('');
+ }
+ if(data.reports.conversions){
+  const conv=data.reports.conversions;
+  const curSessions=summary?.rows.find(r=>r.dimensions.includes('current'))?.metrics[1]??null;
+  const find=(ev,per)=>outcomeCount(conv,ev,per);
+  push('Website outcomes');
+  if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
+  push('Event','Selected','Previous','Change','Rate per session');
+  for(const [ev,label] of Object.entries(conversionLabels)){
+   const c=find(ev,'current'),p=find(ev,'previous');
+   const rate=!conv.thresholded&&isNum(c)&&isNum(curSessions)&&curSessions>0?((c/curSessions)*100).toFixed(2)+'%':'';
+   push(label,c??'',p??'',deltaBadge(c,p,'pct')?.text||'',rate);
+  }
+  lines.push('');
+ }
  for(const [key,title,dims,mets] of ANALYTICS_CSV_SECTIONS){
   const report=data.reports[key];
   if(!report)continue;
