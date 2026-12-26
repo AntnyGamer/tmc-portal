@@ -29,7 +29,12 @@ const landingPages=["home","tasks","events","opportunities","announcements","lib
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
-for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]'))slot.replaceWith(portalLinks.get(slot.dataset.navCopy).cloneNode(true));
+for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]')){
+ const key=slot.dataset.navCopy,source=portalLinks.get(key)||$('portalSidebar').querySelector(key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]');
+ const link=source.cloneNode(true);
+ link.removeAttribute('id');
+ slot.replaceWith(link);
+}
 const compactNav=$('compactNav');
 function setCompactNav(compact){
  $('portalSidebar').classList.toggle('compact',compact);
