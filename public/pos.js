@@ -313,8 +313,25 @@
    copyTimers.set(btn,setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;delete btn.dataset.prevLabel;},1500));
   }
  }
+ function refBox(row){
+  return row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:'';
+ }
+ function manualVerifyForm({title,id,label,name,min,max,submit}){
+  return `<details><summary>${title}</summary>
+   <form id="${id}" class="pos-stack">
+    <label>${label}<input name="${name}" autocomplete="off" required minlength="${min}" maxlength="${max}"></label>
+    <button type="submit" class="small-btn">${submit}</button>
+   </form>
+  </details>`;
+ }
+ function schedulePoll(row){
+  clearTimeout(timer);
+  if(row.status==='awaiting_transfer'&&row.gmailMode==='configured')timer=setTimeout(()=>run(pollSale),4500);
+  else if(row.status==='pending'&&isSquareCard(row)&&!row.sandbox&&row.processing)
+   timer=setTimeout(()=>run(()=>checkSale('check')),3500);
+ }
  function showSale(row){
-  clearTimeout(timer);sale=row;remember(row.id);
+  schedulePoll(row);sale=row;remember(row.id);
   fund=info.funds.find(f=>f.id===row.fundraiser)||info.funds[0];
   const pending=row.status==='pending',awaiting=row.status==='awaiting_transfer';
   let actions='';
@@ -331,16 +348,11 @@
    }else{
     actions=`<p role="status">${row.processing?'Payment is processing in Square. Do not collect again.':row.declined?'Payment was not completed. Open Square to try again or cancel.':row.errorCode&&/cancel/i.test(row.errorCode)?'Square checkout was canceled. Open Square to try again or cancel this sale.':appHref?'Tap below to open Square Tap to Pay with this exact amount.':'Open this checkout on an iPhone or Android phone with Square POS for Tap to Pay.'}</p>
      ${appHref?`<a class="primary" href="${e(appHref)}">Open Square Tap to Pay</a>`:''}
-     ${row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:''}
+     ${refBox(row)}
      ${button('check','Check Square status')}
-     <details><summary>Verify by Square ID</summary>
-      <form id="posSquareHint" class="pos-stack">
-       <label>Square payment or order ID<input name="hintId" autocomplete="off" required minlength="8" maxlength="192"></label>
-       <button type="submit" class="small-btn">Verify with Square</button>
-      </form>
-     </details>
+     ${manualVerifyForm({title:'Verify by Square ID',id:'posSquareHint',label:'Square payment or order ID',
+      name:'hintId',min:8,max:192,submit:'Verify with Square'})}
      ${button('cancel','Cancel payment')}`;
-    if(row.processing)timer=setTimeout(()=>run(()=>checkSale('check')),3500);
    }
   }else if(awaiting){
    const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
@@ -349,18 +361,13 @@
     :'Have the payer include the reference in the memo/note, then confirm manually once received.';
    actions=`${t.qr?`<img class="pos-qr" alt="${names[row.method]} payment QR code" src="${e(t.qr)}">`:''}
     ${payUrl&&row.method==='cashapp'?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open Cash App (${money(row.amount)})</a>`:''}
-    ${row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:''}
+    ${refBox(row)}
     ${t.text?`<p class="pos-instructions">${e(t.text)}</p>`:''}
     <p role="status">${note}</p>
     ${button('check',row.gmailMode==='configured'?'Check now':'Refresh status','primary')}
-    <details><summary>Confirm manually</summary>
-     <form id="posConfirmTransfer" class="pos-stack">
-      <label>${names[row.method]} confirmation ID<input name="reference" autocomplete="off" required minlength="3" maxlength="80"></label>
-      <button type="submit" class="small-btn">Confirm ${names[row.method]} received</button>
-     </form>
-    </details>
+    ${manualVerifyForm({title:'Confirm manually',id:'posConfirmTransfer',label:names[row.method]+' confirmation ID',
+     name:'reference',min:3,max:80,submit:'Confirm '+names[row.method]+' received'})}
     ${button('cancel','Cancel checkout')}`;
-   if(row.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
   }else{
    if(row.status==='paid'&&row.method==='cash'&&row.tendered!=null)actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
    const v=verifyLabel(row);
@@ -378,7 +385,7 @@
   if(current!==epoch)return;
   if(latest.status!=='awaiting_transfer')return showSale(latest);
   sale=latest;
-  if(latest.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
+  schedulePoll(latest);
  }
  async function checkSale(action,hintId){
   const current=epoch;
@@ -395,7 +402,7 @@
   if(current!==epoch)return;
   if(action==='check'&&result.status==='awaiting_transfer'){
    sale=result;
-   if(result.gmailMode==='configured')timer=setTimeout(()=>run(()=>pollSale()),4500);
+   schedulePoll(result);
    return;
   }
   showSale(result);
@@ -449,6 +456,26 @@
   if(!info.preview&&info.unmatchedEvents)jobs.push(loadEvents());
   return Promise.all(jobs);
  }
+ async function refreshOverview(current){
+  if(current!==epoch)return;
+  const latest=await get('fundraisers');
+  if(current!==epoch)return;
+  info=latest;
+  return overview();
+ }
+ function eventActions(ev,openSales){
+  if(!['unmatched','conflict'].includes(ev.match_state))return '';
+  const choices=ev.amount?openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
+  return `${choices.length?`<form class="pos-stack" data-match-event="${e(ev.id)}">
+      <label>Match open checkout<select name="saleId" required>${choices.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
+      <label>Note<input name="reason" maxlength="300" value="Matched from transfer notification" required></label>
+      <button type="submit" class="small-btn">Match payment</button>
+     </form>`:''}
+     <form class="pos-stack" data-dismiss-event="${e(ev.id)}">
+      <label>Reconciliation note<input name="reason" maxlength="300" placeholder="e.g. Logged outside register" required></label>
+      <button type="submit" class="small-btn">Mark reconciled</button>
+     </form>`;
+ }
  async function loadEvents(){
   const target=$('posEvents');
   if(!target)return;
@@ -458,21 +485,11 @@
   if(current!==epoch||!$('posEvents'))return;
   if(!data.events.length){$('posEvents').innerHTML='<small>No transfer notifications recorded yet.</small>';return;}
   $('posEvents').innerHTML=data.events.map(ev=>{
-   const open=ev.match_state==='unmatched'||ev.match_state==='conflict';
-   const choices=open&&ev.amount?data.openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
    return `<div class="pos-event-card">
     <div class="pos-line"><strong>${names[ev.method]||e(ev.method)}${ev.amount?': '+money(ev.amount):''}</strong><small>${eventStates[ev.match_state]||e(ev.match_state)}</small></div>
     <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
     <small>${e(ev.match_reason)}${ev.resolution_note?' · '+e(ev.resolution_note):''}</small>
-    ${open?`${choices.length?`<form class="pos-stack" data-match-event="${ev.id}">
-      <label>Match open checkout<select name="saleId" required>${choices.map(s=>`<option value="${s.id}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
-      <label>Note<input name="reason" maxlength="300" value="Matched from transfer notification" required></label>
-      <button type="submit" class="small-btn">Match payment</button>
-     </form>`:''}
-     <form class="pos-stack" data-dismiss-event="${ev.id}">
-      <label>Reconciliation note<input name="reason" maxlength="300" placeholder="e.g. Logged outside register" required></label>
-      <button type="submit" class="small-btn">Mark reconciled</button>
-     </form>`:''}
+    ${eventActions(ev,data.openSales)}
    </div>`;
   }).join('');
  }
@@ -612,22 +629,23 @@
  panel.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target,data=new FormData(form);
+  const current=epoch;
   run(async()=>{
    if(form.id==='posPay')return submitPayment();
    if(form.id==='posEdit')return save(data);
    if(form.id==='posSquareHint')return checkSale('check',data.get('hintId'));
    if(form.id==='posConfirmTransfer'){
     const updated=await post('sales/'+sale.id+'/confirm-transfer',{reference:data.get('reference')});
-    return showSale(updated);
+    if(current===epoch)return showSale(updated);
+    return;
    }
    if(form.dataset.adjust)return adjust(form.dataset.adjust,data);
-   if(form.dataset.matchEvent){
-    await post('transfer-events/'+form.dataset.matchEvent+'/match',{saleId:data.get('saleId'),reason:data.get('reason')});
-    info=await get('fundraisers');return overview();
-   }
-   if(form.dataset.dismissEvent){
-    await post('transfer-events/'+form.dataset.dismissEvent+'/dismiss',{reason:data.get('reason')});
-    info=await get('fundraisers');return overview();
+   const {matchEvent,dismissEvent}=form.dataset;
+   if(matchEvent||dismissEvent){
+    const body={reason:data.get('reason')};
+    if(matchEvent)body.saleId=data.get('saleId');
+    await post('transfer-events/'+(matchEvent||dismissEvent)+(matchEvent?'/match':'/dismiss'),body);
+    return refreshOverview(current);
    }
    if(form.id==='posFilters'){
     filters={fundraiser:data.get('fundraiser'),from:data.get('from'),to:data.get('to'),sandbox:info.preview||data.get('mode')==='test',page:0};
@@ -688,23 +706,20 @@
      control.setAttribute('aria-expanded',String(!$('posFilters').hidden));return;
     case 'export':return exportLedger();
     case 'detail':return detail(id);
-    case 'sync':
-     await post('sales/'+sale.id+'/check',{});
-     if(current===epoch)return detail(sale.id);return;
-    case 'statement-verify':
-     await post('sales/'+sale.id+'/statement-verify',{reason:'Verified against statement'});
-     if(current===epoch)return detail(sale.id);return;
+    case 'sync':case 'statement-verify':{
+     const verify=action==='statement-verify',saleId=sale.id;
+     await post('sales/'+saleId+(verify?'/statement-verify':'/check'),verify?{reason:'Verified against statement'}:{});
+     if(current===epoch)return detail(saleId);
+     return;
+    }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
     case 'load-events':return loadEvents();
     case 'scan-emails':
      await post('transfer-events/scan',{});
      if(current===epoch)return loadEvents();return;
-    case 'reconcile-square':
-     await post('reconcile-square',{});
-     if(current===epoch){info=await get('fundraisers');return overview();}return;
-    case 'retry-sync':
-     await post('donation-sync/retry',{});
-     if(current===epoch){info=await get('fundraisers');return overview();}return;
+    case 'reconcile-square':case 'retry-sync':
+     await post(action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
+     return refreshOverview(current);
    }
   });
  });

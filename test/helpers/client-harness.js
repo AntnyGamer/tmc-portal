@@ -5,16 +5,15 @@ const path=require('node:path');
 const {JSDOM}=require('jsdom');
 const root=path.join(__dirname,'../..');
 const html=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
-const source=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
-const contentSource=fs.readFileSync(path.join(root,'public/content-features.js'),'utf8');
-const hubSource=fs.readFileSync(path.join(root,'public/member-hub.js'),'utf8');
+const script=name=>fs.readFileSync(path.join(root,'public',name+'.js'),'utf8');
+const scripts=['app','content-features','member-hub','website-management','pos'].map(script);
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 function typeSignInName(p,name){
  const input=p.$('signInFullName');input.focus();input.value=name;input.dispatchEvent(new p.w.Event('input',{bubbles:true}));
 }
 
-async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,matchMedia,initialUrl='https://portal.example/'}={}){
+async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=false,withHub=false,withWebsite=false,withPos=false,matchMedia,initialUrl='https://portal.example/'}={}){
  const dom=new JSDOM(html,{url:initialUrl,runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,requests=[];
  if(matchMedia)w.matchMedia=matchMedia;
@@ -44,7 +43,8 @@ async function portal(t,handler=()=>undefined,{bus=[],timeout=15000,withContent=
   if(url==='/api/settings'&&(!options||options.method==='GET'))return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   throw Error('Unexpected test request: '+url);
  };
- w.eval(source+(withContent?'\n'+contentSource:'')+(withHub?'\n'+hubSource:'')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,getMemberResources,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit,openBaileysAdmin,closeBaileysAdmin};');
+ const enabled=[true,withContent,withHub,withWebsite,withPos];
+ w.eval(scripts.filter((_,i)=>enabled[i]).join('\n')+'\nwindow.portalTest={state,archive,notifications,resources,screen,api,lockPortal,reload,render,refreshDeadlines,loadArchive,openPerson,openTask,openProgress,refreshNotifications,toggleNotifications,refreshSession,checkVisibleSession,refreshEmailStatus,loadResourceActivity,getMemberResources,dateString,dateTimeString,getDisplaySettings:()=>displaySettings,getLockPending:()=>lockPending,markPortalVisit,openBaileysAdmin,closeBaileysAdmin};');
  t.after(()=>w.close());await flush();
  const client=w.portalTest;
  const activate=()=>{

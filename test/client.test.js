@@ -5823,3 +5823,54 @@ test('WhatsApp administrator sees distinct group labels and saves original group
  submit(p,'baileysGroups');await flush();
  assert.equal(p.$('baileysGroupsSave').disabled,true);
 });
+
+test('website analytics renders ranked reports, switches geography and exports the same labels',async t=>{
+ const report=(label,metrics)=>({rows:[{dimensions:[label],metrics}]});
+ const data={available:true,dateRanges:[
+  {startDate:'2026-11-01',endDate:'2026-11-07'},{startDate:'2026-10-25',endDate:'2026-10-31'}
+ ],reports:{
+  channels:report('Direct',[12,10,0.5]),countries:report('Canada',[12,10]),
+  cities:{...report('Ottawa',[7,6]),privacyFiltered:true},conversions:{rows:[]}
+ }};
+ const p=await portal(t,url=>{
+  if(url.startsWith('/api/website-management/analytics?'))return json(data);
+  if(url==='/api/website-management/analytics/realtime')return json({available:true,activeUsers:4});
+ },{withWebsite:true});
+ p.activate();
+ p.w.TMCWebsite.open('#analytics');
+ await flush();
+ const output=p.$('analytics-report');
+ assert.match(output.textContent,/Channels.*Direct/s);
+ assert.match(output.textContent,/Canada/);
+ await click(p,output.querySelector('[data-tab="cities"]'));
+ assert.match(output.textContent,/Ottawa/);
+ assert.match(output.textContent,/fewer than 5/);
+ assert.match(p.$('analytics-realtime-text').textContent,/Active now: 4/);
+ let csv;
+ p.w.URL.createObjectURL=blob=>{csv=blob;return 'blob:fixture';};
+ p.w.URL.revokeObjectURL=()=>{};
+ p.w.HTMLAnchorElement.prototype.click=()=>{};
+ p.$('analytics-export').click();
+ const text=await csv.text();
+ assert.match(text,/Channels.*Direct/s);
+ assert.match(text,/Cities.*fewer than 5.*Ottawa/s);
+});
+
+for(const [method,form,input,min,max] of [
+ ['card','posSquareHint','hintId',8,192],['zelle','posConfirmTransfer','reference',3,80]
+]){
+ test('pending '+method+' checkout retains its reference and verification limits',async t=>{
+  const pending={id:'checkout',fundraiser:'fund',title:'Example',method,amount:1250,payment_ref:'TMC-ABCDEFGH',
+   ...method==='card'?{provider:'square',status:'pending'}:{status:'awaiting_transfer'}};
+  const p=await portal(t,{'GET /api/pos/register':{funds:[{id:'fund'}],pending}},{withPos:true});
+  p.w.scrollTo=()=>{};
+  p.activate();
+  p.w.TMCPos.open('pos');
+  await flush();
+  assert.equal(p.$('posPanel').querySelector('.pos-ref code').textContent,pending.payment_ref);
+  const field=p.$(form).elements[input];
+  assert.ok(field.required);
+  assert.deepEqual([field.minLength,field.maxLength],[min,max]);
+  assert.doesNotMatch(p.$('posPanel').textContent,/Next sale/);
+ });
+}

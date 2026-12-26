@@ -29,13 +29,42 @@ const landingPages=["home","tasks","events","opportunities","announcements","lib
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
-for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]')){
- const key=slot.dataset.navCopy,source=portalLinks.get(key)||(['support','signout'].includes(key)?$('portalSidebar').querySelector(key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]'):null);
- if(!source){slot.remove();continue;}
- const link=source.cloneNode(true);
- link.removeAttribute('id');
- slot.replaceWith(link);
+function el(tag,props={},...children){
+ const node=Object.assign(document.createElement(tag),props);
+ node.append(...children);
+ return node;
 }
+
+const moreGroups=[
+ ['Activities',['pos','tasks','events','opportunities']],
+ ['Community',['announcements','library','engagement','recruitment','socials']],
+ ['Membership',['onboarding','rules','profile','offers'],'membershipGroup'],
+ ['Management',['roster','applications','fundraisers','donations','website'],'managementGroup'],
+ ['Account & support',['account','notifications','settings','support','diagnostics','signout']]
+];
+for(const [label,keys,group] of moreGroups){
+ const grid=el('div',{className:'portal-more-grid'});
+ const section=el('section',{className:'portal-more-group'},el('h3',{},label),grid);
+ if(group)section.dataset[group]='';
+ for(const key of keys){
+  const source=portalLinks.get(key)||(['support','signout'].includes(key)?$('portalSidebar').querySelector(
+   key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]'):null);
+  if(!source)continue;
+  const link=source.cloneNode(true);
+  link.removeAttribute('id');
+  grid.append(link);
+ }
+ $('portalMore').append(section);
+}
+const providerTemplate=$('phoneProviderTemplate');
+for(const provider of ['whatsapp','baileys']){
+ const copy=providerTemplate.content.cloneNode(true);
+ for(const field of copy.querySelectorAll('[id]'))field.id=field.id.replace(/^whatsapp/,provider);
+ if(provider==='baileys')copy.querySelector('.whatsapp-link-details p').textContent=
+  'Send this code only in a private chat with the bot. Never share it in a group.';
+ providerTemplate.before(copy);
+}
+providerTemplate.remove();
 const compactNav=$('compactNav');
 function setCompactNav(compact){
  $('portalSidebar').classList.toggle('compact',compact);
