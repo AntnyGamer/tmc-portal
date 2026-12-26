@@ -676,7 +676,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .hub-tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:7px;margin-top:10px}
 .hub-roster-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
 .hub-roster-search-group{display:flex;align-items:center;flex-wrap:wrap;gap:12px;flex:1 1 260px;min-width:0}
-.hub-roster-search-group .resources-toolbar{align-self:center;align-items:center;margin:0}
+
 .hub-roster-actions{display:flex;align-items:center;gap:12px;flex:1 0 auto}
 .hub-roster-actions>[data-roster-count]{line-height:1.4}
 .hub-roster-search-group>.resources-toolbar select{min-height:var(--control-height)}

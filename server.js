@@ -2039,7 +2039,7 @@ app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
   await client.query('SELECT pg_advisory_xact_lock(214,2)');
   const actor=await client.query('SELECT id FROM people WHERE id=$1 AND credential_version=$2 AND portal_type=$3 AND is_active=TRUE AND password_hash IS NOT NULL FOR SHARE',[req.user.personId,req.user.version,req.user.gateType]);
   if(!actor.rowCount)throw problem('Your session ended. Sign in again.',401);
-  const result=await donationSheet.update(req.body);
+  let result;try{result=await donationSheet.update(req.body);}catch(error){donationChange=crypto.randomUUID();throw error;}
   donationChange=crypto.randomUUID();return {...result,change:donationChange};
  });
  res.json(result);
