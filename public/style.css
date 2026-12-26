@@ -1829,6 +1829,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .hub-application-card,#app .website-table-wrap{border-width:1px;border-radius:8px}
 #app .portal-panel :is(.hub-entry,.hub-details)>summary{min-height:30px;line-height:1.55}
 #app .portal-panel .hub-details{padding:9px 12px}
+#app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings){padding:0 12px;margin:0}
+#app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings)>summary{min-height:0;padding:11px 0;line-height:20px}
+#app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings)[open]{padding-bottom:12px}
 #app .hub-panel .portal-empty-state{padding:9px 0;margin:0;border:0;border-radius:0;justify-content:start;background:transparent}
 #app .hub-panel .portal-empty-state::before{display:none}
 #app :is(.portal-more-group,.hub-utility) .portal-nav-item{background:transparent}
