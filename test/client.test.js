@@ -639,24 +639,24 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  assert.equal(panel.classList.contains('hidden'),false);
  assert.equal(p.$('permissionSummary').textContent,'Saved: None');
  assert.equal(admin.checked,false);assert.deepEqual(checked(),[]);
- await save();
+ await await save();
  assert.equal(writes.length,1);assert.equal(writes[0].is_admin,false);assert.equal('extra_permissions' in writes[0],false);
  await open();
  admin.click();
  assert.equal(admin.checked,true);assert.deepEqual(checked(),[]);
- await save();
+ await await save();
  assert.equal(writes.length,2);assert.equal(writes[1].is_admin,true);assert.deepEqual(writes[1].extra_permissions,[]);
  leader.extra_permissions=['assignments'];leader.has_extra_permissions=true;
  await open();
  assert.deepEqual(checked(),['assignments']);
  p.$('permissionChoices').querySelector('[value="activities"]').click();
- await save();
+ await await save();
  assert.equal(writes.length,3);assert.deepEqual(writes[2].extra_permissions,['assignments','activities']);
  await open();
  p.$('permissionChoices').querySelector('[value="assignments"]').click();
  area.value='other';area.dispatchEvent(new p.w.Event('change'));
  assert.equal(panel.classList.contains('hidden'),true);assert.equal(panel.open,false);
- await save();
+ await await save();
  assert.equal(writes.length,4);assert.equal(writes[3].portal_type,'other');assert.equal('extra_permissions' in writes[3],false);
  p.client.openPerson({...leader,portal_type:'other'});
  assert.equal(panel.classList.contains('hidden'),true);
@@ -794,7 +794,7 @@ test('every signed-in user can open and save the private sheet without exposing 
  const p=await portal(t,url=>url.startsWith('/api/donation-sheet?')?json(page):url==='/api/donation-sheet'?new Promise(resolve=>{finish=resolve;}):undefined);
  p.activate();p.client.screen('member');assert.equal(p.$('donationLog').hidden,false);assert.equal(p.$('donationOriginal').classList.contains('hidden'),true);
  p.$('donationLog').click();await turn();await turn();assert.equal(p.$('donationDialog').open,true);assert.equal(p.$('donationGrid').querySelector('img'),null);
- p.$('donationGrid').querySelector('[data-cell]').click();p.$('donationValue').value='Edited donor';
+ p.$('donationGrid').querySelector('[data-cell]').click();await turn();p.$('donationValue').value='Edited donor';
  p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await turn();
  const write=p.requests.find(r=>r.url==='/api/donation-sheet');assert.equal(write.options.method,'PATCH');assert.deepEqual(JSON.parse(write.options.body),{sheetId:0,address:'A1',value:'Edited donor',revision:'a'.repeat(64),start:1});
  p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));assert.equal(p.requests.filter(r=>r.url==='/api/donation-sheet').length,1);
@@ -833,7 +833,7 @@ test('donation navigation keeps its tab during a save and retries the requested 
   return json(page(sheetId,start));
  });
  p.activate();p.$('donationLog').click();await turn();await turn();
- p.$('donationGrid').querySelector('[data-cell]').click();
+ p.$('donationGrid').querySelector('[data-cell]').click();await turn();
  p.$('donationValue').value='Test edit';
  p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  for(const id of ['donationTab','donationRefresh','donationPrevious','donationNext','donationValue'])assert.equal(p.$(id).disabled,true,id);
@@ -867,15 +867,15 @@ test('an older donation refresh cannot unlock a newer save',async t=>{
   if(url==='/api/donation-sheet')return new Promise(resolve=>saves.push(resolve));
  });
  p.activate();p.$('donationLog').click();await turn();await turn();
- const save=()=>{
-  p.$('donationGrid').querySelector('[data-cell]').click();
+ const save=async()=>{
+  p.$('donationGrid').querySelector('[data-cell]').click();await turn();
   p.$('donationEdit').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));
  };
- save();saves[0](json({ok:true,page:page(0)}));await turn();await turn();
+ await await save();saves[0](json({ok:true,page:page(0)}));await turn();await turn();
  p.$('donationRefresh').click();await turn();
  p.$('donationTab').value='7';p.$('donationTab').dispatchEvent(new p.w.Event('change'));
  await turn();await turn();
- save();
+ await save();
  assert.equal(saves.length,2);
  finishRefresh(json(page(0)));await turn();await turn();
  assert.equal(p.$('donationTab').value,'7');
@@ -1170,7 +1170,7 @@ test('late progress responses do not close or replace another open progress edit
  const finishFirst=finish;dialog.close();p.client.openProgress(second);p.$('progressCount').value='8';
  finishFirst(json({ok:true,status:'current'}));await turn();await turn();
  assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,second.id);assert.equal(p.$('progressCount').value,'8');assert.equal(button.disabled,false);
- save();await turn();const finishSecond=finish;dialog.close();p.client.openProgress(first);p.$('progressCount').value='10';
+ await save();await turn();const finishSecond=finish;dialog.close();p.client.openProgress(first);p.$('progressCount').value='10';
  finishSecond(json({error:'Old cycle changed.'},409));await turn();await turn();
  assert.equal(dialog.open,true);assert.equal(p.$('progressTaskId').value,first.id);assert.equal(p.$('progressCount').value,'10');
  assert.equal(p.$('progressError').textContent,'');assert.equal(button.disabled,false);
@@ -1489,7 +1489,7 @@ test('late assignment mutations cannot close a new editor or overwrite its error
  finishDelete(json({error:'Delete failed.'},503));await turn();await turn();
  assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,'New draft A');assert.equal(p.$('taskError').textContent,'');
  assert.equal(submit.disabled,false);assert.equal(remove.disabled,false);
- save();await turn();const finishAfterLock=finish;
+ await save();await turn();const finishAfterLock=finish;
  p.client.screen('locked');p.activate();p.client.openTask(b);
  finishAfterLock(json({error:'Old request failed.'},503));await turn();await turn();
  assert.equal(dialog.open,true);assert.equal(p.$('taskTitle').value,b.title);assert.equal(p.$('taskError').textContent,'');assert.equal(submit.disabled,false);
