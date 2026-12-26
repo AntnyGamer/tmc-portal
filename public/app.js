@@ -3703,6 +3703,7 @@ $('personForm').addEventListener('submit',async e=>{
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
      body.is_admin=adminBox.checked;
+     if(body.is_admin&&!adminBox.defaultChecked&&!window.confirm('Grant administrator access to '+name+'? This grants elevated account permissions.'))return;
      const checked=boxes.filter(box=>box.checked).map(box=>box.value);
      body.extra_permissions=body.is_admin&&checked.length===boxes.length?null:checked;
     }
