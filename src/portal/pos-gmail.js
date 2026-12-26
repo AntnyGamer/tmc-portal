@@ -387,6 +387,21 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
      [event.method,event.amount,event.receivedAt]
     );
     if(competingEvents.length)return unmatched('Multiple notifications match this amount; review manually');
+    const {rows:paidCandidates}=await db.query(
+     `SELECT s.* FROM pos_sales s
+      WHERE s.sandbox=false AND s.method=$1 AND s.status IN ('paid','partial','refunded')
+        AND s.reconciled_at IS NULL AND s.amount=$2
+        AND s.created_at <= $3::timestamptz + interval '2 minutes'
+        AND s.created_at >= $3::timestamptz - interval '24 hours'
+        AND s.paid_at >= $3::timestamptz - interval '24 hours'
+        AND (s.reference IS NULL OR ($4::text IS NOT NULL AND lower(replace(s.reference,'#',''))=lower($4)))
+        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
+      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
+     [event.method,event.amount,event.receivedAt,event.providerTxId||null]
+    );
+    if((openCandidates.length===1&&paidCandidates.length>0)||paidCandidates.length>1){
+     return unmatched('Multiple payments match this amount; review manually');
+    }
     if(openCandidates.length===1){
      const sale=openCandidates[0];
      const reference=event.providerTxId||('EMAIL-'+(sale.payment_ref||event.gmailMessageId.slice(0,12)));
@@ -405,19 +420,6 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
       `${event.method} · ${event.amount} cents · matched by method, amount & time${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
      return {matchState:'matched',matchReason:'Matched by authenticated email, method, amount, and time',matchedSale:updated.id};
     }
-    // Reconcile a single already-paid manual payment when no open checkout matched.
-    const {rows:paidCandidates}=await db.query(
-     `SELECT s.* FROM pos_sales s
-      WHERE s.sandbox=false AND s.method=$1 AND s.status IN ('paid','partial','refunded')
-        AND s.reconciled_at IS NULL AND s.amount=$2
-        AND s.paid_at >= $3::timestamptz - interval '24 hours'
-        AND s.paid_at <= $3::timestamptz + interval '10 minutes'
-        AND (s.reference IS NULL OR ($4::text IS NOT NULL AND lower(replace(s.reference,'#',''))=lower($4)))
-        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
-      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
-     [event.method,event.amount,event.receivedAt,event.providerTxId||null]
-    );
-    if(paidCandidates.length>1)return unmatched('Multiple recorded payments match this amount; review manually');
     if(paidCandidates.length===1){
      const sale=paidCandidates[0];
      if(event.providerTxId){

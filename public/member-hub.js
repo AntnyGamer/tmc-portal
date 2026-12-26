@@ -1970,6 +1970,16 @@
   }
   if (code==='back') return open(value,'',false,view==='opportunities'&&['pending','denied'].includes(data?.item?.review_status));
   if (code==='tasks') return openMyTasks();
+  if (code==='team-tasks') {
+   navigatePortal('tasks');
+   state.view='current';state.overdueOnly=false;state.upcomingOnly=false;
+   state.mineOnly=!(canDo('assignments')||state.admin||state.gateType!=='other');
+   memberAssignmentFilter=null;
+   if($('peopleSearch'))$('peopleSearch').value='';
+   render();
+   $('taskPageTitle')?.focus({preventScroll:true});
+   return;
+  }
   if (code==='announcement' && validId(id)) {
    toggleNotifications(false);
    return window.TMCContent?.focusAnnouncement(id,true);

@@ -249,8 +249,8 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    const rawTxId=deposit.providerTxId.replace(/^PLAID-/,'');
    const {rows:competing}=await db.query(
     `SELECT id FROM pos_bank_transactions
-     WHERE method='zelle' AND amount=$1 AND matched_sale IS NULL AND id<>$2
-       AND abs(tx_date-$3::date)<=3
+     WHERE method='zelle' AND amount=$1 AND matched_sale IS NULL AND review_state='needs_review'
+       AND id<>$2 AND abs(tx_date-$3::date)<=3
      LIMIT 1`,
     [deposit.amount,rawTxId,deposit.txDate]
    );
@@ -298,6 +298,13 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    }
    if(unreconciled.length===1){
     const sale=unreconciled[0];
+    if(!sale.reference){
+     const {rows:[dup]}=await db.query(
+      "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
+      [deposit.providerTxId,sale.id]
+     );
+     if(dup)return conflict('Bank deposit ID already linked to another sale');
+    }
     await db.query('UPDATE pos_sales SET reference=COALESCE(reference,$2),reconciled_at=now(),revision=revision+1 WHERE id=$1',[sale.id,deposit.providerTxId]);
     await audit(db,sale,null,'Statement reconciled',`Plaid bank deposit · ${deposit.amount} cents · ${deposit.providerTxId}`,'Plaid monitor');
     const {rows:[linked]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);

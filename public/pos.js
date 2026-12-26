@@ -911,13 +911,13 @@
     const {year,periods}=periodOptions(review.report.periods,target.value);
     const activePeriod=periods[0]||'';
     summarySelections.set(source,{year,period:activePeriod});
-    const periodSelect=panel.querySelector(`[data-summary-period="${CSS.escape(source)}"]`);
+    const periodSelect=[...panel.querySelectorAll('[data-summary-period]')].find(el=>el.dataset.summaryPeriod===source);
     if(periodSelect)periodSelect.innerHTML=periods.map(p=>`<option value="${e(p)}"${selected(p===activePeriod)}>${e(/^\d{4}-\d{2}$/.test(p)?monthLabel(p):p)}</option>`).join('');
-    const body=panel.querySelector(`[data-summary-body="${CSS.escape(source)}"]`);
+    const body=[...panel.querySelectorAll('[data-summary-body]')].find(el=>el.dataset.summaryBody===source);
     if(body)body.innerHTML=summaryTotalsHtml(review.report.periods[activePeriod]);
    }else{
     summarySelections.set(source,{...saved,period:target.value});
-    const body=panel.querySelector(`[data-summary-body="${CSS.escape(source)}"]`);
+    const body=[...panel.querySelectorAll('[data-summary-body]')].find(el=>el.dataset.summaryBody===source);
     if(body)body.innerHTML=summaryTotalsHtml(review.report.periods[target.value]);
    }
   }

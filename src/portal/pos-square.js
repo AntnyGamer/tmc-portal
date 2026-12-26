@@ -343,12 +343,23 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
     }
    }
   );
-  if(fallback.length===1){
-   const {rows:[claimed]}=await pool.query(
-    "SELECT id FROM pos_sales WHERE method='card' AND sandbox=$1 AND lower(reference)=lower($2) AND id<>$3 LIMIT 1",
-    [sale.sandbox,fallback[0].payment.id,sale.id]
+  if(fallback.length){
+   const ids=fallback.map(m=>m.payment.id.toLowerCase());
+   const {rows:claimedRows}=await pool.query(
+    "SELECT lower(reference) AS ref FROM pos_sales WHERE method='card' AND sandbox=$1 AND lower(reference)=ANY($2::text[]) AND id<>$3",
+    [sale.sandbox,ids,sale.id]
    );
-   if(!claimed)return {...fallback[0],unreferenced:true};
+   const claimedSet=new Set(claimedRows.map(r=>r.ref));
+   const unclaimed=fallback.filter(m=>!claimedSet.has(m.payment.id.toLowerCase()));
+   if(unclaimed.length===1){
+    const candidate=unclaimed[0];
+    let order=null;
+    if(typeof candidate.payment.order_id==='string'&&SQUARE_ID.test(candidate.payment.order_id)){
+     const linked=await api('GET','/v2/orders/'+encodeURIComponent(candidate.payment.order_id),undefined,{allowNotFound:true});
+     order=linked?.order||null;
+    }
+    if(!collectRefs(candidate.payment,order).length)return {order,payment:candidate.payment,unreferenced:true};
+   }
   }
   return {order:null,payment:null};
  }
