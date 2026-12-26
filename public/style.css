@@ -1851,6 +1851,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel fieldset{min-width:0;padding:12px 16px;border:1px solid var(--portal-line);border-radius:8px}
 #posPanel legend{font-weight:650}
 #posPanel details{border-block:1px solid var(--portal-line);padding:0 0 4px}
+#posPanel .fin-summaries{border-bottom:0;padding-bottom:0}
 #posPanel .pos-register .pos-stack>details:last-child{border-bottom:0}
 #posPanel #posEdit>details{border-bottom:0}
 #posPanel details[open]:has(>#posConfirmTransfer){padding-bottom:0;border-bottom:0}
