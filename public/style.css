@@ -276,7 +276,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme="dark"] .resource-thumbnail-fallback{color:#bba8c4}
 :root[data-theme="dark"] .resource-title{color:#d2c4f1}
 @media(max-width:480px){
- .resources-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
+ .resources-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
  .resource-row{gap:8px}
  .resource-thumbnail-area{height:120px}
  .resource-preview-stage{height:min(60vh,530px)}
