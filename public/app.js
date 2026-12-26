@@ -1288,9 +1288,9 @@ function clearActivationCode(){
 }
 function showPermissions(person){
  const admin=$('personAdmin'),list=$('permissionChoices');
- personPermissionsEditable=Boolean(state.owner&&!person?.owner&&!$('personAccessFields').disabled);
+ personPermissionsEditable=Boolean(state.permissionLabels&&!person?.owner&&!$('personAccessFields').disabled);
  $('extraPermissions').open=false;
- admin.checked=admin.defaultChecked=Boolean(person?.is_admin);
+ admin.checked=admin.defaultChecked=Boolean(person?.is_admin);admin.disabled=!state.owner;
  list.replaceChildren();
  const register=$('registerAccess');
  register.checked=register.defaultChecked=person?.extra_permissions?.includes('register')??admin.checked;
@@ -1414,7 +1414,7 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
 }
 function personAreaFields(){
  const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
- $('leadershipRoleFields').classList.toggle('hidden',other||state.owner===false);
+ $('leadershipRoleFields').classList.toggle('hidden',other||!state.permissionLabels);
  $('otherLabelFields').classList.toggle('hidden',!other);
  $('registerAccessField').hidden=!(other&&personPermissionsEditable&&state.permissionLabels?.register&&!$('personAdmin').defaultChecked);
  const show=area==='leadership'&&personPermissionsEditable;
@@ -3692,14 +3692,14 @@ $('personForm').addEventListener('submit',async e=>{
    if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:Boolean(state.people.find(p=>same(p.id,id))?.is_admin),portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
-   if(state.owner&&personPermissionsEditable&&body.portal_type==='other'&&!$('registerAccessField').hidden){
+   if(personPermissionsEditable&&body.portal_type==='other'&&!$('registerAccessField').hidden){
     const register=$('registerAccess');
     if(register.checked!==register.defaultChecked){
      const previous=state.people.find(p=>same(p.id,id))?.extra_permissions||[];
      body.extra_permissions=register.checked?[...previous,'register']:previous.filter(key=>key!=='register');
     }
    }
-   if(state.owner&&personPermissionsEditable&&body.portal_type==='leadership'){
+   if(personPermissionsEditable&&body.portal_type==='leadership'){
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
      body.is_admin=adminBox.checked;

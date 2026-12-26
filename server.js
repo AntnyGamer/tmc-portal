@@ -18,7 +18,7 @@ const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
-const {allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
+const {canDelegate,delegable,allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
@@ -1084,8 +1084,8 @@ app.get('/api/overview',session,requireMember,async(req,res)=>{
  if(manageAccounts)for(const person of p.rows){
   person.has_extra_permissions=Boolean(person.extra_permissions?.length);
   person.owner=person.id===hostOwnerId;
-  person.protected=!owner&&protectedAccount(person);
-  if(!owner)delete person.extra_permissions;
+  person.protected=!owner&&protectedAccount(person,req.user);
+  if(!owner&&(!canDelegate(req.user)||person.protected))delete person.extra_permissions;
  }
  res.json({ranks:RANKS,people:p.rows,tasks:t.rows});
 });
@@ -1102,17 +1102,20 @@ app.get('/api/archive',session,requireMember,async(req,res)=>{
 });
 // A password reset, activation code or leadership role can confer access
 // just as effectively as changing an administrator checkbox.
-const protectedAccount=person=>person.id===hostOwnerId||person.is_admin||person.extra_permissions?.length>0||person.roles?.length>0;
-const ownerRequired={status:403,body:{error:'Only the Portal owner can change elevated access or manage this account.'}};
+const protectedAccount=(person,user)=>person.id===hostOwnerId||person.is_admin||
+ (canDelegate(user)?(person.extra_permissions?.some(key=>!delegable(user,key))||person.extra_permissions==null&&person.roles?.length>0&&['members','activities','engagement'].some(key=>!delegable(user,key))):person.extra_permissions?.length>0||person.roles?.length>0);
+const permittedDelegation=(user,permissions)=>isHostOwner(user)||canDelegate(user)&&
+ (permissions===undefined||Array.isArray(permissions)&&permissions.every(key=>delegable(user,key)));
+const ownerRequired={status:403,body:{error:'You do not have permission to change this account or grant that access.'}};
 async function guardAccount(db,user,id){
  if(isHostOwner(user))return;
  const {rows:[person]}=await db.query('SELECT id::text,is_admin,extra_permissions,roles FROM people WHERE id=$1 FOR UPDATE',[id]);
  if(person&&protectedAccount(person))throw problem(ownerRequired.body.error,403);
 }
 app.post('/api/people',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
- const permissions=req.body?.extra_permissions??null;
+ let permissions=req.body?.extra_permissions??null;
  if(!validPermissions(permissions))return res.status(400).json({error:'Invalid extra permissions.'});
- if(!isHostOwner(req.user)&&(req.body?.is_admin===true||permissions!==null||req.body?.roles?.length))return res.status(403).json(ownerRequired.body);
+ if(!isHostOwner(req.user)&&(req.body?.is_admin===true||((permissions!==null||req.body?.roles?.length)&&!permittedDelegation(req.user,permissions??undefined))))return res.status(403).json(ownerRequired.body);
  const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
  if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
@@ -1121,13 +1124,15 @@ app.post('/api/people',session,requireMember,requirePermission('members'),async(
  const savedLabel=portalType==='other'?otherLabel??'member':null;
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await permissionWrite('members')(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  if(!isHostOwner(current)&&(isAdmin||((permissions!==null||ranks.length)&&!permittedDelegation(current,permissions??undefined))))return ownerRequired;
+  if(!isHostOwner(current)&&ranks.length&&permissions===null)permissions=[];
   const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) LIMIT 1',[name]);
   if(conflict.rowCount)return {status:409,body:{error:'A person with that name already exists. Review the existing account or approve a separate verified application.'}};
   const roleConflict=await findRoleConflict(client,ranks);
   if(roleConflict)return roleConflict;
   const {rows}=await client.query('INSERT INTO people(name,rank,roles,password_hash,is_admin,portal_type,other_label,participation_mode,extra_permissions,member_since) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(NOW() AT TIME ZONE \'America/New_York\')::date) RETURNING id::text,name,roles,is_admin,portal_type,other_label,participation_mode,(password_hash IS NOT NULL) AS has_password',[name,labelRank(ranks,portalType),ranks,passwordHash,isAdmin,portalType,savedLabel,participationMode,permissions]);
-  await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
+  await recordActivity(client,req.user,'person_added',name,'Roles: '+(ranks.join(', ')||'none')+'; Permissions: '+(permissions?.join(', ')??'defaults')+'; '+portalType+(savedLabel?' ('+savedLabel+')':''));
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
@@ -1136,7 +1141,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
  const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
  const requested=req.body?.extra_permissions;
  if(requested!==undefined&&!validPermissions(requested))return res.status(400).json({error:'Invalid extra permissions.'});
- if(!isHostOwner(req.user)&&(requested!==undefined||isAdmin===true||roles?.length))return res.status(403).json(ownerRequired.body);
+ if(!isHostOwner(req.user)&&(isAdmin===true||((requested!==undefined||roles?.length)&&!permittedDelegation(req.user,requested))))return res.status(403).json(ownerRequired.body);
  let portalType=req.body?.portal_type;
  const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
  if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
@@ -1146,7 +1151,8 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
  const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
  const ranks=sortedRoles(roles);
  const passwordHash=password?await encodePassword(password):null;
- const result=await permissionWrite('members')(req.user,async client=>{
+ const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  if(!isHostOwner(current)&&(isAdmin||((requested!==undefined||ranks.length)&&!permittedDelegation(current,requested))))return ownerRequired;
   const roleConflict=await findRoleConflict(client,ranks,id);
   if(roleConflict)return roleConflict;
   // The row lock doubles as the authorization snapshot. Avoid a separate
@@ -1154,9 +1160,10 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   const previousResult=await client.query('SELECT name,roles,is_admin,is_active,portal_type,other_label,participation_mode,extra_permissions,(password_hash IS NOT NULL) AS has_password FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previousResult.rowCount)return {status:404,body:{error:'Person not found.'}};
   const previous=previousResult.rows[0];
-  if(!isHostOwner(req.user)&&protectedAccount({...previous,id}))return ownerRequired;
+  if(!isHostOwner(current)&&protectedAccount({...previous,id},current))return ownerRequired;
   if(id===hostOwnerId&&(!isAdmin||requested!==undefined))return {status:400,body:{error:'The owner must remain an active administrator with a password and full access.'}};
-  const permissions=requested===undefined?previous.extra_permissions??null:requested;
+  let permissions=requested===undefined?previous.extra_permissions??null:requested;
+  if(!isHostOwner(current)&&permissions===null&&JSON.stringify(previous.roles)!==JSON.stringify(ranks))permissions=[];
   if(previous.name.toLowerCase()!==name.toLowerCase()){
    const conflict=await client.query('SELECT id FROM people WHERE lower(name)=lower($1) AND id<>$2 LIMIT 1',[name,id]);
    if(conflict.rowCount)return {status:409,body:{error:'Another person already uses that name. Verify the account before renaming it.'}};

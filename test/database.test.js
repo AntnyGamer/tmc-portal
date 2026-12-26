@@ -160,7 +160,7 @@ test('database initialization, session rotation, admin transactions and archive 
   assert.equal((await editTarget(['unknown'])).status,400);
   assert.equal((await editTarget(['members','automations'])).status,200);
   assert.equal((await asDelegate('/api/people/'+target,'PATCH',{name:'Pending Admin',roles:[],is_admin:true,extra_permissions:null})).status,403);
-  assert.equal((await asDelegate('/api/people','POST',{name:'Elevated',roles:['Events Director']})).status,403);
+  assert.equal((await asDelegate('/api/people','POST',{name:'Elevated',roles:['Events Director'],extra_permissions:['activities']})).status,403);
   assert.equal((await asDelegate(automations+'/builtin/inactivity','POST',{email:{subject:'Not authorized'}})).status,403);
   for(const path of ['/api/trash','/api/activity','/api/admin/export','/api/website/status','/api/website-management/campaigns','/api/hub/events/locations'])
    assert.equal((await asDelegate(path)).status,403,path);

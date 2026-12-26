@@ -33,10 +33,12 @@ function validPermissions(value){
  return value===null||Array.isArray(value)&&value.length<=keys.length&&new Set(value).size===value.length&&
   value.every(key=>typeof key==='string'&&Object.hasOwn(labels,key));
 }
+const canDelegate=user=>Boolean(isOwner(user)||((user?.level==='admin'||user?.is_admin===true)&&allowed(user,'members')));
+const delegable=(user,key)=>isOwner(user)||canDelegate(user)&&key!=='fundraisers'&&allowed(user,key);
 function sessionAccess(user){
  if(!user)return {};
  return {permissions:keys.filter(key=>allowed(user,key)),owner:isOwner(user),
-  ...(isOwner(user)?{permissionLabels:labels}:{})};
+  ...(canDelegate(user)?{permissionLabels:Object.fromEntries(Object.entries(labels).filter(([key])=>delegable(user,key)))}:{})};
 }
 // For writes that include an authorization predicate in the same statement.
 function permissionSql(key,alias=''){
@@ -45,4 +47,4 @@ function permissionSql(key,alias=''){
  const owner=ownerId?`(${p}id=${ownerId} AND ${p}is_admin) OR `:'';
  return `(${owner}COALESCE('${key}'=ANY(${p}extra_permissions),${p}is_admin))`;
 }
-module.exports={permissionSql,allowed,requirePermission,validPermissions,sessionAccess,isOwner,ownerId};
+module.exports={canDelegate,delegable,permissionSql,allowed,requirePermission,validPermissions,sessionAccess,isOwner,ownerId};
