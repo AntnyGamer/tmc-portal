@@ -643,6 +643,7 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  await open();
  admin.click();
  assert.equal(admin.checked,true);assert.deepEqual(checked(),[]);
+ p.w.confirm=()=>true;
  await save();
  assert.equal(writes.length,2);assert.equal(writes[1].is_admin,true);assert.deepEqual(writes[1].extra_permissions,[]);
  leader.extra_permissions=['assignments'];leader.has_extra_permissions=true;

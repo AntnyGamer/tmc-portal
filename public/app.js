@@ -29,6 +29,13 @@ const landingPages=["home","tasks","events","opportunities","announcements","lib
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]')){
+ const key=slot.dataset.navCopy,source=portalLinks.get(key)||(['support','signout'].includes(key)?$('portalSidebar').querySelector(key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]'):null);
+ if(!source){slot.remove();continue;}
+ const link=source.cloneNode(true);
+ link.removeAttribute('id');
+ slot.replaceWith(link);
+}
 const compactNav=$('compactNav');
 function setCompactNav(compact){
  $('portalSidebar').classList.toggle('compact',compact);
@@ -3703,6 +3710,7 @@ $('personForm').addEventListener('submit',async e=>{
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
      body.is_admin=adminBox.checked;
+     if(body.is_admin&&!adminBox.defaultChecked&&!window.confirm('Grant administrator access to '+name+'? This grants elevated account permissions.'))return;
      const checked=boxes.filter(box=>box.checked).map(box=>box.value);
      body.extra_permissions=body.is_admin&&checked.length===boxes.length?null:checked;
     }

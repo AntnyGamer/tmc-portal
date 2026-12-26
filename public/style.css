@@ -437,8 +437,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .hub-location-field {position:relative;min-width:0}
 .hub-location-suggestions {position:absolute;z-index:30;inset-inline:0;top:calc(100% + 3px);border:1px solid var(--portal-line,var(--hub-border));border-radius:9px;background:var(--portal-surface,var(--hub-surface));overflow:hidden;box-shadow:0 8px 22px #0002}
 .hub-event-actions {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:8px 0}
-.hub-event-actions>.hub-details {margin:0}
-.hub-form>[data-public-event-warning]{margin:0}
+.hub-event-actions>.hub-details,.hub-form>[data-public-event-warning]{margin:0}
 .hub-form>.hub-event-photo{margin-top:0;margin-bottom:0}
 .hub-form>.hub-event-photo+.hub-details{margin-top:0}
 .hub-event-photo-editor [data-photo-list]{margin-top:8px;min-width:0}
@@ -616,14 +615,16 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #compactNav[aria-pressed=true] svg{transform:scaleX(-1)}
 @media(min-width:851px){
  #app:has(.portal-sidebar.compact){--sidebar-width:78px}
+ .portal-sidebar.compact{padding-inline:8px}
+ .portal-sidebar.compact .portal-nav{scrollbar-width:none}
  .portal-sidebar.compact .portal-wordmark{display:none}
  .portal-sidebar.compact .portal-seal{display:block}
  .portal-sidebar.compact :is(.portal-nav-item span,summary span){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
  .portal-sidebar.compact :is(.portal-nav-item,summary){justify-content:center;padding:0;min-height:44px;gap:2px}
  .portal-sidebar.compact summary{position:relative}
- .portal-sidebar.compact summary .arrow{position:absolute;right:1px;width:12px;margin:0}
- .portal-sidebar.compact .portal-nav-group[open]{background:#302746;border-radius:8px}
- .portal-sidebar.compact .portal-nav-group .portal-nav-item svg{width:18px}
+ .portal-sidebar.compact summary .arrow{position:absolute;right:3px;width:10px;margin:0}
+ .portal-sidebar.compact .portal-nav-group[open]{background:transparent}
+ .portal-sidebar.compact .portal-nav-group .portal-nav-item svg{width:21px}
  .portal-sidebar.compact #compactNav{align-self:center}
 }
 .portal-nav{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#9076a0 transparent}
@@ -660,15 +661,13 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app .header-actions{margin-left:auto;flex:none}
 #app .signed-in{display:none}
 #app .content{display:flex;flex-direction:column;max-width:1320px;width:100%;margin:0 auto;padding:26px var(--gutter) 48px;min-width:0;scroll-margin-top:74px}
-#app:not([data-page=home]) :is(#hubHome,#memberDashboard){display:none}
-#app:not([data-page=tasks]) #mainAssignmentsAnchor,#app:not([data-page=account]) #personalProfile,#app:not([data-page=more]) #portalMore{display:none}
+#app:not([data-page=home]) :is(#hubHome,#memberDashboard),#app:not([data-page=tasks]) #mainAssignmentsAnchor,#app:not([data-page=account]) #personalProfile,#app:not([data-page=more]) #portalMore{display:none}
 #app[data-page=tasks] #personalProfile:not(.hidden){display:contents}
-#app[data-page=tasks] #personalProfile>:not(#profileAssignments){display:none}
-#app[data-page=account] #profileAssignments{display:none}
+#app[data-page=tasks] #personalProfile>:not(#profileAssignments),#app[data-page=account] #profileAssignments{display:none}
 #app[data-page=home] #memberDashboard{display:block;margin:0 0 14px}
 #app[data-page=home] #memberDashboard .dashboard-heading{display:none}
 #app[data-page=home] #hubHome{margin:0;scroll-margin-top:104px}
-#app .hub-home-grid{gap:20px;align-items:stretch}
+#app .hub-home-grid{gap:20px;align-items:start}
 #app .hub-utility{margin:0;padding:0;border:0}
 .home-tools{margin-top:16px;border-block:1px solid var(--portal-line)}
 .home-tools>summary{padding:14px 0;color:var(--portal-accent);font-size:14px;font-weight:600;cursor:pointer}
@@ -1100,8 +1099,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  #app .portal-panel .hub-tools button:not(.icon-control),#app .portal-panel .hub-tools a{min-height:var(--control-height)}
  .portal-more-grid{grid-template-columns:1fr;gap:0}
  .portal-more-grid .portal-nav-item{min-height:48px}
- #portalMore .mobile-nav-duplicate{display:none}
- #portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
+ #portalMore .mobile-nav-duplicate,#portalMore .portal-more-group:not(:has(.portal-nav-item:not([hidden],.mobile-nav-duplicate))){display:none}
  .notice{bottom:calc(82px + env(safe-area-inset-bottom,0px))}
 }
 
@@ -1553,7 +1551,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .task-actions .primary{min-height:var(--control-height)}
 .task-deadline{display:flex;align-items:center;gap:8px}
 .task-help{margin-top:5px;width:fit-content;max-width:100%}
-.task-help summary{display:list-item;min-height:var(--control-height);padding-block:11px;cursor:pointer;color:var(--portal-accent);font-weight:650}
+.task-help summary{display:list-item;line-height:1.5;padding-block:max(11px,calc((var(--control-height) - 1.5em)/2));cursor:pointer;color:var(--portal-accent);font-weight:650}
 .task-help-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;margin:0 0 8px}
 .task-help-actions :is(select,button){min-height:var(--control-height)}
 .task-help-actions .task-response{display:grid;gap:3px}
@@ -1789,8 +1787,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .portal-panel .dialog-heading{margin-bottom:14px;padding-bottom:10px}
  #app .portal-panel .dialog-heading h2{font-size:21px}
  #app .hub-home-grid{gap:16px}
- #app .settings-mobile-nav select{font-size:16px}
- #app .portal-panel :is(input,select,textarea):not([type=checkbox],[type=radio]){font-size:16px}
+ #app .settings-mobile-nav select,#app .portal-panel :is(input,select,textarea):not([type=checkbox],[type=radio]){font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
@@ -1802,8 +1799,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .compact-filters{margin-bottom:12px}
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
-#app .portal-panel .hub-diagnostic{padding:0;margin:12px 0 18px}
-#app .portal-panel .hub-diagnostic h3{padding-top:0}
+#app .portal-panel .hub-diagnostic{margin:12px 0 18px}
 #app .portal-panel .hub-diagnostics-list>div{padding:9px 0}
 #app .portal-panel .hub-roster-list{border-radius:8px}
 #app .portal-panel .hub-roster-row{padding:11px 13px}
@@ -1814,7 +1810,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #websiteManagementPanel #overview .hub-tool-card strong{font-size:15px}
 #app #websiteManagementPanel #overview .hub-tool-card small{font-size:13px}
 #app .hub-application-card,#app .website-table-wrap{border-width:1px;border-radius:8px}
-#app .portal-panel :is(.hub-entry,.hub-details)>summary{min-height:30px;line-height:1.55}
+#app .portal-panel :is(.hub-entry,.hub-details)>summary{line-height:1.55}
 #app .portal-panel .hub-details{padding:9px 12px}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings){padding:0 12px;margin:0}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings)>summary{min-height:0;padding:11px 0;line-height:20px}
@@ -1958,7 +1954,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #hubHome .schedule .hub-dashboard-row>span{color:var(--portal-accent);font-size:12px;font-weight:700}
 #hubHome .schedule .hub-dashboard-row::before{position:absolute;content:"";width:10px;height:10px;border-radius:50%;background:var(--portal-accent);left:4px;top:12px;box-shadow:0 0 0 3px var(--portal-soft)}
 #hubHome .schedule .hub-dashboard-row:has(+.hub-dashboard-row){background-image:linear-gradient(var(--portal-line),var(--portal-line));background-size:2px 100%;background-repeat:no-repeat;background-position:8px 17px}
-#hubHome .schedule .day-clear{font-size:14px;color:var(--portal-muted);margin:10px 0 6px}
+#hubHome .schedule .day-clear{font-size:14px;color:var(--portal-muted);margin:10px 0 6px}#hubHome .schedule .day-clear p{margin:0 0 4px}#hubHome .schedule .day-clear :is(p,.text-btn){display:flex;align-items:center;gap:8px}#hubHome .schedule .day-clear svg{flex:none;color:var(--portal-accent)}#app #hubHome .schedule .day-clear .text-btn{padding-inline:0;text-align:left}
 .schedule summary{font-size:13px;color:var(--portal-accent);cursor:pointer;padding:8px}
 #app #hubHome .hub-panel.next-event{background:#f3f0fb;border-color:#d1c8e2;overflow:hidden}
 #app #hubHome .next-event header{background:#e4def3;border-color:#d5cde5;margin-inline:calc(-1 * var(--section-pad));padding-inline:var(--section-pad)}
@@ -2100,8 +2096,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 }
 
 .roster-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
-.roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 10px;border:1px solid var(--portal-line);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
+.roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 16px 0 10px;border:1px solid var(--portal-line);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
 .roster-option svg{width:16px;height:16px;flex:none}
-#app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0}
+#app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0;padding-right:24px}
 .roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:2px}
 .roster-option:has(select[name=rosterSort] option:checked:not([value=name])),.roster-option:has(select[name=rosterParticipation] option:checked:not([value=all])){color:var(--portal-accent);border-color:currentColor}
