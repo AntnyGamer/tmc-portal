@@ -140,7 +140,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const base={...receipt(row),declined:row.declined,ready:row.ready,processing:row.processing,
    awaitingSquare:row.awaitingSquare,errorCode:row.errorCode,revision:row.revision,attached:!!row.reference};
   if(row.method==='card'&&row.provider==='square'&&row.status==='pending'&&square&&row.sandbox===!config.live){
-   base.handoff=square.buildHandoff(row);
+   base.cardFlow=row.card_flow||'tap';
+   if(row.card_flow==='qr'){
+    base.cancelRequested=row.square_cancel_requested;
+    if(!row.square_cancel_requested&&row.square_link_url)base.transfer={url:row.square_link_url,qr:paymentQR(row.square_link_url)};
+   }else base.handoff=square.buildHandoff(row);
   }
   if(['zelle','cashapp'].includes(row.method)&&row.status==='awaiting_transfer'&&!row.sandbox){
    const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[row.fundraiser]);
@@ -218,8 +222,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   res.json({fund});
  });
  app.post('/api/pos/checkout',...operate,async(req,res)=>{
-  const row=await write(req,db=>checkout(db,req.user,req.body??{},config));
-  if(row.method==='card'&&row.provider==='square'&&row.status==='pending')card().checkMode(row);
+  let row=await write(req,db=>checkout(db,req.user,req.body??{},config));
+  if(row.method==='card'&&row.provider==='square'&&row.status==='pending'){
+   card().checkMode(row);
+   if(row.card_flow==='qr')row=await squareRequest(()=>card().ensureLink(row));
+  }
   res.json(await decorate(row,req.user));
  });
  app.get('/api/pos/recent',...operate,async(req,res)=>{
@@ -269,7 +276,12 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   if(sale.method==='card'&&sale.provider==='square'){
    const simulate=req.body?.simulate===true;
    const hintId=typeof req.body?.hintId==='string'&&req.body.hintId.trim()?req.body.hintId.trim():null;
-   const row=await squareRequest(()=>simulate?card().simulate(sale):card().sync(sale,hintId));
+   const row=await squareRequest(async()=>{
+    if(sale.card_flow==='qr'&&sale.status==='pending'&&!sale.square_link_id&&!sale.square_cancel_requested){
+     return card().sync(await card().ensureLink(sale));
+    }
+    return simulate?card().simulate(sale):card().sync(sale,hintId);
+   });
    return res.json(await decorate(row,req.user));
   }
   res.json(await decorate(sale,req.user));

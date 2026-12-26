@@ -257,13 +257,21 @@
   for(const input of panel.querySelectorAll('[data-donor]'))if(!input.checkValidity()){input.closest('details').open=true;input.reportValidity();return;}
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
+  if(method==='card'){
+   layout('Card',`<div class="pos-stack pos-narrow">${info.cardMode==='sandbox'?sandboxLabel:''}
+    <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
+    ${button('card-flow','Tap to Pay','primary','data-flow="tap"')}
+    ${button('card-flow','QR code','primary','data-flow="qr"')}
+    ${button('back',icon('back')+'Back')}</div>`);
+   return;
+  }
   if(!info.preview&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
   const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
   if(current!==epoch)return;
   const qr=sample?.qr||instructions?.qr;
   const suggestions=[...new Set([amount,...[500,1000,2000,5000,10000].map(n=>Math.ceil(amount/n)*n)])].filter(n=>n<=99999999).slice(0,4);
   layout(names[method],`<form id="posPay" class="pos-stack pos-narrow">
-    ${info.preview||method==='card'&&info.cardMode==='sandbox'?sandboxLabel:''}
+    ${info.preview?sandboxLabel:''}
     <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
     ${method==='cash'?`<label>Cash received ($)<input id="posTendered" inputmode="decimal" value="${amt(amount)}" required></label>
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
@@ -271,8 +279,8 @@
     instructions?`${qr?`<img class="pos-qr" alt="${names[method]} practice QR code" src="${e(qr)}">`:''}
      ${sample?`<p class="pos-instructions">Practice ID: <strong>${e(sample.reference)}</strong></p>`:''}
      <label>Practice confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
-    info.cardMode==='sandbox'?'<p>Runs a Square Sandbox test payment.</p>':'<p>Opens Square Tap to Pay with this exact amount.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?(info.cardMode==='sandbox'?'Start test payment':'Open Square Tap to Pay'):sample?'Record practice payment':'Confirm cash received'}</button>
+    ''}
+    <button class="primary" id="posConfirm" type="submit">${sample?'Record practice payment':'Confirm cash received'}</button>
     ${button('back',icon('back')+'Back')}
    </form>`);
   if(method==='cash')change();
@@ -287,7 +295,7 @@
   if(!attempt){
    if(!navigator.onLine)throw Error('Reconnect to record this payment. Keep this tab open.');
    attempt={
-    id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
+    id:cart.id,cardMode:info.cardMode,cardFlow:cart.method==='card'?cart.cardFlow:undefined,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
     tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
     reference:$('posReference')?.value.trim(),donor:{...cart.donor,acknowledge:cart.kind==='donation'&&info.acknowledgments&&!info.preview&&(cart.method!=='card'||info.cardMode==='live')&&cart.donor.acknowledge!==false&&Boolean(cart.donor.email?.trim())&&cart.donor.contact===true}
@@ -348,7 +356,9 @@
   clearTimeout(timer);
   const autoTransfer=row.status==='awaiting_transfer'&&(row.gmailMode==='configured'||(row.method==='zelle'&&row.plaidMode==='configured'));
   if(autoTransfer)timer=setTimeout(()=>run(pollSale),4500);
-  else if(row.status==='pending'&&isSquareCard(row)&&!row.sandbox&&row.processing)
+  else if(row.status==='pending'&&isSquareCard(row)&&row.cardFlow==='qr'&&(row.transfer||row.processing)&&!row.cancelRequested)
+   timer=setTimeout(()=>run(pollQr),4500);
+  else if(row.status==='pending'&&isSquareCard(row)&&row.cardFlow!=='qr'&&!row.sandbox&&row.processing)
    timer=setTimeout(()=>run(()=>checkSale('check')),3500);
  }
  function showSale(row){
@@ -359,7 +369,14 @@
   if(pending&&isSquareCard(row)){
    const platform=detectMobile();
    const appHref=platform==='ios'?safeAppUrl(row.handoff?.iosUrl,'ios'):platform==='android'?safeAppUrl(row.handoff?.androidUrl,'android'):null;
-   if(row.sandbox){
+   if(row.cardFlow==='qr'){
+    const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
+    actions=`${t.qr&&!row.processing?`<img class="pos-qr" alt="Square card payment QR code" src="${e(t.qr)}">`:''}
+     ${payUrl&&!row.processing?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open card checkout (${money(row.amount)})</a>`:''}
+     <p role="status">${row.cancelRequested?'Cancellation requested. Check status before collecting again.':row.processing?'Processing in Square. Do not collect again.':t.qr?'Waiting to detect payment.':'Preparing QR code.'}</p>
+     ${button('check','Check now','primary')}
+     ${button('cancel',row.cancelRequested?'Retry cancellation':'Cancel checkout')}`;
+   }else if(row.sandbox){
     actions=`<p role="status">Square Sandbox test payment.</p>
      ${button('simulate','Complete test payment','primary')}
      ${button('check','Check status')}
@@ -395,6 +412,15 @@
    ${row.sandbox?sandboxLabel:''}<div class="pos-total"><strong>${money(row.amount)}</strong><span>${e(row.title)} · ${names[row.method]}</span></div>
    ${actions}${pending||awaiting||row.status==='void'?'':`<details><summary>View receipt</summary><pre>${e(receiptText(row))}</pre></details>`}</div>`);
  }
+ async function pollQr(){
+  const current=epoch,id=sale.id;
+  try{
+   const latest=await post('sales/'+id+'/check',{});
+   if(current!==epoch||sale.id!==id)return;
+   if(latest.status!==sale.status||latest.revision!==sale.revision||latest.processing!==sale.processing)return showSale(latest);
+   sale=latest;schedulePoll(latest);
+  }catch(error){if(current===epoch&&sale.id===id)schedulePoll(sale);throw error;}
+ }
  async function pollSale(){
   const current=epoch;
   if(!sale||sale.status!=='awaiting_transfer')return;
@@ -412,7 +438,13 @@
    result=action==='cancel'?await post('adjust',{id:sale.id,revision:sale.revision,action:'void',reason:'Canceled at register'}):
     await post('sales/'+sale.id+'/check',{simulate:action==='simulate',...(hintId?{hintId}:{})});
   }catch(error){
-   if(current===epoch&&sale.status==='pending')showSale({...sale,processing:false});
+   if(current===epoch&&sale.status==='pending'){
+    const latest=await get('sales/'+sale.id).catch(()=>null);
+    if(current===epoch){
+     const fallback=latest||{...sale,processing:false};
+     showSale(action==='cancel'&&fallback.status==='pending'&&fallback.cardFlow==='qr'?{...fallback,cancelRequested:true,transfer:null}:fallback);
+    }
+   }
    throw error;
   }
   if(current!==epoch)return;
@@ -988,6 +1020,7 @@
      cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
+    case 'card-flow':cart.cardFlow=control.dataset.flow;return submitPayment();
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
     case 'retry':return submitPayment();
