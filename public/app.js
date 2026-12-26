@@ -29,6 +29,7 @@ const landingPages=["home","tasks","events","opportunities","announcements","lib
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]'))slot.replaceWith(portalLinks.get(slot.dataset.navCopy).cloneNode(true));
 const compactNav=$('compactNav');
 function setCompactNav(compact){
  $('portalSidebar').classList.toggle('compact',compact);
