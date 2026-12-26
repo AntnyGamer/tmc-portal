@@ -226,6 +226,22 @@ async function resendPortalApplicationEmail({id,kind,user,key,adminWrite,recordA
   return {status:200,body:{ok:true,...(isPreview()&&!emailAvailable()?{simulated:true}:{})}};
  });
 }
+async function participationForAddress(address){
+ if(!productionMain()||typeof address!=='string'||!address.trim())return null;
+ try{
+  const url=new URL('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress');
+  url.search=new URLSearchParams({address,benchmark:'Public_AR_Current',format:'json'});
+  const response=await fetch(url,{signal:AbortSignal.timeout(4000),redirect:'error'});
+  if(!response.ok)return null;
+  const matches=(await response.json()).result?.addressMatches;
+  if(matches?.length!==1)return null;
+  const {x,y}=matches[0].coordinates||{};
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>180||Math.abs(y)>90)return null;
+  const rad=Math.PI/180,lat=39.760131307618*rad,other=y*rad;
+  const h=Math.sin((other-lat)/2)**2+Math.cos(lat)*Math.cos(other)*Math.sin((x+75.057619597578)*rad/2)**2;
+  return 3958.76*2*Math.asin(Math.sqrt(Math.min(1,h)))<=30?'in_person':'remote';
+ }catch{return null;}
+}
 async function decidePortalApplication({id,body,user,key,adminWrite,recordActivity}){
  if(!UUID.test(id)||!['approve','reject','block','dismiss'].includes(body?.decision))throw problem('Invalid application decision.');
  return adminWrite(user,async db=>{
@@ -245,9 +261,9 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
     throw problem('This application does not include the required parental permission attestation.');
    const conflict=await db.query('SELECT 1 FROM people WHERE lower(email_address)=$1 LIMIT 1',[item.email]);
    if(conflict.rows.length)throw problem('An existing portal account uses this email. Review the existing account before approving.',409);
-   const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since)
-    VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date) RETURNING id`,
-   [name,item.email,activationDigest(key,id)]);
+   const {rows:[person]}=await db.query(`INSERT INTO people(name,rank,roles,portal_type,other_label,email_address,activation_hash,activation_expires_at,member_since,participation_mode)
+    VALUES($1,'Other','{}','other','member',$2,$3,NOW()+INTERVAL '24 hours',(NOW() AT TIME ZONE 'America/New_York')::date,$4) RETURNING id`,
+   [name,item.email,activationDigest(key,id),await participationForAddress(item.details.address)]);
    personId=person.id;
    await queue(db,id,'activate',0,23*3600);
    const {rows:[{days}]}=await db.query(`SELECT ${builtins.timing('onboarding')} AS days`);
