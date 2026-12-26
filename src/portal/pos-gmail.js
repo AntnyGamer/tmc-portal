@@ -67,34 +67,31 @@ function domainsAligned(a,b,{exact=false}={}){
  return exact?a===b:a===b||a.endsWith('.'+b)||b.endsWith('.'+a);
 }
 
+// Gmail can identify a DKIM signer by header.d, header.i or both.
+const authFields={
+ dmarc:[/\bheader\.from=([a-z0-9.-]+)/],
+ dkim:[/\bheader\.d=([a-z0-9.-]+)/,/\bheader\.i=([^\s;]+)/],
+ spf:[/\bsmtp\.mailfrom=([^\s;]+)/]
+};
+
 function verifyGmailAuth(headers,senderDomain,{exactDomain=false}={}){
  // Trust only Gmail's own Authentication-Results header (authserv-id mx.google.com).
  const results=headerValues(headers,'Authentication-Results').filter(v=>/^\s*mx\.google\.com(?:\s*;|\s|$)/i.test(v));
  if(!results.length)return {ok:false,reason:'Missing Gmail authentication results'};
- let dmarcPass=false,dkimAligned=false,spfAligned=false;
+ const aligned=new Set();
  for(const header of results){
-  const parts=header.split(';').slice(1);
-  for(const part of parts){
-   const trimmed=part.trim().toLowerCase();
-   if(/^dmarc=pass\b/.test(trimmed)){
-    const hd=/\bheader\.from=([a-z0-9.-]+)/.exec(trimmed)?.[1];
-    if(hd&&domainsAligned(senderDomain,hd,{exact:exactDomain}))dmarcPass=true;
-   }
-   if(/^dkim=pass\b/.test(trimmed)){
-    // Gmail emits header.i=@domain (observed on Cash App and Fulton Bank Zelle) and/or header.d=domain.
-    const hd=/\bheader\.d=([a-z0-9.-]+)/.exec(trimmed)?.[1];
-    const hiRaw=/\bheader\.i=([^\s;]+)/.exec(trimmed)?.[1]||'';
-    const hi=hiRaw.includes('@')?hiRaw.slice(hiRaw.lastIndexOf('@')+1):hiRaw;
-    if(domainsAligned(senderDomain,hd,{exact:exactDomain})||domainsAligned(senderDomain,hi,{exact:exactDomain}))dkimAligned=true;
-   }
-   if(/^spf=pass\b/.test(trimmed)){
-    const mailfrom=/\bsmtp\.mailfrom=([^\s;]+)/.exec(trimmed)?.[1]||'';
-    const spfDomain=mailfrom.includes('@')?mailfrom.slice(mailfrom.lastIndexOf('@')+1):mailfrom;
-    if(domainsAligned(senderDomain,spfDomain,{exact:exactDomain}))spfAligned=true;
+  for(const part of header.split(';').slice(1)){
+   const text=part.trim().toLowerCase();
+   const method=/^(dmarc|dkim|spf)=pass\b/.exec(text)?.[1];
+   if(!method)continue;
+   for(const field of authFields[method]){
+    const value=field.exec(text)?.[1]||'';
+    const domain=value.slice(value.lastIndexOf('@')+1);
+    if(domainsAligned(senderDomain,domain,{exact:exactDomain}))aligned.add(method);
    }
   }
  }
- if(dmarcPass||(dkimAligned&&spfAligned))return {ok:true,reason:null};
+ if(aligned.has('dmarc')||(aligned.has('dkim')&&aligned.has('spf')))return {ok:true,reason:null};
  return {ok:false,reason:'Email failed sender authentication'};
 }
 
@@ -160,6 +157,11 @@ function normalizeTxId(raw){
  return cleaned;
 }
 
+function receipt(amount,txPattern,section,destination,refText=section){
+ const providerTxId=normalizeTxId(txPattern.exec(section)?.[1]);
+ return {skip:false,amount,providerTxId,refs:extractPaymentRefs(refText),destination};
+}
+
 function parseCashAppReceipt(subject,parts){
  // Verified Cash App incoming payment format:
  // Subject: "Payment received"
@@ -186,13 +188,11 @@ function parseCashAppReceipt(subject,parts){
   return {skip:false,amount:null,providerTxId:null,refs:[],destination:null,parseIssue:'Conflicting payment amounts'};
  }
  const amount=htmlAmount??plainAmount;
- const rawTx=/\btransaction\s+number\s*\|?\s*#?([A-Z0-9][A-Z0-9-]{4,39})\b/i.exec(section)?.[1]||null;
- const providerTxId=normalizeTxId(rawTx);
- const refs=extractPaymentRefs(section+'\n'+fullPlain);
+ const txPattern=/\btransaction\s+number\s*\|?\s*#?([A-Z0-9][A-Z0-9-]{4,39})\b/i;
  // Cash App payment emails do not include $cashtag (only display name, which we never read).
  // Confirm deposited-to-balance phrase without storing personal names.
  const destination=/\bdeposited\s+to\s*\|?\s*cash\s+balance\b/i.test(section)?'cash balance':null;
- return {skip:false,amount,providerTxId,refs,destination};
+ return receipt(amount,txPattern,section,destination,section+'\n'+fullPlain);
 }
 
 function parseZelleReceipt(subject,parts,{fulton=false}={}){
@@ -220,7 +220,6 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
  const txPattern=fulton
   ?/\bconfirmation\s+number\s*\|?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i
   :/\b(?:confirmation|transaction|reference)\s*(?:number|num|no\.?|id|code|#)\s*\|?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i;
- const providerTxId=normalizeTxId(txPattern.exec(section)?.[1]||null);
  const amount=centsFromTokens(section,/\bamount\s*\|?\s*:?\s*\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
   ??(fulton?null:centsFromTokens(subject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g))
   ??centsFromTokens(section,fulton?/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g:/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
@@ -235,7 +234,7 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
   destination=emailMatch?emailMatch.toLowerCase():null;
  }
  // Scan receipt section for TMC-XXXXXXXX in case the bank includes a memo field on memoed transfers.
- return {skip:false,amount,providerTxId,refs:extractPaymentRefs(section),destination};
+ return receipt(amount,txPattern,section,destination);
 }
 
 function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[]}={}){

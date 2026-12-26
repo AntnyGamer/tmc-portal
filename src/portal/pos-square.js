@@ -317,7 +317,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   let completed=0,pending=false,latestId=sale.refund_id||null,trackedStatus=null;
   const seen=new Set();
   const refundIds=Array.isArray(payment.refund_ids)?payment.refund_ids.slice(0,50):[];
-  async function ingest(r){
+  function ingest(r){
    if(!r||!SQUARE_ID.test(r.id)||seen.has(r.id))return;
    seen.add(r.id);
    check(r.payment_id===payment.id&&r.amount_money?.currency==='USD'&&
@@ -328,14 +328,13 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    if(!['FAILED','REJECTED'].includes(r.status)&&!latestId)latestId=r.id;
    if(sale.refund_id&&r.id===sale.refund_id)trackedStatus=r.status;
   }
-  for(const rid of refundIds){
-   const data=await api('GET','/v2/refunds/'+encodeURIComponent(rid),undefined,{allowNotFound:true});
-   if(data?.refund)await ingest(data.refund);
+  async function loadRefund(id){
+   const data=await api('GET','/v2/refunds/'+encodeURIComponent(id),undefined,{allowNotFound:true});
+   ingest(data?.refund);
   }
-  if(sale.refund_id&&SQUARE_ID.test(sale.refund_id)&&!seen.has(sale.refund_id)){
-   const data=await api('GET','/v2/refunds/'+encodeURIComponent(sale.refund_id),undefined,{allowNotFound:true});
-   if(data?.refund)await ingest(data.refund);
-  }
+  for(const id of refundIds)await loadRefund(id);
+  // A missing result must not prevent a second lookup of the tracked refund.
+  if(sale.refund_id&&SQUARE_ID.test(sale.refund_id)&&!seen.has(sale.refund_id))await loadRefund(sale.refund_id);
   const reportedRefunded=payment.refunded_money?.currency==='USD'&&Number.isSafeInteger(payment.refunded_money.amount)
    ?payment.refunded_money.amount:0;
   // Catch refunds initiated in the Square Dashboard if refund_ids lagged behind.
@@ -346,7 +345,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
     const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,sort_order:'DESC',limit:'100'});
     if(refundCursor)params.set('cursor',refundCursor);
     const list=await api('GET','/v2/refunds?'+params.toString());
-    for(const r of list?.refunds||[])if(r.payment_id===payment.id)await ingest(r);
+    for(const r of list?.refunds||[])if(r.payment_id===payment.id)ingest(r);
     refundCursor=list?.cursor||null;
     if(!refundCursor)break;
    }

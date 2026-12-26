@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 const express=require('express');
 const {randomBytes}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
@@ -20,11 +21,18 @@ async function integrationEnabled(db,platform){
 async function requireIntegrationEnabled(db,platform){
  if(!await integrationEnabled(db,platform))throw problem('This bot is paused. Try again after an administrator enables it.',409);
 }
-async function lockBotAdminSession(db,user,{forShare=false}={}){
- const {rows:[actor]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.is_admin AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW()'+(forShare?' FOR SHARE OF p,s':''),[user.personId,user.version,user.sid]);
- if(!actor)throw problem('Administrator access required.',403);
+async function lockActiveSession(db,user,{admin,lock}){
+ const {rows:[actor]}=await db.query(`SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id
+  WHERE p.id=$1 AND p.credential_version=$2 AND ${activeAccountSql('p')}
+  ${admin?'AND p.is_admin ':''}AND s.id=$3 AND s.expires_at>NOW()${lock}`,[user.personId,user.version,user.sid]);
+ if(!actor)throw admin?problem('Administrator access required.',403):problem('Please sign in again.',401);
  return actor;
 }
+function lockBotAdminSession(db,user,{forShare=false}={}){
+ return lockActiveSession(db,user,{admin:true,lock:forShare?' FOR SHARE OF p,s':''});
+}
+// Mutating a link requires exclusive locks on both the member and the session.
+const lockBotMemberSession=(db,user)=>lockActiveSession(db,user,{admin:false,lock:' FOR UPDATE OF p,s'});
 function registerBotIntegrations(app,{getPool,session,requireMember,requireAdmin,configured}){
  const route='/api/admin/bot-integrations';
  const status=async db=>{
@@ -68,7 +76,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
 `;
  async function linkedPerson(db,scopeValue,senderKey){
   if(!senderKey)return null;
-  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
+  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
  }
  async function unlinkSender(db,scopeValue,senderKey){
   return withTransaction(db,async tx=>{
@@ -80,7 +88,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
   });
  }
  async function linkChallenge(db,scopeValue,challengeDigest,senderKey,senderHint){
-  const {rows}=await db.query(`UPDATE ${challengesTable} c SET sender_key=$1,sender_hint=$4 FROM people p,portal_sessions s WHERE c.digest=$2 AND c.${scopeColumn}=$3 AND c.sender_key IS NULL AND c.expires_at>NOW() AND p.id=c.person_id AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=c.credential_version AND s.id=c.session_id AND s.person_id=p.id AND s.expires_at>NOW() RETURNING c.person_id`,[senderKey,challengeDigest,scopeValue,senderHint]);
+  const {rows}=await db.query(`UPDATE ${challengesTable} c SET sender_key=$1,sender_hint=$4 FROM people p,portal_sessions s WHERE c.digest=$2 AND c.${scopeColumn}=$3 AND c.sender_key IS NULL AND c.expires_at>NOW() AND p.id=c.person_id AND ${activeAccountSql('p')} AND p.credential_version=c.credential_version AND s.id=c.session_id AND s.person_id=p.id AND s.expires_at>NOW() RETURNING c.person_id`,[senderKey,challengeDigest,scopeValue,senderHint]);
   return rows.length;
  }
  function registerAccountRoutes(app,{path,getPool,session,requireMember,getContext,hashChallenge,beforeWrite,statusExtras,offlineStatus,unavailableError,alreadyLinkedMessage,confirmMissingMessage,duplicateMessage}){
@@ -159,13 +167,6 @@ async function enabledCommands(db,platform){
 }
 function commandOptions(platform,enabled){
  return platformCommands(platform).map(name=>({name,description:commandDescriptions[name],enabled:requiredCommands.has(name)||enabled.includes(name),required:requiredCommands.has(name)}));
-}
-// Connection mutations across all bot transports must revalidate and lock
-// the current member and portal session before changing the account link.
-async function lockBotMemberSession(db,user){
- const {rows:[person]}=await db.query('SELECT p.id FROM people p JOIN portal_sessions s ON s.person_id=p.id WHERE p.id=$1 AND p.credential_version=$2 AND p.is_active AND p.password_hash IS NOT NULL AND s.id=$3 AND s.expires_at>NOW() FOR UPDATE OF p,s',[user.personId,user.version,user.sid]);
- if(!person)throw problem('Please sign in again.',401);
- return person;
 }
 function registerCommandSettings(app,{platform,getPool,session,requireMember,requireAdmin}){
  const path='/api/admin/'+platform+'/commands';

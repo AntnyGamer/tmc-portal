@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('../portal/permissions');
 const builtins=require('../portal/builtin-automations');
 const crypto=require('node:crypto');
 const {discardResponseBody,retryAfterSeconds}=require('./provider-response');
@@ -61,7 +62,7 @@ const taskQueue={
  eligible:`JOIN task_notifications n ON n.id=r.notification_id
     JOIN tasks t ON t.id=n.task_id JOIN people owner ON owner.id=t.person_id
     JOIN people p ON p.id=r.person_id
-    WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
+    WHERE ${activeAccountSql('p')}
       AND p.email_enabled AND p.email_address IS NOT NULL AND n.created_at>=p.email_enabled_at
       AND (p.is_admin OR owner.portal_type=p.portal_type OR n.kind='unassigned')
       AND (n.kind<>'reminder' OR ${builtins.enabled('deadline')})`,
@@ -87,7 +88,7 @@ const announcementQueue={
  table:'portal_announcement_email_recipients',keys:['announcement_id','person_id','revision'],created:'a.created_at',updated:'a.updated_at',
  eligible:`JOIN portal_announcements a ON a.id=r.announcement_id AND a.archived=FALSE
     JOIN people p ON p.id=r.person_id
-    WHERE p.is_active=TRUE AND p.password_hash IS NOT NULL
+    WHERE ${activeAccountSql('p')}
       AND p.email_announcements_enabled=TRUE AND p.email_address IS NOT NULL
       AND a.created_at>=p.email_announcements_enabled_at
       AND (p.is_admin=TRUE OR a.audience='all' OR a.audience=p.portal_type)`,

@@ -375,14 +375,17 @@ test('GA4 reports compare equivalent periods and handle missing permissions with
  const requests=[];
  const client={getAccessToken:async()=>({token:'fixture'})};
  const mocked=async (url,request)=>{
-  requests.push(url);
   const data=JSON.parse(request.body);
+  requests.push(data.requests);
   assert.ok(data.requests.length<=5);
   return Response.json({reports:data.requests.map(()=>({rows:[]}))});
  };
  const result=await buildReport(client,'123456',dates,mocked);
  assert.equal(result.available,true);
  assert.equal(requests.length,4);
+ const dimensions=requests.flat().map(job=>job.dimensions.map(d=>d.name));
+ assert.deepEqual(dimensions.find(names=>names[0]==='region'),['region','country']);
+ assert.deepEqual(dimensions.find(names=>names[0]==='city'),['city','region','country']);
  assert.deepEqual(result.reports.summary.rows,[]);
  assert.equal((await buildReport(client,'123456',dates,async()=>new Response(null,{status:403}))).available,false);
  const app=express();

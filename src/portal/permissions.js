@@ -40,6 +40,12 @@ function sessionAccess(user){
  return {permissions:keys.filter(key=>allowed(user,key)),owner:isOwner(user),
   ...(canDelegate(user)?{permissionLabels:Object.fromEntries(Object.entries(labels).filter(([key])=>delegable(user,key)))}:{})};
 }
+// Aliases come from the query, never from a request.
+function activeAccountSql(alias=''){
+ const p=alias?alias+'.':'';
+ return `${p}is_active AND ${p}password_hash IS NOT NULL`;
+}
+
 // For writes that include an authorization predicate in the same statement.
 function permissionSql(key,alias=''){
  if(!Object.hasOwn(labels,key))throw Error('Unknown permission');
@@ -47,4 +53,4 @@ function permissionSql(key,alias=''){
  const owner=ownerId?`(${p}id=${ownerId} AND ${p}is_admin) OR `:'';
  return `(${owner}COALESCE('${key}'=ANY(${p}extra_permissions),${p}is_admin))`;
 }
-module.exports={canDelegate,delegable,permissionSql,allowed,requirePermission,validPermissions,sessionAccess,isOwner,ownerId};
+module.exports={activeAccountSql,canDelegate,delegable,permissionSql,allowed,requirePermission,validPermissions,sessionAccess,isOwner,ownerId};

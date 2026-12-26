@@ -10,7 +10,7 @@ const {withTransaction}=require('../data/transaction');
 const {sendEmail,publicPortalOrigin}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
 
-const {allowed,requirePermission}=require('./permissions');
+const {activeAccountSql,allowed,requirePermission}=require('./permissions');
 const schema=builtins.schema+`
  CREATE TABLE IF NOT EXISTS website_automation_rule (
   id UUID PRIMARY KEY, name TEXT NOT NULL, event TEXT NOT NULL, action TEXT NOT NULL,
@@ -34,7 +34,7 @@ const events={
  application_approved:`SELECT id::text AS id,decided_at AS occurred,person_id AS target FROM membership_applications WHERE status='approved'`,
  account_activated:`SELECT id::text AS id,activated_at AS occurred,id AS target FROM people WHERE is_active AND activated_at IS NOT NULL`,
  member_inactive:`SELECT id::text||':'||extract(epoch from portal_activity_at)::text AS id,portal_activity_at+INTERVAL '7 days' AS occurred,id AS target
-  FROM people WHERE is_active AND password_hash IS NOT NULL AND portal_activity_at<=NOW()-INTERVAL '7 days'`,
+  FROM people WHERE ${activeAccountSql()} AND portal_activity_at<=NOW()-INTERVAL '7 days'`,
  newsletter_subscribed:`SELECT md5(email)||':'||extract(epoch from recorded_at)::text AS id,recorded_at AS occurred,NULL::bigint AS target
   FROM newsletter_consent WHERE status='subscribed'`,
  upcoming_event:`SELECT id::text||':'||schedule_revision::text AS id, GREATEST(updated_at,starts_at-INTERVAL '24 hours') AS occurred,NULL::bigint AS target
@@ -115,7 +115,7 @@ async function queueRule(db,rule,source,parameters=[]){
  const revisionParameter=9+parameters.length;
  await db.query(`INSERT INTO website_automation_job(rule,event_key,recipient,event,name,action,content,subject_ref,run_at,rule_revision)
   SELECT $1,signal.id,p.id,$2,$3,$4,$5,signal.id,GREATEST(NOW(),signal.occurred)+$6::integer*INTERVAL '1 minute',r.revision
-  FROM (${source}) signal JOIN people p ON p.is_active AND p.password_hash IS NOT NULL
+  FROM (${source}) signal JOIN people p ON ${activeAccountSql('p')}
     AND (($7='admins' AND p.is_admin) OR ($7='member' AND p.id=signal.target))
   JOIN website_automation_rule r ON r.id=$1 AND r.revision=$${revisionParameter} AND r.enabled_at IS NOT NULL
   WHERE signal.occurred>=$8 AND signal.occurred<=NOW()
@@ -156,7 +156,7 @@ async function deliverAutomation(pool,env,send){
  const finish=state=>pool.query(`UPDATE website_automation_job SET state=$3,finished_at=NOW(),claim_until=NULL WHERE id=$1 AND claim=$2`,[job.id,claim,state]);
  const {rows:[current]}=await pool.query(`SELECT p.email_address,p.email_announcements_enabled,
   EXISTS(SELECT 1 FROM newsletter_consent n WHERE n.email=p.email_address AND n.status='suppressed') AS suppressed
-  FROM website_automation_rule r JOIN people p ON p.id=$2 AND p.is_active AND p.password_hash IS NOT NULL
+  FROM website_automation_rule r JOIN people p ON p.id=$2 AND ${activeAccountSql('p')}
   WHERE r.id=$1 AND r.enabled_at IS NOT NULL AND r.revision=$3 AND r.enabled_at<=$4 AND (r.audience='member' OR p.is_admin)`,
  [job.rule,job.recipient,job.rule_revision,job.created_at]);
  if(!current){await finish(job.first_attempt?'attention':'skipped');return true;}
@@ -178,8 +178,7 @@ async function deliverAutomation(pool,env,send){
  }
  if(job.action==='portal'){
   await withTransaction(pool,async db=>{
-   const {rowCount}=await db.query(`SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=$3 AND p.is_active
-    AND p.password_hash IS NOT NULL AND (r.audience='member' OR p.is_admin)
+   const {rowCount}=await db.query(`SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=$3 AND ${activeAccountSql('p')} AND (r.audience='member' OR p.is_admin)
     WHERE r.id=$1 AND r.revision=$2 AND r.enabled_at IS NOT NULL FOR SHARE OF r,p`,[job.rule,job.rule_revision,job.recipient]);
    if(!rowCount){
     await db.query("UPDATE website_automation_job SET state='skipped',finished_at=NOW(),claim_until=NULL WHERE id=$1 AND claim=$2",[job.id,claim]);
@@ -209,8 +208,7 @@ async function deliverAutomation(pool,env,send){
  const marked=await pool.query(`UPDATE website_automation_job j SET first_attempt=COALESCE(first_attempt,NOW()),
   attempted_address=$3,attempted_payload=$4,attempts=attempts+1 WHERE j.id=$1 AND j.claim=$2
   AND EXISTS(SELECT 1 FROM website_automation_rule r JOIN people p ON p.id=j.recipient
-   WHERE r.id=j.rule AND r.revision=j.rule_revision AND r.enabled_at IS NOT NULL AND p.is_admin AND p.is_active
-    AND p.password_hash IS NOT NULL AND p.email_announcements_enabled AND p.email_address=$3)
+   WHERE r.id=j.rule AND r.revision=j.rule_revision AND r.enabled_at IS NOT NULL AND p.is_admin AND ${activeAccountSql('p')} AND p.email_announcements_enabled AND p.email_address=$3)
   AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=lower($3) AND n.status='suppressed')`,[job.id,claim,to,digest]);
  if(!marked.rowCount){await finish(job.first_attempt?'attention':'skipped');return true;}
  try{

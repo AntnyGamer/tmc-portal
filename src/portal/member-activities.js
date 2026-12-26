@@ -1,6 +1,6 @@
 'use strict';
 const builtins=require('./builtin-automations');
-const {permissionSql}=require('./permissions');
+const {activeAccountSql,permissionSql}=require('./permissions');
 const {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, zonedInstant, isoDate,
  publicCalendarFeed, managerRoles} = require('./member-hub-common');
 const {schema:publicRegistrationSchema}=require('./public-event-registration');
@@ -361,7 +361,7 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
     if(reviewStatus==='pending'){
      await db.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
       SELECT id,'opportunity',$1,'submission_pending' FROM people
-      WHERE is_active AND password_hash IS NOT NULL AND (${permissionSql('activities')} OR (extra_permissions IS NULL AND portal_type='leadership' AND roles && $2::text[]))
+      WHERE ${activeAccountSql()} AND (${permissionSql('activities')} OR (extra_permissions IS NULL AND portal_type='leadership' AND roles && $2::text[]))
       ON CONFLICT DO NOTHING`,[created.id,managerRoles.opportunities]);
     }
     await recordActivity(db, actor, kind + '_added', values.title,reviewStatus==='pending'?'Submitted for approval':'');

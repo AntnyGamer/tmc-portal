@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('../portal/permissions');
 const {emailAvailable,sendEmail,publicPortalOrigin,tokenHash}=require('./email-delivery');
 const builtins=require('../portal/builtin-automations');
 const peopleColumns=`
@@ -33,7 +34,7 @@ async function sendInactivityReminders(pool){
  try{
   for(let i=0;i<20;i++){
    const {rows:[item]}=await pool.query(`WITH next AS (
-    SELECT id FROM people WHERE is_active AND password_hash IS NOT NULL
+    SELECT id FROM people WHERE ${activeAccountSql()}
      AND email_inactivity_enabled AND email_address IS NOT NULL AND (email_pending IS NULL OR email_verify_expires<=NOW())
      AND ${builtins.enabled('inactivity')} AND portal_last_visit_at<=NOW()-${builtins.timing('inactivity')}*INTERVAL '1 day' AND (inactivity_manual_attempted_at IS NULL OR inactivity_manual_attempted_at<=NOW()-INTERVAL '5 minutes')
      AND (inactivity_reminder_for IS DISTINCT FROM portal_last_visit_at OR

@@ -1,6 +1,6 @@
 'use strict';
 const {httpError:problem}=require('../http-error');
-const {allowed}=require('./permissions');
+const {activeAccountSql,allowed}=require('./permissions');
 const {withTransaction}=require('../data/transaction');
 
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -63,7 +63,7 @@ function transaction(pool, user, work, area) {
  return withTransaction(pool, async db => {
   const {rows:[actor]} = await db.query(`SELECT id::text AS "personId", name, is_admin, extra_permissions, roles,
    portal_type AS "gateType" FROM people WHERE id=$1 AND credential_version=$2
-   AND is_active AND password_hash IS NOT NULL FOR SHARE`, [user.personId, user.version]);
+   AND ${activeAccountSql()} FOR SHARE`, [user.personId, user.version]);
   if (!actor) throw problem('Please sign in again.', 401);
   actor.level = actor.is_admin ? 'admin' : 'member';
   if (area && !canManage(actor, area)) throw problem('You do not have permission to manage this section.', 403);

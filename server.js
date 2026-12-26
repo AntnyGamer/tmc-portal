@@ -19,7 +19,7 @@ const {promisify}=require('node:util');
 const scrypt=promisify(crypto.scrypt);
 const {databaseUrl}=require('./src/data/database-url');
 const {withTransaction}=require('./src/data/transaction');
-const {canDelegate,delegable,allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
+const {activeAccountSql,canDelegate,delegable,allowed,requirePermission,validPermissions,sessionAccess,isOwner:isHostOwner,ownerId:hostOwnerId}=require('./src/portal/permissions');
 const {createDonationSheet,SPREADSHEET_ID}=require('./src/data/donation-sheet');
 const {createResourceDrive,resourceUploadMetadata}=require('./src/data/drive-resources');
 const {createPreviewResourceDrive}=require('./src/data/preview-resources');
@@ -619,7 +619,7 @@ function syncMemoryReservation(){
   try{
    const {rows}=await pool.query(`SELECT s.memory_reservation_enabled FROM portal_host_settings s
     JOIN people p ON p.id=s.owner_person_id
-    WHERE p.id=$1 AND p.is_admin AND p.is_active AND p.password_hash IS NOT NULL`,[hostOwnerId]);
+    WHERE p.id=$1 AND p.is_admin AND ${activeAccountSql('p')}`,[hostOwnerId]);
    memoryReservation.setEnabled(rows[0]?.memory_reservation_enabled===true);
   }catch(error){
    memoryReservation.setEnabled(false);
@@ -1992,7 +1992,7 @@ app.post('/api/resources',session,requireMember,async(req,res,next)=>{try{
  await logResourceEvent(req.user,'resource_added',file.name,scope);
  if(scope==='member')try{
   await pool.query(`INSERT INTO hub_notices(person_id,kind,target_id,reason)
-   SELECT id,'resource',$1,'added' FROM people WHERE id<>$2 AND is_active AND password_hash IS NOT NULL
+   SELECT id,'resource',$1,'added' FROM people WHERE id<>$2 AND ${activeAccountSql()}
    ON CONFLICT DO NOTHING`,[file.id,req.user.personId]);
  }catch(error){console.error('Resource notification could not be recorded:',error.code||error.name);}
  res.status(201).json({file});

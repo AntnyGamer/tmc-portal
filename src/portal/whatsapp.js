@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 const express=require('express');
 const {createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
@@ -118,7 +119,7 @@ async function reserveReply(db,config,message,now,person){
  return withTransaction(db,async tx=>{
   if(!await integrationEnabled(tx,'whatsapp'))return false;
   if(person&&personalCommands.has(message.name)){
-   const {rows}=await tx.query('SELECT 1 FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND l.sender_key=$2 AND p.id=$3 AND p.credential_version=$4 AND l.credential_version=p.credential_version AND p.is_active AND p.password_hash IS NOT NULL FOR SHARE OF p,l',[config.phoneId,message.senderKey,person.id,person.credential_version]);
+   const {rows}=await tx.query(`SELECT 1 FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND l.sender_key=$2 AND p.id=$3 AND p.credential_version=$4 AND l.credential_version=p.credential_version AND ${activeAccountSql('p')} FOR SHARE OF p,l`,[config.phoneId,message.senderKey,person.id,person.credential_version]);
    if(!rows.length)return false;
   }
   const {rows:reserved}=await tx.query('UPDATE whatsapp_inbound SET reserved_at=NOW() WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NULL RETURNING message_id',[config.phoneId,message.id]);
@@ -180,7 +181,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
  app.get('/api/admin/whatsapp',session,requireMember,requireAdmin,async(req,res)=>{
   if(!config)return res.json({available:false,connection:'not_configured'});
   const month=monthOf(config,new Date(clock()));
-  const {rows:[row]}=await getPool().query('SELECT COALESCE((SELECT attempted FROM whatsapp_reply_budget WHERE phone_number_id=$1 AND month=$2),0) AS attempted,(SELECT count(*)::int FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version) AS linked,d.received,d.succeeded,d.failed,d.last_received_at,d.last_success_at,d.last_reply_status,d.recent_errors FROM (SELECT 1) seed LEFT JOIN whatsapp_diagnostics d ON d.phone_number_id=$1',[config.phoneId,month]);
+  const {rows:[row]}=await getPool().query(`SELECT COALESCE((SELECT attempted FROM whatsapp_reply_budget WHERE phone_number_id=$1 AND month=$2),0) AS attempted,(SELECT count(*)::int FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version) AS linked,d.received,d.succeeded,d.failed,d.last_received_at,d.last_success_at,d.last_reply_status,d.recent_errors FROM (SELECT 1) seed LEFT JOIN whatsapp_diagnostics d ON d.phone_number_id=$1`,[config.phoneId,month]);
   const recentErrors=row.recent_errors||[];
   // Configuration does not prove that Meta is reachable; report only observed activity.
   const enabled=await integrationEnabled(getPool(),'whatsapp');

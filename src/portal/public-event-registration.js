@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 const builtins=require('./builtin-automations');
 
 const {createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
@@ -54,7 +55,7 @@ async function confirmRegistration(pool,id,kind,key,value){
   const event=await publicRecord(db,id,true);
   if(!event||event.starts_at<=new Date())throw problem('This event is no longer accepting registration changes.',409);
   const {rows:[item]}=await db.query(`SELECT g.*,EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=g.email
-    AND p.is_active AND p.password_hash IS NOT NULL) AS member FROM hub_event_guest g WHERE item_id=$1 AND id=$2 FOR UPDATE`,[id,parts[1]]);
+    AND ${activeAccountSql('p')}) AS member FROM hub_event_guest g WHERE item_id=$1 AND id=$2 FOR UPDATE`,[id,parts[1]]);
   if(!item)throw problem('This registration link is invalid or expired.');
   if(kind==='cancel'){
    if(!['going','cancelled'].includes(item.status))throw problem('This registration link is invalid or expired.');
@@ -236,7 +237,7 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
   await pool.query(`INSERT INTO hub_event_guest(id,item_id,email,name,status)
    SELECT $1,a.id,$3,$4,'pending' FROM hub_activities a WHERE a.id=$2 AND ${publicEvent}
     AND LEAST(starts_at,COALESCE(registration_deadline,starts_at))>NOW()
-    AND NOT EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=$3 AND p.is_active AND p.password_hash IS NOT NULL)
+    AND NOT EXISTS(SELECT 1 FROM people p WHERE lower(p.email_address)=$3 AND ${activeAccountSql('p')})
    ON CONFLICT(item_id,email) DO UPDATE SET id=EXCLUDED.id,name=EXCLUDED.name,status='pending',
     requested_at=NOW(),expires_at=EXCLUDED.expires_at,attempts=0,verification_sent_at=NULL,confirmation_sent_at=NULL,reminded_revision=NULL,
     claim=NULL,claim_until=NULL,retry_at=NULL,confirmed_at=NULL,attended_at=NULL

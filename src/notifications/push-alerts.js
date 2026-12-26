@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('../portal/permissions');
 const builtins=require('../portal/builtin-automations');
 const crypto=require('node:crypto');
 const {discardResponseBody,retryAfterSeconds}=require('./provider-response');
@@ -8,7 +9,7 @@ const ALLOWED_HOSTS=new Set([
 ]);
 const CONTACT='mailto:themoralcoalition@gmail.com';
 const VAPID_HEADER=Buffer.from(JSON.stringify({typ:'JWT',alg:'ES256'})).toString('base64url');
-const ELIGIBLE_DEVICE=`p.is_active AND p.password_hash IS NOT NULL
+const ELIGIBLE_DEVICE=`${activeAccountSql('p')}
  AND s.push_p256dh IS NOT NULL AND s.push_auth IS NOT NULL
  AND (s.tasks_enabled OR s.announcements_enabled OR s.hub_enabled)`;
 const CLAIMABLE_DEVICE=`(s.retry_after IS NULL OR s.retry_after<=NOW())

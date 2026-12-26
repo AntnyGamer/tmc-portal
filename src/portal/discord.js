@@ -1,4 +1,5 @@
 'use strict';
+const {activeAccountSql}=require('./permissions');
 const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
 const express=require('express');
 const {withTransaction}=require('../data/transaction');
@@ -94,7 +95,7 @@ function configuration(env=process.env){
 const content=(message,components=[])=>({content:message.slice(0,1900),components,allowed_mentions:{parse:[]}});
 const button=(label,url)=>[{type:1,components:[{type:2,style:5,label,url}]}];
 const dateTag=value=>'<t:'+Math.floor(new Date(value).getTime()/1000)+':f>';
-const linkedPerson=async(db,id)=>(await db.query('SELECT p.id,p.name,p.roles,p.portal_type,p.other_label FROM discord_links d JOIN people p ON p.id=d.person_id WHERE d.discord_id=$1 AND p.is_active AND p.password_hash IS NOT NULL',[id])).rows[0];
+const linkedPerson=async(db,id)=>(await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label FROM discord_links d JOIN people p ON p.id=d.person_id WHERE d.discord_id=$1 AND ${activeAccountSql('p')}`,[id])).rows[0];
 async function trivia(db,id,round,now){
  const day=dayOf(now),index=(Math.floor(Date.parse(day+'T00:00:00Z')/86400000)+parseInt(hash(id).slice(0,8),16))%questions.length;
  await db.query('INSERT INTO discord_trivia(discord_id,day,question,round_id) VALUES($1,$2,$3,$4) ON CONFLICT(discord_id,day) DO NOTHING',[id,day,index,round]);
