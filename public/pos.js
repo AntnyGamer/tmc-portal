@@ -83,7 +83,7 @@
   history.replaceState?.(null,'',location.pathname);
   return {saleId,callback:payload};
  }
- let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt,summarySelections=new Map();
+ let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt,practiceMode=false,summarySelections=new Map();
  let bankSyncing=false;
  function updateBankSyncButtons(){
   for(const button of panel.querySelectorAll('[data-pos="sync-plaid"]')){button.disabled=bankSyncing;button.textContent=bankSyncing?'Syncing bank…':'Sync bank';}
@@ -108,7 +108,7 @@
  function remembered(){try{return sessionStorage.getItem(storageKey());}catch{return null;}}
  function close(){
   epoch++;clearTimeout(timer);page='';tab='overview';busy=false;
-  info=fin=fund=cart=sale=bankTx=filters=editKey=attempt=null;lastBankRows=[];
+  info=fin=fund=cart=sale=bankTx=filters=editKey=attempt=null;lastBankRows=[];practiceMode=false;
   panel.replaceChildren();
  }
  async function run(job){
@@ -160,7 +160,7 @@
    }
    const data=await get('register');
    if(current!==epoch)return;
-   info=data;
+   info=data;practiceMode=Boolean(info.preview);
    fund=info.funds[0];
    if(incoming?.saleId){
     const verified=await post('sales/'+incoming.saleId+'/square-callback',{callback:incoming.callback});
@@ -207,7 +207,7 @@
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode: No real payment</p>';
  function register(){
-  const manage=registerTools();
+  const manage=registerTools()+(info.preview?'':button('toggle-practice','Practice: '+(practiceMode?'On':'Off'),'small-btn','aria-pressed="'+practiceMode+'"'));
   if(!fund){
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
@@ -217,7 +217,7 @@
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
    <output id="qty${i}">${cart.counts[i]||0}</output>
    ${button('add','+','small-btn',`data-index="${i}" aria-label="Add ${e(p.name)}"`)}</div>`).join('');
-  layout('Register',`${info.preview?sandboxLabel:''}
+  layout('Register',`${practiceMode?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
      ${info.funds.length>1?'<label>Fundraiser<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?'General (no fundraiser)':f.name)}</option>`).join('')+'</select></label>':''}
@@ -240,7 +240,7 @@
   const amount=total(),count=items().reduce((n,p)=>n+p.quantity,0);
   $('posTotal').textContent=money(amount);
   $('posBreakdown').textContent=count?count+' item'+(count===1?'':'s')+' + '+money(cart.custom)+' custom':'Tap a preset or enter cents';
-  for(const control of panel.querySelectorAll('[data-method]'))control.disabled=!amount||amount>99999999||(control.dataset.method==='card'&&amount<100);
+  for(const control of panel.querySelectorAll('[data-method]'))control.disabled=!amount||amount>99999999||(control.dataset.method==='card'&&(amount<100||practiceMode&&info.cardMode==='live'));
   for(const control of panel.querySelectorAll('[data-index]')){
    const i=control.dataset.index,qty=cart.counts[i]||0;
    $('qty'+i).textContent=qty;
@@ -260,20 +260,21 @@
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
   if(method==='card'){
-   layout('Card',`<div class="pos-stack pos-narrow">${info.cardMode==='sandbox'?sandboxLabel:''}
+   if(practiceMode&&info.cardMode==='live')throw Error('Practice card payments require Square Sandbox.');
+   layout('Card',`<div class="pos-stack pos-narrow">${practiceMode||info.cardMode==='sandbox'?sandboxLabel:''}
     <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
     ${button('card-flow','Tap to Pay','primary','data-flow="tap"')}
     ${button('card-flow','QR code','primary','data-flow="qr"')}
     ${button('back',icon('back')+'Back')}</div>`);
    return;
   }
-  if(!info.preview&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
-  const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
+  if(!practiceMode&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
+  const sample=practiceMode&&instructions?await post('practice-qr',{method,amount,practice:true}):null;
   if(current!==epoch)return;
   const qr=sample?.qr||instructions?.qr;
   const suggestions=[...new Set([amount,...[500,1000,2000,5000,10000].map(n=>Math.ceil(amount/n)*n)])].filter(n=>n<=99999999).slice(0,4);
   layout(names[method],`<form id="posPay" class="pos-stack pos-narrow">
-    ${info.preview?sandboxLabel:''}
+    ${practiceMode?sandboxLabel:''}
     <div class="pos-total"><span>${e(fund.name)} · ${cart.kind}</span><strong>${money(amount)}</strong></div>
     ${method==='cash'?`<label>Cash received ($)<input id="posTendered" inputmode="decimal" value="${amt(amount)}" required></label>
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
@@ -282,7 +283,7 @@
      ${sample?`<p class="pos-instructions">Practice ID: <strong>${e(sample.reference)}</strong></p>`:''}
      <label>Practice confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
     ''}
-    <button class="primary" id="posConfirm" type="submit">${sample?'Record practice payment':'Confirm cash received'}</button>
+    <button class="primary" id="posConfirm" type="submit">${practiceMode?'Record practice payment':'Confirm cash received'}</button>
     ${button('back',icon('back')+'Back')}
    </form>`);
   if(method==='cash')change();
@@ -300,7 +301,7 @@
     id:cart.id,cardMode:info.cardMode,cardFlow:cart.method==='card'?cart.cardFlow:undefined,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
     tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim(),donor:{...cart.donor,acknowledge:cart.kind==='donation'&&info.acknowledgments&&!info.preview&&(cart.method!=='card'||info.cardMode==='live')&&cart.donor.acknowledge!==false&&Boolean(cart.donor.email?.trim())&&cart.donor.contact===true}
+    reference:$('posReference')?.value.trim(),practice:practiceMode,donor:{...cart.donor,acknowledge:cart.kind==='donation'&&info.acknowledgments&&!practiceMode&&(cart.method!=='card'||info.cardMode==='live')&&cart.donor.acknowledge!==false&&Boolean(cart.donor.email?.trim())&&cart.donor.contact===true}
    };
   }
   const current=epoch;
@@ -914,7 +915,7 @@
  }
  async function recent(){
   const current=epoch;
-  const {rows}=await get('recent');
+  const {rows}=await get('recent?practice='+practiceMode);
   if(current!==epoch)return;
   layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
  }
@@ -1029,6 +1030,7 @@
      cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
+    case 'toggle-practice':practiceMode=!practiceMode;return register();
     case 'card-flow':cart.cardFlow=control.dataset.flow;return submitPayment();
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
