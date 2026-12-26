@@ -231,7 +231,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    'Square QR order does not match this checkout.',409);
  }
 
- async function findQrPayment(sale,hintId,confirmCancellation=false){
+ async function findQrPayment(sale,hintId,searchPayments=false){
   if(!sale.square_order_id)return {order:null,payment:null};
   const order=(await api('GET','/v2/orders/'+encodeURIComponent(sale.square_order_id)))?.order;
   verifyQrOrder(sale,order);
@@ -246,9 +246,9 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    check(payment?.id===pid&&payment.order_id===order.id,'Square QR payment belongs to a different order.',409);
    if(!['FAILED','CANCELED'].includes(payment.status))payments.set(pid,payment);
   }
-  // Tender IDs can lag or be missing. On a paid-looking order or before
-  // final cancellation, scan the location's payments for this exact order only.
-  if(!payments.size&&(confirmCancellation||order.state==='COMPLETED'||tenders.some(t=>!SQUARE_ID.test(t.payment_id||'')))){
+  // Tender IDs can lag or be missing. Manual and background reconciliation
+  // also search payments for the exact order, even if its state is still OPEN.
+  if(!payments.size&&(searchPayments||order.state==='COMPLETED'||tenders.some(t=>!SQUARE_ID.test(t.payment_id||'')))){
    let cursor;
    for(let page=0;page<5;page++){
     const params=new URLSearchParams({location_id:locationId,begin_time:new Date(new Date(sale.created_at).getTime()-WINDOW_BEFORE_MS).toISOString(),sort_order:'DESC',limit:'100'});
@@ -284,7 +284,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    check(deleted.id===row.square_link_id&&(!deleted.cancelled_order_id||deleted.cancelled_order_id===row.square_order_id),
     'Square did not confirm this checkout cancellation.',503);
   }
-  latest=await sync(await findSale(pool,row.id));
+  latest=await findSale(pool,row.id);
   if(latest.status!=='pending')return latest;
   const {order,payment}=await findQrPayment(latest,null,true);
   if(payment)return sync(latest,payment.id);
@@ -531,14 +531,14 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    [sale.id,payment.id,orderId||null]
   ).catch(referenceConflict);
  }
- async function sync(sale,hintId=null,retries=2){
+ async function sync(sale,hintId=null,{retries=2,searchQr=false}={}){
   checkMode(sale);
   const qr=sale.card_flow==='qr';
   if(sale.status==='void'&&!qr)return sale;
   const lookupId=sale.reference||sale.square_order_id||hintId;
   let found;
   if(qr){
-   found=await findQrPayment(sale,hintId);
+   found=await findQrPayment(sale,hintId,searchQr);
   }else if(lookupId){
    check(SQUARE_ID.test(lookupId),'Enter a valid Square payment or order ID.',400);
    found=await fetchOrderAndPayment(lookupId);
@@ -602,7 +602,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   }).catch(referenceConflict);
   if(updated)return updated;
   check(retries>0,'Payment changed during reconciliation. Check again.',503);
-  return sync(await findSale(pool,sale.id),hintId,retries-1);
+  return sync(await findSale(pool,sale.id),hintId,{retries:retries-1,searchQr});
  }
 
  async function handleCallback(sale,payload,user){
@@ -709,9 +709,9 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const {rows}=await pool.query(
    `SELECT * FROM pos_sales
     WHERE method='card' AND provider='square' AND sandbox=$1
-      AND (status IN ('pending','refund_pending') OR (status IN ('paid','partial') AND fee IS NULL)
-        OR (card_flow='qr' AND status='void' AND created_at>=now()-interval '1 day'))
-      AND created_at>=now()-interval '14 days'
+      AND ((created_at>=now()-interval '14 days' AND (status IN ('pending','refund_pending') OR (status IN ('paid','partial') AND fee IS NULL)))
+        OR (card_flow='qr' AND (status='pending' AND square_link_id IS NOT NULL OR status='void' AND EXISTS (
+          SELECT 1 FROM pos_audit a WHERE a.sale=pos_sales.id AND a.action='Square QR canceled' AND a.recorded_at>=now()-interval '1 day'))))
     ORDER BY (status='void'),created_at DESC LIMIT $2`,
    [!live,limit]
   );
@@ -719,7 +719,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   for(const sale of rows){
    checked++;
    try{
-    const next=await (sale.status==='pending'&&sale.card_flow==='qr'&&sale.square_cancel_requested?cancelQr(sale):sync(sale));
+    const next=await (sale.status==='pending'&&sale.card_flow==='qr'&&sale.square_cancel_requested?cancelQr(sale):sync(sale,null,{searchQr:sale.card_flow==='qr'&&['pending','void'].includes(sale.status)}));
     if(next.revision!==sale.revision)updated++;
    }catch{errors++;}
   }
@@ -739,7 +739,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const refundObj=obj.refund||null;
   const orderObj=obj.order||null;
   const paymentId=paymentObj?.id||refundObj?.payment_id||null;
-  const orderId=paymentObj?.order_id||refundObj?.order_id||orderObj?.id||null;
+  const orderId=paymentObj?.order_id||refundObj?.order_id||orderObj?.id||obj.order_updated?.order_id||null;
   const refs=collectRefs(paymentObj,orderObj);
   if(paymentId||orderId||refs.length){
    await initDb();
@@ -753,7 +753,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
     [!live,hint,validId(orderId),refs.length===1?refs[0]:null]
    );
    if(sale){
-    try{await sync(sale,hint);}
+    try{await sync(sale,hint,{searchQr:!hint&&sale.card_flow==='qr'});}
     catch(err){if(err?.status===503)return res.sendStatus(503);}
    }
   }

@@ -280,7 +280,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     if(sale.card_flow==='qr'&&sale.status==='pending'&&!sale.square_link_id&&!sale.square_cancel_requested){
      return card().sync(await card().ensureLink(sale));
     }
-    return simulate?card().simulate(sale):card().sync(sale,hintId);
+    return simulate?card().simulate(sale):card().sync(sale,hintId,{searchQr:req.body?.poll!==true});
    });
    return res.json(await decorate(row,req.user));
   }

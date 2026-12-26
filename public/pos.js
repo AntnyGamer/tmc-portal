@@ -415,7 +415,7 @@
  async function pollQr(){
   const current=epoch,id=sale.id;
   try{
-   const latest=await post('sales/'+id+'/check',{});
+   const latest=await post('sales/'+id+'/check',{poll:true});
    if(current!==epoch||sale.id!==id)return;
    if(latest.status!==sale.status||latest.revision!==sale.revision||latest.processing!==sale.processing)return showSale(latest);
    sale=latest;schedulePoll(latest);
