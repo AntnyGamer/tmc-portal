@@ -1,7 +1,7 @@
 @font-face{font-family:Jakarta;src:url("/assets/jakarta-latin.woff2") format("woff2");font-weight:200 800;font-display:swap}
 :root{--brand-purple:#5e4d8b;--muted-purple:#675f7a;font-family:Jakarta,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#24212a;background:#fff;font-synthesis:none;--control-height:38px;--control-height-sm:34px;--control-radius:8px;--control-font:14px;--control-font-sm:13px;--control-edge:#aaa3af;--surface-edge:#e4e0e7;--control-fill:#fff;--control-hover:#edebf5;--control-text:#514277;--control-focus:#655193;--status-pos-bg:#e7f4eb;--status-pos:#1e6637;--status-neg-bg:#fcebed;--status-neg:#992631}
 @media(pointer:coarse){:root{--control-height:44px;--control-height-sm:44px}}
-*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}a{color:inherit}.hidden{display:none!important}.muted{color:#77727e}.error{color:#ae3038;font-size:13px;min-height:0;margin:0}.error:empty{display:none}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #655193;outline-offset:2px}
+*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}a{color:inherit}.hidden{display:none!important}.muted{color:#77727e}.error{color:#ae3038;font-size:13px;min-height:0;margin:0}.error:empty{display:none}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #655193;outline-offset:-2px}
 .center-screen{min-height:100svh;display:flex;align-items:center;justify-content:center;padding:24px}.login-card{display:flex;flex-direction:column;width:min(100%,320px);gap:12px}.login-logo{width:74px;height:74px;object-fit:contain;margin:0 0 4px}.login-card :is(h1,h2){font-size:25px;font-weight:650;letter-spacing:-.7px;margin:0}.login-card p.muted{margin:0 0 12px;font-size:14px}.login-card p.name-help{margin:0;font-size:13px;line-height:1.4}.login-card label{font-size:13px;font-weight:600}.login-card .required-marker{color:#ae3038}.login-card input{height:44px}.login-card .error{margin-top:4px}
 .sign-in-name-field{position:relative}
 .sign-in-name-field input{padding-inline-end:40px}
@@ -1199,7 +1199,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .hub-poll-choices>.hub-check>input{margin:0}
 .hub-poll-choices>.hub-check:hover{background:var(--control-hover)}
 .hub-poll-choices>.hub-check:has(>input:checked){background:var(--control-hover);border-color:var(--control-focus)}
-.hub-poll-choices>.hub-check:has(>input:focus-visible){outline:2px solid var(--control-focus);outline-offset:2px}
+.hub-poll-choices>.hub-check:has(>input:focus-visible){outline:2px solid var(--control-focus);outline-offset:-2px}
 .hub-poll-choices>.hub-check:has(>input:focus-visible)>input{outline:none}
 .hub-poll-options{display:grid;gap:8px;min-width:0}
 .hub-poll-add{justify-self:start;min-height:var(--control-height);display:inline-flex;align-items:center;gap:6px}
@@ -1232,7 +1232,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .icon-control{display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--control-height-sm);height:var(--control-height-sm);min-height:var(--control-height-sm);padding:0;line-height:1;text-decoration:none;border-radius:var(--control-radius)}
 .icon-control .ui-arrow{width:18px;height:18px;pointer-events:none}
 .icon-control:where(:not(:disabled)):hover{text-decoration:none}
-:is(.icon-control,.download-button):focus-visible{outline:2px solid var(--portal-accent,#655193);outline-offset:2px}
+:is(.icon-control,.download-button):focus-visible{outline:2px solid var(--portal-accent,#655193);outline-offset:-2px}
 .icon-control[data-hub=favorite][aria-pressed=true] svg{fill:currentColor}
 :is(.hub-tools,.resources-toolbar,.website-fields,.donation-toolbar,.task-actions,.task-deadline,.website-section-heading,.dialog-heading,.campaign-block-actions,.hub-month-nav,.analytics-realtime)>.icon-control{width:var(--control-height);height:var(--control-height);min-height:var(--control-height)}
 @media(pointer:coarse){.icon-control,.inline-button,.announcement-actions :is(.primary,.small-btn,.text-btn,.inline-button),.hub-event-edit-button,.hub-roster-email :is(select,button),.website-seo-card-heading a{min-height:var(--control-height)}.icon-control,.hub-event-edit-button{width:var(--control-height);height:var(--control-height)}}
@@ -1432,7 +1432,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #app .hub-onboarding-tip{border-inline-start:4px solid var(--portal-accent)}
 #app :is(.dashboard-metric,.hub-tool-card,.portal-more-grid .portal-nav-item):where(:not(:disabled)):is(:hover,:focus-visible){border-color:var(--control-focus)}
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),select,textarea,.task-response select){border-width:1px;border-color:var(--control-edge)}
-:is(button,a,input,select,textarea,summary):focus-visible{outline-color:var(--control-focus)}
+:is(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px}
 /* Draw focus on the existing control edge, without changing its size or spacing. */
 :is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=hidden]),select,textarea:not(.hub-recap-description textarea),
  .primary,.small-btn,.settings-link,.portal-link,.activation-cta,.overdue-filter,.profile-action,.dashboard-metric,.hub-tool-card,
@@ -1547,7 +1547,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-nav-item{display:block;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:8px;background:transparent;color:var(--portal-text);text-align:left;font-size:14px;font-weight:550;line-height:1.35}
 .settings-nav-item[aria-current=true]{background:var(--portal-soft);color:var(--portal-accent);font-weight:700}
 .settings-nav-item:where(:not(:disabled)):is(:hover,:focus-visible){background:var(--portal-soft);color:var(--portal-accent)}
-.settings-nav-item:focus-visible{outline:2px solid var(--portal-accent);outline-offset:1px}
+.settings-nav-item:focus-visible{outline:2px solid var(--portal-accent);outline-offset:-2px}
 .settings-content{min-width:0;padding:3px 0 5px}
 .settings-section{display:grid;gap:16px;min-width:0}
 .settings-section-heading{display:grid;gap:4px}
@@ -1721,7 +1721,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app :is(.profile-panel,.profile-stat){background:transparent;border-width:1px 0 0;border-radius:0;padding-inline:0}
 #app .profile-action{border-width:0 0 1px;border-radius:0;background:transparent}
 #app .portal-panel .announcement-body,#app .hub-entry p{max-width:76ch;line-height:1.55}
-#app :is(.hub-details,.portal-panel,.hub-panel,.people-list,.hub-entry) :is(input,select,textarea):focus-visible,#app :focus-visible{outline:2px solid var(--control-focus);outline-offset:2px}
+
 #app .portal-sidebar :focus-visible{outline-color:currentColor;outline-offset:-3px}
 #app .hub-dashboard-row:focus-visible,#findResults button:focus-visible{outline-offset:-2px}
 #login .login-card .full{min-height:46px;margin-top:10px}
@@ -2132,5 +2132,5 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .roster-option{position:relative;display:flex;align-items:center;gap:6px;min-height:var(--control-height);padding:0 16px 0 10px;border:1px solid var(--portal-line);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}
 .roster-option svg{width:16px;height:16px;flex:none}
 #app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0;padding-right:24px}
-.roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:2px}
+.roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:-2px}
 .roster-option:has(select[name=rosterSort] option:checked:not([value=name])),.roster-option:has(select[name=rosterParticipation] option:checked:not([value=all])){color:var(--portal-accent);border-color:currentColor}
