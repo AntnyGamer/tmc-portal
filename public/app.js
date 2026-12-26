@@ -3080,7 +3080,7 @@ async function openWhatsappAdmin(){
   if(!current())return;
   if(!result.available){details.hidden=true;status.textContent='Cloud API is not configured. Set up the test number and webhook on the server.';return;}
   const connectionStatus={configured:'Configured; waiting for a message.',received:'Message received; no completed reply yet.',reply_accepted:'Last reply accepted by Meta.',reply_failed:'Last reply failed.'};
-  status.textContent='Test number · '+(result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured);
+  status.textContent='Test number: '+(result.enabled===false?'Paused.':connectionStatus[result.connection]||connectionStatus.configured);
   $('whatsappAdminNumber').textContent=result.phoneNumber||'Not configured';
   $('whatsappAdminLinked').textContent=String(result.linked??0);
   $('whatsappAdminMonth').textContent=result.month||'Current month';

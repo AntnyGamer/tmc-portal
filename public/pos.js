@@ -116,7 +116,7 @@
  }
  const items=()=>Object.entries(cart.counts).filter(([,qty])=>qty).map(([i,quantity])=>({index:Number(i),quantity}));
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
- const sandboxLabel='<p class="pos-test">Practice mode · No real payment</p>';
+ const sandboxLabel='<p class="pos-test">Practice mode: No real payment</p>';
  function register(){
   const manage=registerTools();
   if(!fund){
@@ -222,7 +222,7 @@
   }
  }
  function receiptText(row){
-  const lines=['The Moral Coalition',row.sandbox?'TEST · NO REAL PAYMENT':'Payment receipt',row.title,'Receipt '+row.id,
+  const lines=['The Moral Coalition',row.sandbox?'TEST: NO REAL PAYMENT':'Payment receipt',row.title,'Receipt '+row.id,
    dateTimeString(row.paid_at||row.created_at),states[row.status]+' · '+names[row.method]+' · '+row.kind];
   for(const item of row.items)lines.push(item.quantity+' × '+item.name+' · '+money(item.price*item.quantity));
   const extra=row.amount-row.items.reduce((s,p)=>s+p.price*p.quantity,0);
@@ -342,7 +342,7 @@
     ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
     ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
      <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
-     ${k==='card'?'<small>Stripe Terminal · '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
+     ${k==='card'?'<small>Stripe Terminal: '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
      ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
        <label>${name} payment instructions (optional)<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
        <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
@@ -388,8 +388,8 @@
    ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select general payments or a fundraiser and both dates to reconcile cash.</small>'}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
-   <details><summary>Breakdown by payment method · ${sum.count} collected</summary>
-    ${data.totals.map(t=>'<h4>'+names[t.method]+' · '+t.count+'</h4>'+breakdown(t)).join('')}
+   <details><summary>Breakdown by payment method: ${sum.count} collected</summary>
+    ${data.totals.map(t=>'<h4>'+names[t.method]+': '+t.count+'</h4>'+breakdown(t)).join('')}
    </details>
    <div class="pos-history">${data.rows.map(row=>`<button type="button" class="pos-line" data-pos="detail" data-id="${row.id}">
      <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}</small></span>
@@ -416,8 +416,8 @@
   if(row.status==='paid'&&(!card||!row.items.length))adjustments.push(['correct',card?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
-   <p>Operator · ${e(row.operator)}<br>Fee · ${row.fee==null?'Pending':money(row.fee)}<br>
-    Reference · ${e(row.reference||'None')}${row.refundId?'<br>Refund · '+e(row.refundId):''}</p>
+   <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
+    Reference: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>
    ${['void','pending'].includes(row.status)?'':button('receipt','Share or save receipt')}
    ${card&&row.status!=='void'?(available?button('sync','Reconcile with Stripe'):'<p>Connect the matching Stripe environment to reconcile or refund this payment.</p>'):''}
    ${available&&row.retryRefund?button('retry-refund','Retry same refund'):''}
@@ -466,7 +466,7 @@
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });
- panel.addEventListener('input',({target})=>{if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected '+money(expected)+' · Difference '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
+ panel.addEventListener('input',({target})=>{if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
  panel.addEventListener('keydown',event=>{
   if(!busy&&$('posTotal')&&!event.target.matches('input,select,textarea')&&/^(\d|Backspace|Delete)$/.test(event.key)){
    event.preventDefault();enter(event.key==='Backspace'?'⌫':event.key==='Delete'?'Clear':event.key);

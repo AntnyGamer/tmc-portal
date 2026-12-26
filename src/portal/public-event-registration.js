@@ -114,7 +114,7 @@ function formatEventDate(value,end,zone){
 }
 function eventLocation(event){
  const location=(event.location||'').trim();
- if(event.mode==='remote')return location?'Online · '+location:'Online';
+ if(event.mode==='remote')return location?'Online: '+location:'Online';
  if(event.mode==='hybrid')return location?location+' & Online':'In-person & Online';
  return location;
 }
