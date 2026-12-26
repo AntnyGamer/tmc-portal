@@ -130,7 +130,7 @@
   layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
-     <label>Register / fundraiser<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.name)}</option>`).join('')}</select></label>
+     <label>Fundraiser (optional)<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?"None (general payment)":f.name)}</option>`).join('')}</select></label>
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
@@ -290,14 +290,14 @@
 
 
  function overview(){
-  const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.name)}</strong>
+  const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?"Register settings":f.name)}</strong>
    <small>${f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
    ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
   const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
    <section class="pos-fund-list">
-    <div class="pos-line"><h3>Register setup</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
+    <div class="pos-line"><h3>Register and fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
     <div>${funds||'<p>Create a fundraiser to start accepting payments.</p>'}</div>
    </section>
    <section class="pos-report-block">
@@ -305,7 +305,7 @@
     ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
     ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
    <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
-    <label>Register / fundraiser<select name="fundraiser"><option value="">All transactions</option>
+    <label>Fundraiser<select name="fundraiser"><option value="">All transactions</option>
     ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.name)+'</option>').join('')}</select></label>
     <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
     <label>Through (Eastern)<input type="date" name="to" value="${filters.to}"></label>
