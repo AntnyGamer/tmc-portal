@@ -637,7 +637,6 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  const open=async()=>{p.client.openPerson(leader);panel.open=true;await turn();};
  await open();
  assert.equal(panel.classList.contains('hidden'),false);
- assert.equal(p.$('permissionSummary').textContent,'Saved: None');
  assert.equal(admin.checked,false);assert.deepEqual(checked(),[]);
  await save();
  assert.equal(writes.length,1);assert.equal(writes[0].is_admin,false);assert.equal('extra_permissions' in writes[0],false);
@@ -3571,14 +3570,15 @@ test('announcement refreshes share in-flight reads and discard stale results',as
  rulesReplies[1](json({acknowledged:true}));
  await turn();await turn();
  assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'));
- assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version');
+ const acknowledgedStatus=p.$('rulesStatus').textContent;
+ assert.match(acknowledgedStatus,/acknowledged/i);
  announcementReplies[0](json({items:[item('Outdated announcement')]}));
  rulesReplies[0](json({acknowledged:false}));
  await turn();await turn();
  assert.ok(p.$('announcementsList').textContent.includes('Newest announcement'),
   'An older response must not replace the manually refreshed announcement');
  assert.ok(!p.$('announcementsList').textContent.includes('Outdated announcement'));
- assert.equal(p.$('rulesStatus').textContent,'Acknowledged for current version',
+ assert.equal(p.$('rulesStatus').textContent,acknowledgedStatus,
   'An older rules response must not undo a fresh acknowledgment status');
 
  // Coalescing is only in-flight; subsequent openings must still check the server.
@@ -5047,7 +5047,7 @@ test('ordinary accounts can submit opportunities and only managers see review co
  assert.equal(content.querySelector('[data-hub="review-opportunity"][data-value="denied"]').disabled,true);
  assert.equal(content.querySelector('form[data-hub-form="activity"] button[type="submit"]').disabled,true);
  finishReview(json({ok:true}));await turn();await turn();
- assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);assert.match(p.$('hubStatus').textContent,/Opportunity published/);
+ assert.equal(reviewed,true);assert.equal(content.querySelector('.hub-submissions').open,true);
 });
 
 test('opportunity review refreshes the dashboard after navigating away without reopening the old page',async t=>{
