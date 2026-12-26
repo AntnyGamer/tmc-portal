@@ -1620,6 +1620,13 @@ function updateDonationControls(){
  $('donationNext').disabled=pagingUnavailable||page.end>=page.totalRows;
  for(const id of ['donationTab','donationRefresh','donationSave','donationValue'])$(id).disabled=saving;
 }
+function renderDonationPage(page){
+  if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
+  donations.requested={start:page.start,sheetId:page.sheetId};
+  donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
+  $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
+  $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
+}
 async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
  if(!authenticated()||donations.saving)return;
  const version=sessionVersion,revision=++donations.revision;
@@ -1630,11 +1637,7 @@ async function loadDonations(start=1,sheetId=donations.requested?.sheetId){
   const params=new URLSearchParams({start:String(start)});if(sheetId!==undefined&&sheetId!==null)params.set('sheetId',String(sheetId));
   const page=await api('/api/donation-sheet?'+params);
   if(version!==sessionVersion||revision!==donations.revision)return;
-  if(!Array.isArray(page.rows)||!Array.isArray(page.columns)||!Array.isArray(page.sheets))throw Error('Invalid donation log response.');
-  donations.requested={start:page.start,sheetId:page.sheetId};
-  donations.page=page;$('donationTab').innerHTML=page.sheets.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.title)}</option>`).join('');$('donationTab').value=String(page.sheetId);
-  $('donationGrid').innerHTML='<table><thead><tr><th scope="col">Row</th>'+page.columns.map(c=>`<th scope="col">${escapeHtml(c)}</th>`).join('')+'</tr></thead><tbody>'+page.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(donationCellMarkup).join('')}</tr>`).join('')+'</tbody></table>';
-  $('donationMessage').textContent=`Rows ${page.start}–${page.end} of ${page.totalRows}. Select a cell to edit.`;
+  renderDonationPage(page);
  }catch(error){if(version===sessionVersion&&revision===donations.revision){donations.page=null;$('donationMessage').textContent=error.message;}}
  finally{if(version===sessionVersion&&revision===donations.revision){donations.loading=false;updateDonationControls();}}
 }
@@ -1659,14 +1662,15 @@ $('donationEdit').addEventListener('submit',async event=>{
  const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
  donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
  try{
-  await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision})});
+  const result=await api('/api/donation-sheet',{method:'PATCH',body:JSON.stringify({sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start})});
+  if(version===sessionVersion&&revision===donations.revision){renderDonationPage(result.page);donations.cell=null;$('donationEdit').classList.add('hidden');}
  }catch(error){
   if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
   return;
  }finally{
   if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
  }
- if(version===sessionVersion&&revision===donations.revision)void loadDonations(page.start,page.sheetId);
+
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
 function resourceSize(bytes){
