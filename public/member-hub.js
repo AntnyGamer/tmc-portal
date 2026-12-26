@@ -2095,6 +2095,10 @@
   const query=personSearchText(content.querySelector('[name=rosterSearch]')?.value||''),tokens=query.split(' ');
   const sort=content.querySelector('[name=rosterSort]')?.value||'name';
   const participation=content.querySelector('[name=rosterParticipation]')?.value||'all';
+  for(const [name,defaultValue,label] of [['rosterSort','name','Sort'],['rosterParticipation','all','Filter']]){
+   const select=content.querySelector('[name='+name+']'),caption=select?.closest('label')?.querySelector('span');
+   if(caption)caption.textContent=select.value===defaultValue?label:select.selectedOptions[0]?.textContent||label;
+  }
   let count=0,total=0;
   const compareRosterOrder=(a,b)=>{
    if(sort==='name'||sort==='name_desc')return (sort==='name_desc'?-1:1)*rosterNameOrder.compare(a.dataset.memberName,b.dataset.memberName);
