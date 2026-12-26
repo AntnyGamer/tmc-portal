@@ -7,12 +7,14 @@ const qrCode=require('qrcode-generator');
 
 // Keep immutable sale snapshots even if an account or a product later disappears.
 // The ledger projects one row per sale, never a second copy in the shared sheet.
+const generalId='00000000-0000-4000-8000-000000000001';
 const schema=`
  CREATE TABLE IF NOT EXISTS pos_fundraisers (
   id UUID PRIMARY KEY, name VARCHAR(90) NOT NULL, active BOOLEAN NOT NULL,
   version INTEGER NOT NULL DEFAULT 1, config JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
+ INSERT INTO pos_fundraisers(id,name,active,config) VALUES ('${generalId}','General register',true,'{"presets":[500,1000,2000,5000],"products":[],"methods":["cash","card"],"instructions":{},"operators":[]}'::jsonb) ON CONFLICT DO NOTHING;
  CREATE TABLE IF NOT EXISTS pos_sales (
   id UUID PRIMARY KEY, request_hash TEXT NOT NULL,
   fundraiser UUID NOT NULL REFERENCES pos_fundraisers, title TEXT NOT NULL,
@@ -165,4 +167,4 @@ async function checkout(db,user,body,terminal){
  await audit(db,sale,user,card?'Card requested':'Payment confirmed',method+' · '+amount+' cents');
  return sale;
 }
-module.exports={schema,check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout};
+module.exports={generalId,schema,check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout};

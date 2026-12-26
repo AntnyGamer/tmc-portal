@@ -1,6 +1,7 @@
 'use strict';
 (()=>{
  const panel=$('posPanel'),e=escapeHtml;
+ const generalId='00000000-0000-4000-8000-000000000001';
  const names={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
  const symbol={
   cash:'M2 5h20v14H2zM12 9a3 3 0 100 6 3 3 0 000-6M5 12h.1M19 12h.1',
@@ -119,7 +120,7 @@
  function register(){
   const manage=registerTools();
   if(!fund){
-   layout('Register','<h3>No open fundraisers</h3><p>Contact a fundraiser manager.</p>'+button('reload','Refresh')+button('recent','Recent transactions'),manage);
+   layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent transactions')+'</div></div>',manage);
    return;
   }
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)} · ${money(p.price)}</span>
@@ -129,7 +130,7 @@
   layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
-     <label>Fundraiser<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.name)}</option>`).join('')}</select></label>
+     <label>Register / fundraiser<select id="posFund">${info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.name)}</option>`).join('')}</select></label>
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
@@ -304,7 +305,7 @@
     ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
     ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
    <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
-    <label>Fundraiser<select name="fundraiser"><option value="">All fundraisers</option>
+    <label>Fundraiser<select name="fundraiser"><option value="">All transactions</option>
     ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.name)+'</option>').join('')}</select></label>
     <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
     <label>Through (Eastern)<input type="date" name="to" value="${filters.to}"></label>
@@ -324,34 +325,34 @@
    ${button('delete-product','×','small-btn','aria-label="Remove product"')}</div>`;
  }
  function edit(key){
-  const record=info.funds.find(f=>f.id===key);
+  const record=info.funds.find(f=>f.id===key),general=key===generalId;
   editKey=record?.id||crypto.randomUUID();
   const data=record?.config||{presets:[500,1000,2000,5000],products:[],methods:['cash'],operators:[],instructions:{
    zelle:{text:'Scan with Zelle in your banking app. Confirm The Moral Coalition as the recipient.',url:'https://enroll.zellepay.com/qr-codes?data=eyJuYW1lIjoiVGhlIE1vcmFsIENvYWxpdGlvbiBJbmMuIiwidG9rZW4iOiJ0aGVtb3JhbGNvYWxpdGlvbiJ9'},
    cashapp:{text:'Scan with Cash App. Confirm The Moral Coalition as the recipient.',url:'https://cash.app/$TheMoralCoalition?qr=1'}
   }};
   const operators=info.operators.map(person=>`<label class="pos-check"><input type="checkbox" name="operator" value="${person.id}"${checked(data.operators.includes(person.id))}> ${e(person.name)} (#${person.id})</label>`).join('');
-  layout(record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
-   <label>Fundraiser name<input name="name" required maxlength="90" value="${e(record?.name)}"></label>
-   <label class="pos-check"><input type="checkbox" name="active"${checked(record?.active??true)}> Open for payments</label>
+  layout(general?'General register settings':record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
+   <label>Fundraiser name<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
+   ${general?'<input type="hidden" name="active" value="true">':'<label class="pos-check"><input type="checkbox" name="active"'+checked(record?.active??true)+'> Open for payments</label>'}
    <label>Preset dollars, separated by commas<input name="presets" value="${data.presets.map(n=>n/100).join(', ')}" placeholder="5, 10, 20, 50"></label>
    <details${data.products.length?' open':''}><summary>Products (${data.products.length})</summary>
     <div id="posProducts">${data.products.map(productRow).join('')}</div>${button('add-product','Add product')}</details>
    <fieldset class="pos-stack"><legend>Payment methods</legend>
     ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
     ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
-     <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}> ${name}</label>
+     <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
      ${k==='card'?'<small>Stripe Terminal · '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
      ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
        <label>${name} payment instructions<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
        <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
    </fieldset>
-   <details><summary>Register access</summary>
+   <details ${general?'hidden':''}><summary>Register access</summary>
     <p>Managers always have access.</p>
     <label class="pos-check"><input type="checkbox" name="restrict"${checked(data.operators.length)}> Limit this fundraiser to selected operators</label>
     <div id="posOperators"${data.operators.length?'':' hidden'}>${operators||'<p>No register operators have been assigned.</p>'}</div>
    </details>
-   <div class="pos-line">${button('overview','Cancel')}<button type="submit" class="primary">Save fundraiser</button></div>
+   <div class="pos-line">${button('overview','Cancel')}<button type="submit" class="primary">${general?'Save settings':'Save fundraiser'}</button></div>
   </form>`);
  }
  async function save(data){
@@ -361,7 +362,7 @@
   const operators=data.has('restrict')?data.getAll('operator'):[];
   if(data.has('restrict')&&!operators.length)throw Error('Choose at least one operator or turn off the access limit.');
   const payload={id:editKey,version:info.funds.find(f=>f.id===editKey)?.version||0,name:data.get('name'),active:data.has('active'),operators,
-   presets:presets?presets.split(',').map(parseMoney):[],methods:data.getAll('method'),
+   presets:presets?presets.split(',').map(parseMoney):[],methods:editKey===generalId?['cash',...data.getAll('method').filter(k=>k!=='cash')]:data.getAll('method'),
    products:data.getAll('product').map((name,index)=>({name,price:parseMoney(prices[index]),soldOut:$('posProducts').children[index].querySelector('[name="soldOut"]').checked})),instructions:{}};
   for(const k of ['zelle','cashapp'])payload.instructions[k]={text:data.get(k+'Text'),url:data.get(k+'Url')};
   const result=await post('fundraisers',payload);
@@ -384,7 +385,7 @@
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
    ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
-   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select a fundraiser and both dates to reconcile cash.</small>'}
+   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select a register or fundraiser and both dates to reconcile cash.</small>'}
    ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
    ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
    <details><summary>Breakdown by payment method · ${sum.count} collected</summary>
@@ -392,7 +393,7 @@
    </details>
    <div class="pos-history">${data.rows.map(row=>`<button type="button" class="pos-line" data-pos="detail" data-id="${row.id}">
      <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}</small></span>
-     <span>${names[row.method]} · ${row.kind}<small class="sale-state sale-${row.status}">${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p>No payments match these filters.</p>'}</div>
+     <span>${names[row.method]} · ${row.kind}<small class="sale-state sale-${row.status}">${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No payments match these filters.</p>'}</div>
    <div class="pos-line">${filters.page?button('previous','Previous'):''}${data.more?button('next','Next'):''}</div>`;
  }
  async function exportLedger(){
@@ -445,7 +446,7 @@
   const current=epoch;
   const {rows}=await get('recent');
   if(current!==epoch)return;
-  layout('Recent transactions',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p>No recent transactions.</p>'}</div>${button('back','Back to register')}</div>`);
+  layout('Recent transactions',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent transactions.</p>'}</div>${button('back','Back to register')}</div>`);
  }
  panel.addEventListener('submit',event=>{
   event.preventDefault();

@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {isPreview}=require('./deployment-env');
-const {check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
+const {generalId,check,id,field,transferId,cents,configuration,canSell,catalog,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createTerminal,stripeRequest}=require('./pos-terminal');
 
 function reportFilter(query){
@@ -135,19 +135,20 @@ function registerPos(app,{pool,access,permissionWrite,config}){
   res.json({qr,reference});
  });
  app.get('/api/pos/register',...operate,async(req,res)=>{
-  const funds=await pool.query('SELECT * FROM pos_fundraisers WHERE active ORDER BY name,id');
+  const funds=await pool.query('SELECT * FROM pos_fundraisers WHERE active ORDER BY (id=$1) DESC,name,id',[generalId]);
   const {rows:[pending]}=await pool.query("SELECT * FROM pos_sales WHERE operator_id=$1 AND status='pending' AND reader=$2 AND sandbox=$3 LIMIT 1",
    [req.user.personId,config?.reader,!config?.live]);
   res.json({funds:funds.rows.filter(f=>canSell(req.user,f)).map(f=>catalog(f,config)),cardMode,preview:isPreview(),pending:pending&&summary(pending)});
  });
  app.get('/api/pos/fundraisers',...manage,async(req,res)=>{
-  const {rows:funds}=await pool.query('SELECT * FROM pos_fundraisers ORDER BY active DESC,name,id');
+  const {rows:funds}=await pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]);
   const {rows:operators}=await pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`);
   res.json({funds,operators,cardMode,preview:isPreview()});
  });
  app.post('/api/pos/fundraisers',...manage,async(req,res)=>{
   const body=req.body??{},key=id(body.id),{name,config:settings,active}=configuration(body);
+  if(key===generalId)check(active&&name==='General register'&&!settings.operators.length&&settings.methods.includes('cash'),'General register must remain open to register operators.');
   const fund=await write(req,async db=>{
    check(Number.isSafeInteger(body.version)&&body.version>=0&&body.version<2147483647);
    const args=[key,name,active,JSON.stringify(settings)];

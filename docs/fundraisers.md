@@ -2,6 +2,8 @@
 
 Open **Register** at `/pos` or use Register in the portal navigation. On phones the link is in **More**. The register needs an internet connection. Cash, Zelle and Cash App work without Stripe.
 
+The General register is always available to authorized register operators. Choose a fundraiser only when a payment belongs to one. Managers can configure General register payment methods and products; cash remains enabled. General transactions appear in the same ledger under General register.
+
 ## Access and setup
 
 1. The portal owner can edit a person in **Member roster**. Use **Operate the fundraiser register** for a member or volunteer. For leadership, the same control and **Manage fundraisers** are in **Extra Permissions**. Existing administrators with default permissions have both. An explicit permission list replaces administrator defaults.
