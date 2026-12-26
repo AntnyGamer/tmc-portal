@@ -18,7 +18,15 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
   finally{clearTimeout(timer);}
  }
  function batch(){
-  if(cache&&cache.expires>now())return cache;
+  if(cache&&cache.expires>now()){
+   const current=cache,checks=getChecks().filter(check=>check[3]);
+   if(!checks.length)return current;
+   return Promise.all(checks.map(async ([name,configured,probe])=>[name,await status(configured,probe)])).then(entries=>{
+    const data={...current.data},details={...current.details};
+    for(const [name,result] of entries){data[name]=result.status;if(result.detail==null)delete details[name];else details[name]=result.detail;}
+    return {...current,data,details};
+   });
+  }
   if(pending)return pending;
   pending=Promise.all(getChecks().map(async ([name,configured,probe])=>
    [name,await status(configured,probe)])).then(entries=>{
@@ -33,7 +41,7 @@ function createIntegrationHealth(getChecks,{ttlMs=5*60_000,timeoutMs=5000,now=Da
  function integrationHealth(){
   const result=batch();
   if(result===cache)return result.data;
-  return pendingData??=result.then(value=>value.data);
+  return result===pending?(pendingData??=result.then(value=>value.data)):result.then(value=>value.data);
  }
  integrationHealth.snapshot=async()=>{const {data,details,checkedAt}=await batch();return {data,details,checkedAt:new Date(checkedAt).toISOString()};};
  return integrationHealth;

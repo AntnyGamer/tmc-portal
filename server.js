@@ -636,7 +636,8 @@ function syncMemoryReservation(){
  return reservationSync;
 }
 
-let lastResponsibilityScan=Date.now();
+const financialReviewStartedAt=Date.now();
+let lastResponsibilityScan=Date.now(),financialReviewState='pending';
 const integrationHealth=createIntegrationHealth(()=>{
  const env=process.env;
  const calendarConfigured=Boolean(env.GOOGLE_CALENDAR_ID||env.GOOGLE_CALENDAR_CREDENTIALS);
@@ -651,15 +652,17 @@ const integrationHealth=createIntegrationHealth(()=>{
   ['Transfer email monitor',Boolean(posServices.gmail),()=>checked(posServices.gmail.checkAccess,'Access verified')],
   ['Fulton Bank (Plaid)',Boolean(posServices.plaid),()=>checked(posServices.plaid.checkAccess,'Access verified')],
   ['Administrative automation',liveDeployment(),async()=>{
-   if(Date.now()-lastResponsibilityScan>15*60_000)return 'Unavailable';
+   if(financialReviewState==='failed'||Date.now()-lastResponsibilityScan>15*60_000)return 'Unavailable';
+   const pending=financialReviewState==='pending';
+   if(pending&&Date.now()-financialReviewStartedAt>45*60_000)return 'Unavailable';
    const {rowCount}=await pool.query(`SELECT 1 FROM website_automation_job WHERE state='pending' AND run_at<NOW()-INTERVAL '15 minutes'
     OR state IN ('failed','attention')
     AND finished_at>NOW()-INTERVAL '7 days' UNION ALL
-    SELECT 1 FROM pos_financial_review WHERE (unavailable OR checked_at<NOW()-INTERVAL '45 minutes')
+    SELECT 1 FROM pos_financial_review WHERE NOT $3 AND (unavailable OR checked_at<NOW()-INTERVAL '45 minutes')
      AND (source='Register' OR source='Donation log' AND $1 OR source='Current ledger' AND $2)
-    UNION ALL SELECT 1 FROM pos_donation_sync WHERE ack_review LIMIT 1`,[Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(env.TMC_FINANCIAL_LEDGER_ID)]);
-   return rowCount?'Unavailable':'No queue issues';
-  }],
+    UNION ALL SELECT 1 FROM pos_donation_sync WHERE ack_review LIMIT 1`,[Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(env.TMC_FINANCIAL_LEDGER_ID),pending]);
+   return rowCount?'Unavailable':pending?'Configured':'No queue issues';
+  },true],
   ['Donation log',Boolean(env.GOOGLE_SHEETS_CREDENTIALS_JSON),()=>checked(donationSheet.checkAccess,'Access verified')],
   ['Google Calendar',calendarConfigured,async()=>{
    await verifyCalendarAccess(calendarClient(calendarConfig()));
@@ -2187,7 +2190,10 @@ if(require.main===module)initDb().then(()=>{
    console.error('Register donation synchronization failed:',error.code||error.name);
   }
  }
- poll(15*60_000,()=>finance.refreshFinance(pool,donationSheet),'Financial review failed:',liveDeployment(),15000);
+ poll(15*60_000,async()=>{
+  try{await finance.refreshFinance(pool,donationSheet);financialReviewState='ready';}
+  catch(error){financialReviewState='failed';throw error;}
+ },'Financial review failed:',liveDeployment(),15000);
  poll(30_000,()=>finance.acknowledgeDonation(pool),'Donation acknowledgment failed:',finance.acknowledgmentsEnabled(process.env));
  poll(5*60_000,async()=>{
   await responsibilities.runResponsibilities(pool);
