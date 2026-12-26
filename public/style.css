@@ -1842,6 +1842,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel small{display:block;font-size:13px;color:var(--portal-muted);font-weight:400}
 #posPanel label{display:grid;gap:5px;font-size:14px;font-weight:600;min-width:0}
 #posPanel label.pos-check{display:flex;align-items:center;gap:10px;min-height:44px}
+#posPanel .pos-contact-options{display:grid;gap:4px}
+#posPanel .pos-contact-options .pos-check{min-height:32px}
 #posPanel input[type=checkbox]{width:19px;height:19px;min-height:0;accent-color:var(--brand-purple)}
 #posPanel :is(input,select,textarea){font-size:16px;min-width:0;max-width:100%}
 #posPanel fieldset{min-width:0;padding:12px 16px;border:1px solid var(--portal-line);border-radius:8px}

@@ -223,7 +223,7 @@
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
-     <details class="pos-products"><summary>${contactLabel} details (optional)</summary><div class="pos-stack">${[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],...(donation?[['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]]:[])].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')}<label class="pos-check"><input type="checkbox" data-donor="contact"${cart.donor.contact?' checked':''}> May contact ${contactLabel.toLowerCase()}</label>${donation&&info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':''}</div></details>
+     <details class="pos-products"><summary>${contactLabel} details (optional)</summary><div class="pos-stack">${[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],...(donation?[['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]]:[])].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')}<div class="pos-contact-options"><label class="pos-check"><input type="checkbox" data-donor="contact"${cart.donor.contact?' checked':''}> May contact ${contactLabel.toLowerCase()}</label>${donation&&info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge!==false?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':''}</div></div></details>
     </div>
     <div class="pos-stack">
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
@@ -290,7 +290,7 @@
     id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
     tendered:cart.method==='cash'?parseMoney($('posTendered').value):undefined,
-    reference:$('posReference')?.value.trim(),donor:cart.donor
+    reference:$('posReference')?.value.trim(),donor:{...cart.donor,acknowledge:cart.kind==='donation'&&info.acknowledgments&&!info.preview&&(cart.method!=='card'||info.cardMode==='live')&&cart.donor.acknowledge!==false&&Boolean(cart.donor.email?.trim())&&cart.donor.contact===true}
    };
   }
   const current=epoch;
