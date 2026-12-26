@@ -2030,7 +2030,9 @@ function donationLockKey(body){
  return Number(body.sheetId)+':'+body.address;
 }
 app.get('/api/donation-sheet/status',session,requireMember,(req,res)=>{
- res.json({change:donationChange,locked:[...activeDonationLocks()].filter(([,lock])=>lock.owner!==req.user.sid).map(([key])=>key)});
+ const locks=activeDonationLocks();
+ if(req.query.address!==undefined){const lock=locks.get(donationLockKey(req.query));if(lock?.owner===req.user.sid)lock.until=Date.now()+60000;}
+ res.json({change:donationChange,locked:[...locks].filter(([,lock])=>lock.owner!==req.user.sid).map(([key])=>key)});
 });
 app.post('/api/donation-sheet/lock',session,requireMember,(req,res)=>{
  const key=donationLockKey(req.body),locks=activeDonationLocks(),lock=locks.get(key);
@@ -2043,7 +2045,7 @@ app.post('/api/donation-sheet/lock',session,requireMember,(req,res)=>{
 app.get('/api/donation-sheet',session,requireMember,async(req,res)=>{
  const start=req.query.start===undefined?1:Number(req.query.start);
  if(req.query.sheetId!==undefined&&!/^\d{1,12}$/.test(req.query.sheetId))return res.status(400).json({error:'Invalid donation log tab.'});
- res.json(await donationSheet.read({sheetId:req.query.sheetId,start}));
+ const change=donationChange;res.json({...await donationSheet.read({sheetId:req.query.sheetId,start}),change});
 });
 app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
  const key=donationLockKey(req.body),locks=activeDonationLocks(),lock=locks.get(key);
@@ -2057,7 +2059,7 @@ app.patch('/api/donation-sheet',session,requireMember,async(req,res)=>{
   if(!actor.rowCount)throw problem('Your session ended. Sign in again.',401);
   return donationSheet.update(req.body);
  });
- donationChange=crypto.randomUUID();res.json(result);
+ donationChange=crypto.randomUUID();res.json({...result,change:donationChange});
  }finally{locks.delete(key);}
 });
 app.post('/api/notifications/read',session,requireMember,async(req,res)=>{
