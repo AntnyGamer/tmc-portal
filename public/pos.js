@@ -84,6 +84,23 @@
   return {saleId,callback:payload};
  }
  let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt,summarySelections=new Map();
+ let bankSyncing=false;
+ function updateBankSyncButtons(){
+  for(const button of panel.querySelectorAll('[data-pos="sync-plaid"]')){button.disabled=bankSyncing;button.textContent=bankSyncing?'Syncing bank…':'Sync bank';}
+ }
+ async function syncBank(){
+  if(bankSyncing)return;
+  const current=epoch,body=panel.querySelector('.pos-body');
+  bankSyncing=true;updateBankSyncButtons();
+  try{
+   await post('plaid/sync',{});
+   if(current===epoch&&body===panel.querySelector('.pos-body')&&!busy){
+    const data=await get('financials');
+    if(current===epoch&&body===panel.querySelector('.pos-body')&&!busy){applyFinancials(data);await renderWorkspace();}
+   }
+  }catch(error){if(current===epoch&&$('posError'))$('posError').textContent=error.message||'Bank sync failed.';}
+  finally{bankSyncing=false;updateBankSyncButtons();}
+ }
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
   try{if(key)sessionStorage.setItem(storageKey(),key);else sessionStorage.removeItem(storageKey());}catch{}
@@ -116,6 +133,7 @@
    ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"'):''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
+  updateBankSyncButtons();
   $('posTitle').focus({preventScroll:true});
   window.scrollTo?.({top:0,behavior:'instant'});
  }
@@ -945,6 +963,7 @@
   const control=event.target.closest('[data-pos]');
   if(!control||control.disabled)return;
   const {pos:action,index,amount,id,method}=control.dataset;
+  if(action==='sync-plaid'){void syncBank();return;}
   if(action==='exit'){navigatePortal('home');return;}
   if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'financials':'pos');return;}
   if(action==='reload'){open(page==='pos'?'pos':tab==='fundraisers'?'fundraisers':'financials');return;}
@@ -1002,8 +1021,8 @@
      return;
     }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
-    case 'scan-emails':case 'sync-plaid':case 'reconcile-square':case 'retry-sync':
-     await post(action==='sync-plaid'?'plaid/sync':action==='scan-emails'?'transfer-events/scan':action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
+    case 'scan-emails':case 'reconcile-square':case 'retry-sync':
+     await post(action==='scan-emails'?'transfer-events/scan':action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
      return reloadFinancials(current);
    }
   });
