@@ -416,8 +416,8 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      COALESCE(sum(refunded),0)::text AS refunds
     FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
    pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
-     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL),0)::text AS income,
-     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL)::int AS count
+     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed'),0)::text AS income,
+     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed')::int AS count
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
     WHERE t.fundraiser IS NOT NULL AND t.kind IN ('income','expense') AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
     GROUP BY t.fundraiser`,[isPractice]),

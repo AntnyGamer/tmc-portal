@@ -715,11 +715,16 @@
   </div>`;
  }
  function renderWorkspace(){
-  const drafts=new Map([...panel.querySelectorAll('form[data-bank-review]')].map(form=>[form.dataset.bankReview,{fundraiser:form.elements.fundraiser.value,note:form.elements.note.value}]));
+  const reviewForms=()=>panel.querySelectorAll('form[data-bank-review],form[data-bank-link],form[data-match-event],form[data-dismiss-event]');
+  const draftKey=form=>JSON.stringify(Object.entries(form.dataset));
+  const drafts=new Map([...reviewForms()].map(form=>[draftKey(form),[...new FormData(form)]]));
   const title=tab==='fundraisers'?'Fundraisers':'Financials';
   const body=tab==='transactions'?renderTransactions():tab==='review'?renderReview():tab==='fundraisers'?renderFundraisers():renderOverview();
   layout(title,`${workspaceTabs()}${body}`,button('register',icon('register')+'Open register','primary'));
-  for(const form of panel.querySelectorAll('form[data-bank-review]')){const draft=drafts.get(form.dataset.bankReview);if(draft){form.elements.fundraiser.value=draft.fundraiser;form.elements.note.value=draft.note;}}
+  for(const form of reviewForms())for(const [name,value] of drafts.get(draftKey(form))||[]){
+   const field=form.elements.namedItem(name);
+   if(field&&(field.tagName!=='SELECT'||[...field.options].some(option=>option.value===value)))field.value=value;
+  }
   if(tab==='transactions')return loadTransactions();
  }
  async function loadTransactions(){
