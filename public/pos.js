@@ -193,7 +193,7 @@
    donationSync:data.register.donationSync,reviews:data.reviews};
  }
  async function reloadFinancials(current,params='',preservePosition=false){
-  const data=await get('financials'+params,{cache:'no-store'});
+  const data=await get('financials'+params);
   if(current!==epoch)return;
   applyFinancials(data);
   return renderWorkspace(preservePosition);
