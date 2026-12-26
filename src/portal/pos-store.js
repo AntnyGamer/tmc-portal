@@ -122,7 +122,7 @@ function cents(value,min=1,max=99999999){
  return value;
 }
 function transferId(value){
- const ref=field(value,80);
+ const ref=field(value,80).replace(/^#/,'');
  check(/^[\w.-]{3,80}$/.test(ref)&&!/(?:\d[._-]*){13}/.test(ref),'Use the transfer ID only. Never enter card numbers.');
  return ref;
 }

@@ -404,7 +404,7 @@
   const syncFailed=info.donationSync?.failed||0,syncPending=info.donationSync?.pending||0;
   const statusNotes=[
    `Square POS: ${info.cardMode==='disabled'?'Not configured':info.cardMode}`,
-   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':info.zelleDomainsConfigured?'Active':'Cash App provisional (set Zelle bank domains)'}`
+   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':'Active (Cash App & Fulton Bank Zelle)'}`
   ].join(' · ');
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
