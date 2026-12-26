@@ -168,9 +168,9 @@
    badge.classList.toggle('hidden',!label);
   }
  }
- function dashboardRow(action,title,id,caption,badges='',late=false) {
+ function dashboardRow(action,title,id,caption,badges='',late=false,leading='') {
   return `<button class="hub-dashboard-row${late?' late':''}" type="button" data-hub="${action}" data-item="${esc(id)}">
-   <strong${badges?' class="hub-event-title-row"':''}>${badges?'<span class="hub-event-title">'+esc(title)+'</span>'+badges:esc(title)}</strong><span>${esc(caption)}</span></button>`;
+   ${leading}<strong${badges?' class="hub-event-title-row"':''}>${badges?'<span class="hub-event-title">'+esc(title)+'</span>'+badges:esc(title)}</strong><span>${esc(caption)}</span></button>`;
  }
 
  function firstUnread(items,limit) {
@@ -282,7 +282,10 @@
   const html = ranked.map(({task})=>{
    const due=task.due_at||task.due_date;
    const label=late(task)?'Overdue':due&&dateString(due)===today?'Due today':due?'Due '+dateString(due):assignmentCaption(task);
-   return dashboardRow('task',task.title,task.id,label,'',late(task));
+   const overdue=late(task),recurring=Boolean(task.repeat_days);
+   const path=overdue?'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>':recurring?'<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>':'<circle cx="12" cy="12" r="9"/>';
+   const icon='<svg class="assignment-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
+   return dashboardRow('task',task.title,task.id,recurring?label+' · Recurring':label,'',overdue,icon);
   }).join('');
   cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
   nextAssignment=next?.task??null;
