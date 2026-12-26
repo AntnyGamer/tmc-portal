@@ -296,7 +296,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .profile-hero{display:flex;align-items:flex-start;gap:21px;padding:32px;border:1px solid #e8e1eb;border-radius:16px;background:var(--portal-surface)}
 .profile-avatar{display:grid;place-items:center;flex:none;width:78px;height:78px;border-radius:19px;background:#633774;color:#fff;font-size:28px;font-weight:700}
 .profile-identity{min-width:0;flex:1}
-.profile-eyebrow{margin:0 0 6px;font-size:12px;color:#735880;font-weight:650}
 .profile-name-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
 .profile-identity :is(h1,h2){font-size:clamp(26px,4vw,36px);line-height:1.15;letter-spacing:-1px;overflow-wrap:anywhere;min-width:0;max-width:100%;margin:0}
 .profile-badge{display:inline-flex;align-items:center;justify-content:center;text-align:center;border-radius:var(--control-radius);background:#eee3f2;color:#633774;padding:4px 10px;font-size:12px;line-height:1.2;font-weight:650}
@@ -336,7 +335,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 :root[data-theme="dark"] .profile-avatar{background:#7b4a8e}
 :root[data-theme="dark"] .profile-badge{background:#4a3553;color:#f1d9f8}
 :root[data-theme="dark"] .profile-badge-subtle{background:#39303e;color:#dbd0df}
-:root[data-theme="dark"] :is(.profile-eyebrow,.profile-stat strong,.profile-action strong,.profile-external-links a){color:#dfbfe8}
+:root[data-theme="dark"] :is(.profile-stat strong,.profile-action strong,.profile-external-links a){color:#dfbfe8}
 :root[data-theme="dark"] :is(.profile-stat span,.profile-panel-heading p,.profile-action span){color:#beb2c5}
 :root[data-theme="dark"] .profile-action{background:#302837;border-color:#574761}
 :root[data-theme="dark"] .profile-action:where(:not(:disabled)):is(:hover,:focus-visible){background:#3e3048;border-color:#a487b0}
@@ -650,7 +649,6 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .back-dashboard{display:none;font-size:14px;background:none;border:none;padding:0;min-height:40px;color:var(--portal-muted);font-weight:550}
 .back-dashboard:hover{color:var(--portal-accent);text-decoration:underline}
 .home-heading h2{font-size:clamp(24px,2.25vw,33px);margin:0;line-height:1.25;letter-spacing:-.04em;font-weight:800;overflow-wrap:anywhere}
-.home-heading p{margin:5px 0 0;color:var(--portal-muted);font-size:14px;font-weight:500}
 .home-calendar{display:flex;align-items:center;justify-content:center;gap:9px;height:40px;border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface);padding:0 13px;color:var(--portal-text)}
 .home-calendar:hover{background:var(--portal-soft)}
 .home-calendar svg{width:18px;height:18px;color:var(--portal-accent)}
@@ -2013,7 +2011,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app[data-page=home]>.header{position:relative;flex-wrap:wrap;padding:10px 16px 18px;align-content:center;row-gap:18px}
  #app .home-heading{order:3;width:100%}
  .home-heading h2{font-size:24px}
- .home-heading p{font-size:13px}
  #portalAvatar{width:34px;height:34px;font-size:13px}
  #app .header-actions{gap:4px}
  #app #hubHome .hub-panel header{min-height:51px}
@@ -2041,7 +2038,6 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .portal-mobile-nav .portal-nav-item{min-height:44px}
  #app .portal-mobile-nav .portal-nav-item span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  #app .header-actions{gap:2px}
- #app .home-heading p{font-size:12px}
 }
 #app #hubHome .hub-panel header .text-btn{padding:0;display:grid;place-items:center;width:38px;min-height:38px;border-radius:8px;margin-right:-7px}
 #app #hubHome .hub-panel header .text-btn:is(:hover,:focus-visible){background:var(--portal-soft)}
