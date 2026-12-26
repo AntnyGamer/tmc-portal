@@ -239,24 +239,78 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   });
  }
 
- async function matchDeposit(db,deposit,paymentRef){
+ async function matchDeposit(db,deposit,paymentRef,{ambiguousBatch=false}={}){
   const unmatched=matchReason=>({matchState:'unmatched',matchReason,matchedSale:null,fundraiser:null});
   const conflict=matchReason=>({matchState:'conflict',matchReason,matchedSale:null,fundraiser:null});
   if(deposit.method==='gofundme')return unmatched('GoFundMe payout via Plaid; review manually');
   if(deposit.refs.length>1)return conflict('Multiple checkout references in bank deposit');
   if(!paymentRef){
+   if(ambiguousBatch)return unmatched('Multiple Zelle deposits match this amount; review manually');
+   const rawTxId=deposit.providerTxId.replace(/^PLAID-/,'');
+   const {rows:competing}=await db.query(
+    `SELECT id FROM pos_bank_transactions
+     WHERE method='zelle' AND amount=$1 AND matched_sale IS NULL AND review_state='needs_review'
+       AND id<>$2 AND abs(tx_date-$3::date)<=3
+     LIMIT 1`,
+    [deposit.amount,rawTxId,deposit.txDate]
+   );
+   if(competing.length)return unmatched('Multiple Zelle deposits match this amount; review manually');
+   const {rows:openCandidates}=await db.query(
+    `SELECT s.* FROM pos_sales s
+     WHERE s.sandbox=false AND s.method='zelle' AND s.status='awaiting_transfer' AND s.amount=$1
+       AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
+       AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id)
+     ORDER BY s.created_at DESC,s.id LIMIT 5 FOR UPDATE OF s`,
+    [deposit.amount]
+   );
+   const openInWindow=openCandidates.filter(sale=>deposit.dateOnly
+    ?(()=>{const d=dayDiff(etDay(sale.created_at),deposit.txDate);return d>=-DEPOSIT_DAY_BEFORE&&d<=DEPOSIT_DAY_AFTER;})()
+    :(()=>{const e=new Date(deposit.receivedAt)-new Date(sale.created_at);return Number.isFinite(e)&&e>=-2*60_000&&e<=72*60*60_000;})());
    const {rows:unreconciled}=await db.query(
-    `SELECT id FROM pos_sales
-     WHERE sandbox=false AND method='zelle' AND status IN ('paid','partial','refunded')
-       AND reconciled_at IS NULL AND amount=$1
-       AND paid_at >= $2::timestamptz - interval '7 days'
-       AND paid_at <= $2::timestamptz + interval '1 day'
-     LIMIT 2`,
+    `SELECT s.* FROM pos_sales s
+     WHERE s.sandbox=false AND s.method='zelle' AND s.status IN ('paid','partial','refunded')
+       AND s.reconciled_at IS NULL AND s.amount=$1
+       AND s.paid_at >= $2::timestamptz - interval '7 days'
+       AND s.paid_at <= $2::timestamptz + interval '1 day'
+       AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id)
+     ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
     [deposit.amount,deposit.receivedAt]
    );
-   if(unreconciled.length===1)return unmatched('Matches 1 unreconciled Zelle payment; link manually');
-   if(unreconciled.length>1)return unmatched('Multiple unreconciled Zelle payments match this amount');
-   return unmatched('Missing checkout reference; review manually');
+   if(openInWindow.length>1||(openInWindow.length===1&&unreconciled.length>0)||unreconciled.length>1){
+    return unmatched('Multiple Zelle payments match this amount; review manually');
+   }
+   if(openInWindow.length===1){
+    const sale=openInWindow[0];
+    const {rows:[dup]}=await db.query(
+     "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
+     [deposit.providerTxId,sale.id]
+    );
+    if(dup)return conflict('Bank deposit ID already linked to another sale');
+    const {rows:[updated]}=await db.query(
+     `UPDATE pos_sales SET status='paid',verification='provider_verified',paid_at=$2,reference=$3,reconciled_at=now(),revision=revision+1
+      WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
+     [sale.id,deposit.receivedAt,deposit.providerTxId]
+    );
+    if(!updated)return unmatched('Manual confirmation required');
+    await audit(db,updated,null,'Payment verified (Plaid)',
+     `zelle · ${deposit.amount} cents · matched by method, amount & date · ${deposit.providerTxId}`,'Plaid monitor');
+    return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
+   }
+   if(unreconciled.length===1){
+    const sale=unreconciled[0];
+    if(!sale.reference){
+     const {rows:[dup]}=await db.query(
+      "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
+      [deposit.providerTxId,sale.id]
+     );
+     if(dup)return conflict('Bank deposit ID already linked to another sale');
+    }
+    await db.query('UPDATE pos_sales SET reference=COALESCE(reference,$2),reconciled_at=now(),revision=revision+1 WHERE id=$1',[sale.id,deposit.providerTxId]);
+    await audit(db,sale,null,'Statement reconciled',`Plaid bank deposit · ${deposit.amount} cents · ${deposit.providerTxId}`,'Plaid monitor');
+    const {rows:[linked]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
+    return {matchState:'reconciled',matchReason:'Bank deposit reconciled via Plaid',matchedSale:linked?null:sale.id,fundraiser:sale.fundraiser,saleId:sale.id};
+   }
+   return unmatched('No matching Zelle register payment; review manually');
   }
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
   if(!sale)return unmatched('Checkout reference not found for bank deposit');
@@ -294,7 +348,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
  }
 
- async function ingestDeposit(deposit){
+ async function ingestDeposit(deposit,options){
   return withTransaction(pool,async db=>{
    const {rows:[existing]}=await db.query('SELECT id,match_state,matched_sale FROM pos_payment_events WHERE gmail_message_id=$1',[deposit.eventId]);
    if(existing)return {outcome:'duplicate',saleId:existing.matched_sale,fundraiser:null};
@@ -311,7 +365,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
     return {outcome:'duplicate_tx',saleId:null,fundraiser:null};
    }
    const paymentRef=deposit.refs.length===1?deposit.refs[0]:null;
-   const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef);
+   const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef,options);
    await db.query(
     `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
      VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
@@ -407,17 +461,25 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    const originalCursor=state?.cursor||null;
    const {added,removed,nextCursor,truncated}=await fetchUpdates(originalCursor);
    let scanned=0,matched=0,reconciled=0,unmatched=0;
-   const seen=new Set();
+   const seen=new Set(),prepared=[];
+   const zelleAmountCounts=new Map();
    for(const raw of added){
     if(!raw||typeof raw.transaction_id!=='string'||seen.has(raw.transaction_id))continue;
     if(!includedIds.has(raw.account_id))continue;
     seen.add(raw.transaction_id);
     const bankTx=classifyBankTransaction(raw,now());
     const deposit=classifyDeposit(raw,config.accountId,now());
+    if(deposit&&deposit.method==='zelle'&&!deposit.refs.length){
+     zelleAmountCounts.set(deposit.amount,(zelleAmountCounts.get(deposit.amount)||0)+1);
+    }
+    prepared.push({bankTx,deposit});
+   }
+   for(const {bankTx,deposit} of prepared){
     let link=null;
     if(deposit){
      scanned++;
-     link=await ingestDeposit(deposit);
+     const ambiguousBatch=deposit.method==='zelle'&&!deposit.refs.length&&(zelleAmountCounts.get(deposit.amount)||0)>1;
+     link=await ingestDeposit(deposit,{ambiguousBatch});
      if(link.outcome==='matched')matched++;
      else if(link.outcome==='reconciled')reconciled++;
      else if(link.outcome==='unmatched'||link.outcome==='conflict')unmatched++;

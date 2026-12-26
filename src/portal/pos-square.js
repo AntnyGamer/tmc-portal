@@ -212,14 +212,14 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   return [...refs];
  }
 
- function matchesRef(sale,payment,order,{requirePresent=false}={}){
+ function matchesRef(sale,payment,order,{requirePresent=false,allowMissing=false}={}){
   const refs=collectRefs(payment,order);
   if(!sale.payment_ref)return !requirePresent;
-  if(!refs.length)return !requirePresent;
+  if(!refs.length)return allowMissing||!requirePresent;
   return refs.length===1&&refs[0]===sale.payment_ref;
  }
 
- function verifyPayment(sale,payment,order,{requireRef=false}={}){
+ function verifyPayment(sale,payment,order,{requireRef=false,allowMissingRef=false}={}){
   check(payment&&typeof payment.id==='string'&&SQUARE_ID.test(payment.id),'Square payment could not be verified.',409);
   check(payment.location_id===locationId,'Payment belongs to a different Square location.',409);
   check(payment.amount_money?.currency==='USD'&&Number.isSafeInteger(payment.amount_money.amount),
@@ -228,7 +228,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    `Square captured a different amount ($${(payment.amount_money.amount/100).toFixed(2)} vs $${(sale.amount/100).toFixed(2)}). Ask a manager to reconcile.`,409);
   check(!sale.reference||payment.id===sale.reference,'A different Square payment is already linked to this checkout.',409);
   check(CARD_SOURCES.has(payment.source_type),'Payment was not completed by card or digital wallet.',409);
-  check(matchesRef(sale,payment,order,{requirePresent:requireRef}),
+  check(matchesRef(sale,payment,order,{requirePresent:requireRef,allowMissing:allowMissingRef}),
    'Square payment reference does not match this checkout.',409);
  }
 
@@ -310,9 +310,58 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   if(active.length===1)return active[0];
   check(active.length<=1,'Multiple Square payments match this reference. Ask a manager to reconcile.',409);
   const all=[...unique.values()];
-  if(!all.length)return {order:null,payment:null};
-  all.sort((a,b)=>Date.parse(b.payment.created_at||0)-Date.parse(a.payment.created_at||0));
-  return all[0];
+  if(all.length){
+   all.sort((a,b)=>Date.parse(b.payment.created_at||0)-Date.parse(a.payment.created_at||0));
+   return all[0];
+  }
+  // Fallback when Square POS/Tap to Pay did not echo a reference memo:
+  // match only an unambiguous, unclaimed card/wallet payment of the exact amount in a tight 15-minute window.
+  const tightEnd=new Date(Math.min(now()+WINDOW_BEFORE_MS,createdMs+15*60_000)).toISOString();
+  const {rows:competingSales}=await pool.query(
+   `SELECT id FROM pos_sales
+    WHERE method='card' AND provider='square' AND sandbox=$1 AND status='pending' AND amount=$2 AND id<>$3
+      AND created_at >= $4::timestamptz - interval '15 minutes'
+      AND created_at <= $4::timestamptz + interval '15 minutes'
+    LIMIT 1`,
+   [sale.sandbox,sale.amount,sale.id,sale.created_at]
+  );
+  if(competingSales.length)return {order:null,payment:null};
+  const fallback=[];
+  await eachSquarePage(
+   cursor=>{
+    const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,end_time:tightEnd,sort_order:'ASC',limit:'100'});
+    if(cursor)params.set('cursor',cursor);
+    return api('GET','/v2/payments?'+params.toString());
+   },
+   data=>{
+    for(const payment of data?.payments||[]){
+     if(!CARD_SOURCES.has(payment.source_type))continue;
+     if(payment.amount_money?.currency!=='USD'||payment.amount_money.amount!==sale.amount)continue;
+     if(['FAILED','CANCELED'].includes(payment.status))continue;
+     if(collectRefs(payment,null).length)continue;
+     fallback.push({order:null,payment});
+    }
+   }
+  );
+  if(fallback.length){
+   const ids=fallback.map(m=>m.payment.id.toLowerCase());
+   const {rows:claimedRows}=await pool.query(
+    "SELECT lower(reference) AS ref FROM pos_sales WHERE method='card' AND sandbox=$1 AND lower(reference)=ANY($2::text[]) AND id<>$3",
+    [sale.sandbox,ids,sale.id]
+   );
+   const claimedSet=new Set(claimedRows.map(r=>r.ref));
+   const unclaimed=fallback.filter(m=>!claimedSet.has(m.payment.id.toLowerCase()));
+   if(unclaimed.length===1){
+    const candidate=unclaimed[0];
+    let order=null;
+    if(typeof candidate.payment.order_id==='string'&&SQUARE_ID.test(candidate.payment.order_id)){
+     const linked=await api('GET','/v2/orders/'+encodeURIComponent(candidate.payment.order_id),undefined,{allowNotFound:true});
+     order=linked?.order||null;
+    }
+    if(!collectRefs(candidate.payment,order).length)return {order,payment:candidate.payment,unreferenced:true};
+   }
+  }
+  return {order:null,payment:null};
  }
 
  async function inspectRefunds(payment,sale){
@@ -379,9 +428,9 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   }else{
    found=await recoverByRef(sale);
   }
-  const {order,payment}=found;
+  const {order,payment,unreferenced=false}=found;
   if(!payment)return {...sale,ready:live,awaitingSquare:true};
-  verifyPayment(sale,payment,order,{requireRef:!lookupId});
+  verifyPayment(sale,payment,order,{requireRef:!lookupId&&!unreferenced,allowMissingRef:unreferenced});
   if(!sale.reference&&!sale.square_order_id&&hintId&&payment.created_at){
    const payMs=Date.parse(payment.created_at);
    const createdMs=new Date(sale.created_at).getTime();

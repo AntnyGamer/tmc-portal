@@ -264,23 +264,24 @@ function catalog(fund,square){
  const transfer={};
  for(const key of ['zelle','cashapp']){
   if(!methods.includes(key))continue;
-  const {text,url}=instructions[key]||{text:'',url:''};
-  transfer[key]={text};
-  if(url&&!practice()){
-   transfer[key].qr=paymentQR(new URL(url).href);
-   transfer[key].hasLink=true;
+  const {url}=instructions[key]||{url:''};
+  transfer[key]={text:''};
+  if(!practice()){
+   transfer[key].qr=key==='cashapp'?'/assets/tmc-cashapp-qr.png':'/assets/tmc-zelle-qr.png';
+   transfer[key].hasLink=Boolean(url);
   }
  }
  return {id:fund.id,name:fund.name,version:fund.version,presets,products,methods:methods.filter(key=>key!=='card'||square),instructions:transfer};
 }
 function transferDisplay(fund,sale){
+ if(practice())return null;
  const cfg=fund?.config?.instructions?.[sale.method];
- if(!cfg||practice())return null;
- const url=transferPaymentUrl(sale.method,cfg.url,sale.amount);
+ const url=transferPaymentUrl(sale.method,cfg?.url||'',sale.amount);
+ const qr=sale.method==='cashapp'?'/assets/tmc-cashapp-qr.png':sale.method==='zelle'?'/assets/tmc-zelle-qr.png':(url?paymentQR(url):null);
  return {
-  text:cfg.text||'',
-  url:url||null,
-  qr:url?paymentQR(url):null,
+  text:'',
+  url:sale.method==='cashapp'?(url||null):null,
+  qr,
   amountPrefilled:sale.method==='cashapp'&&!!url&&url.endsWith('/'+(sale.amount/100).toFixed(2)),
   memoSupported:false
  };

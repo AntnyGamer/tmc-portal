@@ -290,10 +290,15 @@
    const icon='<svg class="assignment-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
    return dashboardRow('task',task.title,task.id,recurring?label+' · Recurring':label,'',overdue,icon);
   }).join('');
-  const issues=(dashboard?.attention||[]).map(issue=>issue.event?
-   dashboardRow('events',issue.message,issue.event,'Manage staffing'):
-   '<p class="muted">'+esc(issue.message)+'</p>').join('');
-  cardList($('hubAssignments'),html+issues,overviewLoaded?'You have no open assignments.':'Loading assignments…');
+  cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
+  const orgAlerts=$('hubOrgAlerts'),orgAlertsList=$('hubOrgAlertsList');
+  if(orgAlerts&&orgAlertsList){
+   const issues=(dashboard?.attention||[]).map(issue=>issue.event?
+    dashboardRow('events',issue.message,issue.event,'Manage staffing'):
+    '<div class="hub-dashboard-row hub-org-alert-row"><span>'+esc(issue.message)+'</span></div>').join('');
+   orgAlerts.hidden=!issues;
+   if(issues)orgAlertsList.innerHTML=issues;else orgAlertsList.replaceChildren();
+  }
   nextAssignment=next?.task??null;
   renderDashboardPriority();
   if (!dashboard) return;
@@ -1443,7 +1448,9 @@
    ['Database pool',pool?readings(pool.inUse+' in use',pool.idle+' idle',pool.waiting+' waiting',pool.max+' max'):null]
   ]:[];
   const backup=data.databaseBackup;
-  const integrationRows=Object.entries(data.integrationHealth||{}).map(([name,status])=>[name,{status,detail:data.integrationDetails?.[name]}]);
+  const integrationRows=Object.entries(data.integrationHealth||{})
+   .sort(([a],[b])=>a.localeCompare(b,undefined,{sensitivity:'base'}))
+   .map(([name,status])=>[name,{status,detail:data.integrationDetails?.[name]}]);
   const formatIntegration=({status,detail})=>{
    const counts=detail?readings(Number.isInteger(detail.failed)&&detail.failed>0?detail.failed+' failed':null,Number.isInteger(detail.overdue)&&detail.overdue>0?detail.overdue+' overdue':null):null;
    return integrationBadge(status)+(counts?'<div class="muted">'+esc(counts)+'</div>':'');
@@ -1560,7 +1567,7 @@
     rosterEmailControl('Email options for applicant '+item.name,item.applicationId,item.options)+(unverified?button('application-dismiss','Dismiss unverified application',item.applicationId,'','hub-application-dismiss','remove'):'')+'</div>';
   };
   const applicantList=applicants.length?'<details class="archive-toggle hub-roster-applicants"><summary>Applicants ('+applicants.length+') '+disclosureArrow+'</summary><div class="archive-list">'+applicants.map(applicantRow).join('')+'</div></details>':'';
-  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="roster-options" role="group" aria-label="Roster controls"><label class="roster-option"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16m-4-4 4 4 4-4M17 20V4m-4 4 4-4 4 4"/></svg><span>Sort</span><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select></label><label class="roster-option"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--portal-surface)"/><circle cx="15" cy="17" r="2" fill="var(--portal-surface)"/></svg><span>Filter</span><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></label></div><div class="hub-roster-actions"><p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p>'+(canDo('members')?button('roster-add','+ Person','','','primary'):'')+'</div></div></div>'+
+  return '<div class="hub-roster-toolbar"><div class="hub-roster-search-group"><div class="hub-roster-search"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" name="rosterSearch" aria-label="Search members" placeholder="Search by name or role" autocomplete="off"><button class="search-clear" data-clear-search type="button" aria-label="Clear search" title="Clear search"><svg class="close-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7 7 10 10 M17 7 7 17"/></svg></button></div><div class="roster-options" role="group" aria-label="Roster controls"><label class="roster-option"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16m-4-4 4 4 4-4M17 20V4m-4 4 4-4 4 4"/></svg><span>Sort</span><select name="rosterSort" aria-label="Sort members"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="newest">Date joined (newest)</option><option value="oldest">Date joined (oldest)</option></select></label><label class="roster-option"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--portal-surface)"/><circle cx="15" cy="17" r="2" fill="var(--portal-surface)"/></svg><span>Filter</span><select name="rosterParticipation" aria-label="Filter by participation"><option value="all">All participation</option><option value="remote">Remote</option><option value="in_person">In-person</option><option value="none">Not specified</option></select></label></div><div class="hub-roster-actions">'+(canDo('members')?button('roster-add','+ Person','','','primary'):'')+'<p class="muted" role="status" data-roster-count>'+count+' '+countLabel+(count===1?'':'s')+'</p></div></div></div>'+
    (count?'<div class="hub-roster-list">'+group(rows,'Active members')+group(others,'Other accounts')+'<p class="hub-roster-empty muted portal-empty-state" data-roster-empty hidden>No matching members.</p></div>':empty('No active members.'))+applicantList;
  }
  function applicationFields(item,fields){
@@ -1791,7 +1798,8 @@
   cardRevision++;cardDialog.close();cardContent.replaceChildren();
   recapDialog.close();recapDialog.replaceChildren();dialog.close();taskDialog.close();content.replaceChildren();$('hubAssignmentContent').replaceChildren();
   $('hubAssignmentTitle').textContent='Assignment';$('hubWelcome').textContent='My dashboard';
-  for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates','hubPriorityAction']) $(id).replaceChildren();
+  for (const id of ['hubAssignments','hubEvents','hubVolunteer','hubUpdates','hubPriorityAction','hubOrgAlertsList']) $(id)?.replaceChildren();
+  if($('hubOrgAlerts'))$('hubOrgAlerts').hidden=true;
   extraNotices.replaceChildren();$('hubGettingStarted').classList.add('hidden');
   $('hubDashboardSetupCount').textContent='';
  }
@@ -1962,6 +1970,16 @@
   }
   if (code==='back') return open(value,'',false,view==='opportunities'&&['pending','denied'].includes(data?.item?.review_status));
   if (code==='tasks') return openMyTasks();
+  if (code==='team-tasks') {
+   navigatePortal('tasks');
+   state.view='current';state.overdueOnly=false;state.upcomingOnly=false;
+   state.mineOnly=!(canDo('assignments')||state.admin||state.gateType!=='other');
+   memberAssignmentFilter=null;
+   if($('peopleSearch'))$('peopleSearch').value='';
+   render();
+   $('taskPageTitle')?.focus({preventScroll:true});
+   return;
+  }
   if (code==='announcement' && validId(id)) {
    toggleNotifications(false);
    return window.TMCContent?.focusAnnouncement(id,true);

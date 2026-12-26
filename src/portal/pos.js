@@ -146,6 +146,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    const {rows:[fund]}=await pool.query('SELECT * FROM pos_fundraisers WHERE id=$1',[row.fundraiser]);
    base.transfer=transferDisplay(fund,row);
    base.gmailMode=gmailMode;
+   base.plaidMode=plaidMode;
   }
   if(user&&allowed(user,'fundraisers')){
    base.operator=row.operator_name;base.fee=row.fee;base.reference=row.reference;base.refundId=row.refund_id;
@@ -241,7 +242,8 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   res.json(await decorate(row,req.user));
  });
  app.post('/api/pos/sales/:id/confirm-transfer',...operate,async(req,res)=>{
-  const ref=transferId(req.body?.reference);
+  const rawRef=req.body?.reference;
+  const ref=rawRef!=null&&String(rawRef).trim()?transferId(rawRef):null;
   const row=await write(req,async db=>{
    const sale=await findSale(db,req.params.id,req.user,true);
    check(['zelle','cashapp'].includes(sale.method)&&sale.status==='awaiting_transfer','This transfer is no longer awaiting confirmation.',409);
@@ -251,15 +253,16 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     [sale.id,ref]
    );
    check(updated,'Checkout changed. Reload and check status.',409);
-   await audit(db,updated,req.user,'Payment confirmed manually',`${sale.method} · ${sale.amount} cents · ${ref}`);
+   await audit(db,updated,req.user,'Payment confirmed manually',`${sale.method} · ${sale.amount} cents${ref?' · '+ref:''}`);
    return updated;
   }).catch(uniqueConflict('That confirmation ID has already been recorded.'));
   res.json(await decorate(row,req.user));
  });
  app.post('/api/pos/sales/:id/check',...operate,async(req,res)=>{
   const sale=await findSale(pool,req.params.id,req.user);
-  if(sale.status==='awaiting_transfer'&&gmail){
-   try{await gmail.scan({force:true});}catch{}
+  if(sale.status==='awaiting_transfer'){
+   if(gmail){try{await gmail.scan({force:true});}catch{}}
+   if(sale.method==='zelle'&&plaid){try{await plaid.sync();}catch{}}
    const latest=await findSale(pool,sale.id,req.user);
    return res.json(await decorate(latest,req.user));
   }

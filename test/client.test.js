@@ -5834,10 +5834,10 @@ test('website analytics renders ranked reports, switches geography and exports t
  assert.match(text,/Cities.*fewer than 5.*Ottawa/s);
 });
 
-for(const [method,form,input,min,max] of [
- ['card','posSquareHint','hintId',8,192],['zelle','posConfirmTransfer','reference',3,80]
+for(const [method,form,input,required,min,max] of [
+ ['card','posSquareHint','hintId',true,8,192],['zelle','posConfirmTransfer','reference',false,-1,80]
 ]){
- test('pending '+method+' checkout retains its reference and verification limits',async t=>{
+ test('pending '+method+' checkout hides generated reference memos and enforces verification limits',async t=>{
   const pending={id:'checkout',fundraiser:'fund',title:'Example',method,amount:1250,payment_ref:'TMC-ABCDEFGH',
    ...method==='card'?{provider:'square',status:'pending'}:{status:'awaiting_transfer'}};
   const p=await portal(t,{'GET /api/pos/register':{funds:[{id:'fund'}],pending}},{withPos:true});
@@ -5845,9 +5845,9 @@ for(const [method,form,input,min,max] of [
   p.activate();
   p.w.TMCPos.open('pos');
   await flush();
-  assert.equal(p.$('posPanel').querySelector('.pos-ref code').textContent,pending.payment_ref);
+  assert.equal(p.$('posPanel').querySelector('.pos-ref'),null);
   const field=p.$(form).elements[input];
-  assert.ok(field.required);
+  assert.equal(field.required,required);
   assert.deepEqual([field.minLength,field.maxLength],[min,max]);
   assert.doesNotMatch(p.$('posPanel').textContent,/Next sale/);
  });
