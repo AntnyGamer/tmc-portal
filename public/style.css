@@ -667,7 +667,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 #app[data-page=home] #memberDashboard{display:block;margin:0 0 14px}
 #app[data-page=home] #memberDashboard .dashboard-heading{display:none}
 #app[data-page=home] #hubHome{margin:0;scroll-margin-top:104px}
-#app .hub-home-grid{gap:20px;align-items:start}
+#app .hub-home-grid{gap:20px;align-items:stretch}
 #app .hub-utility{margin:0;padding:0;border:0}
 .home-tools{margin-top:16px;border-block:1px solid var(--portal-line)}
 .home-tools>summary{padding:14px 0;color:var(--portal-accent);font-size:14px;font-weight:600;cursor:pointer}
@@ -1955,6 +1955,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #hubHome .schedule .hub-dashboard-row::before{position:absolute;content:"";width:10px;height:10px;border-radius:50%;background:var(--portal-accent);left:4px;top:12px;box-shadow:0 0 0 3px var(--portal-soft)}
 #hubHome .schedule .hub-dashboard-row:has(+.hub-dashboard-row){background-image:linear-gradient(var(--portal-line),var(--portal-line));background-size:2px 100%;background-repeat:no-repeat;background-position:8px 17px}
 #hubHome .schedule .day-clear{font-size:14px;color:var(--portal-muted);margin:10px 0 6px}
+.daily-deed{border-top:1px solid var(--portal-line);margin-top:12px;padding:16px 0 8px}.daily-deed h3{font-size:15px;margin:0 0 8px}.daily-deed p{font-size:14px;line-height:1.55;margin:0 0 14px}.daily-deed button[aria-pressed=true]{color:var(--portal-accent);background:var(--portal-soft)}
 .schedule summary{font-size:13px;color:var(--portal-accent);cursor:pointer;padding:8px}
 #app #hubHome .hub-panel.next-event{background:#f3f0fb;border-color:#d1c8e2;overflow:hidden}
 #app #hubHome .next-event header{background:#e4def3;border-color:#d5cde5;margin-inline:calc(-1 * var(--section-pad));padding-inline:var(--section-pad)}
