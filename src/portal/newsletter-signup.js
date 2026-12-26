@@ -121,19 +121,12 @@ async function sendVerification(db,key,env,send){
    [item.id,seconds,[400,401,403,422].includes(error.providerStatus)]);
  }
 }
-const {startPollingWorker}=require('../process-utils');
+const {startVerificationWorker}=require('../process-utils');
 function startNewsletterVerification(pool,key,env=process.env,send=sendEmail){
- let cleanedAt=0;
- return startPollingWorker({
-  enabled:newsletterSignupEnabled(env),intervalMs:5000,initialDelayMs:5000,
-  errorLabel:'Newsletter verification worker:',
-  task:async()=>{
-   if(Date.now()-cleanedAt>3600_000){
-    await pool.query("DELETE FROM newsletter_verification WHERE expires_at<NOW()-INTERVAL '1 day'");
-    cleanedAt=Date.now();
-   }
-   await sendVerification(pool,key,env,send);
-  }
+ return startVerificationWorker({
+  enabled:newsletterSignupEnabled(env),errorLabel:'Newsletter verification worker:',
+  cleanup:()=>pool.query("DELETE FROM newsletter_verification WHERE expires_at<NOW()-INTERVAL '1 day'"),
+  deliver:()=>sendVerification(pool,key,env,send)
  });
 }
 

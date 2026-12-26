@@ -20,7 +20,7 @@ const MULTIPART_BYTES=5*1024*1024;
 const UPLOAD_CHUNK_BYTES=4*1024*1024;
 const MAX_THUMBNAIL_BYTES=2*1024*1024;
 const MAX_ORIGINAL_THUMBNAIL_BYTES=25*1024*1024;
-const PNG_MAGIC=Buffer.from('89504e470d0a1a0a','hex');
+const {imageSignature}=require('./media-sniff');
 let localPdfThumbnailRunning=false;
 const PREVIEW_TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','text/csv']);
 const MIME_BY_EXT=Object.freeze({
@@ -154,16 +154,35 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
    (data.nextPageToken!=null&&typeof data.nextPageToken!=='string'))
    throw failure(message);
  }
+ const resourceQuery=id=>`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`;
+ async function listDriveFiles({q,fields,pageSize=100,orderBy},pageToken,kind='resource'){
+  const {data}=await request({method:'GET',url:API,params:{
+   q,fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize,supportsAllDrives:true,
+   ...(orderBy?{orderBy}:{}),...(pageToken?{pageToken}:{})
+  }});
+  // Never treat an incomplete snapshot as an empty folder.
+  validateResourceListing(data,'Google Drive returned an incomplete '+kind+' listing.');
+  return data;
+ }
+ async function* drivePages(query,{kind='resource',beforePage}={}){
+  const tokens=new Set();
+  let token;
+  do{
+   beforePage?.();
+   const data=await listDriveFiles(query,token,kind);
+   yield data.files;
+   token=data.nextPageToken;
+   if(tokens.has(token))throw failure('Google Drive returned repeated '+kind+' pages.');
+   if(token)tokens.add(token);
+  }while(token);
+ }
  async function browse(id=folderId,{pageToken}={}){
   if(pageToken!==undefined&&(typeof pageToken!=='string'||!pageToken||pageToken.length>8192||/[\u0000-\u0020\u007f]/.test(pageToken)))
    throw failure('Invalid resource page. Refresh the folder and try again.',400);
   const path=await folderPath(id);
   const parent=path[path.length-1].id;
-  const {data}=await request({method:'GET',url:API,params:{
-   q:`'${parent}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail,parents,trashed)',
-   pageSize:100,orderBy:'name',supportsAllDrives:true,...(pageToken?{pageToken}:{})
-  }});
-  validateResourceListing(data);
+  const data=await listDriveFiles({q:resourceQuery(parent),orderBy:'name',
+   fields:'id,name,mimeType,size,modifiedTime,createdTime,hasThumbnail,parents,trashed'},pageToken);
   const files=[];
   for(const file of data.files){
    // Do not trust an opaque pagination token or provider listing to enforce the folder boundary.
@@ -181,19 +200,12 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const queue=[{id:folderId,depth:0}];
   let pages=0;
   async function scanFolder({id,depth}){
-   let pageToken=null;
-   const tokens=new Set();
-   do{
+   const query={q:resourceQuery(id),fields:'id,name,mimeType,parents',pageSize:1000};
+   function beforePage(){
     if(++pages>2000)throw failure('Resource count exceeds the safe scan limit.');
-    const {data}=await request({method:'GET',url:API,params:{
-     q:`'${id}' in parents and trashed = false and not name contains '${PREVIEW_ASSET_PREFIX}'`,
-     fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,parents)',
-     pageSize:1000,supportsAllDrives:true,...(pageToken?{pageToken}:{})
-    }});
-    // A malformed successful response is not an empty folder: applying an
-    // incomplete snapshot could incorrectly remove every tracked resource.
-    validateResourceListing(data);
-    for(const file of data.files){
+   }
+   for await(const batch of drivePages(query,{beforePage})){
+    for(const file of batch){
      if(!file||typeof file!=='object'||!validId(file.id)||typeof file.name!=='string'||
       typeof file.mimeType!=='string'||!Array.isArray(file.parents))
       throw failure('Google Drive returned an incomplete resource listing.');
@@ -204,12 +216,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
       visited.add(file.id);queue.push({id:file.id,depth:depth+1});
      }else if(!files.has(file.id))files.set(file.id,{id:file.id});
     }
-    pageToken=data.nextPageToken||null;
-    if(pageToken){
-     if(tokens.has(pageToken))throw failure('Google Drive returned repeated resource pages.');
-     tokens.add(pageToken);
-    }
-   }while(pageToken);
+   }
   }
   const active=new Map();
   while(queue.length||active.size){
@@ -254,16 +261,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const types=extensions.map(ext=>ext==='mp4'?'video/mp4':'image/jpeg');
   const filters=names.map((name,i)=>"name = '"+name+"' and mimeType = '"+types[i]+"'");
   const condition=filters.length===1?filters[0]:'(('+filters.join(') or (')+'))';
-  const tokens=new Set();
-  let pageToken;
-  for(let page=0;page<20;page++){
-   const {data}=await request({method:'GET',url:API,params:{
-    q:`'${parent}' in parents and trashed = false and ${condition}`,
-    fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,parents,size)',pageSize:100,supportsAllDrives:true,
-    ...(pageToken?{pageToken}:{})
-   }});
-   validateResourceListing(data,'Google Drive returned an incomplete preview listing.');
-   for(const file of data.files){
+  const query={q:`'${parent}' in parents and trashed = false and ${condition}`,fields:'id,name,mimeType,parents,size'};
+  let pages=0;
+  function beforePage(){
+   if(++pages>20)throw failure('Google Drive preview listing exceeds the safe scan limit.');
+  }
+  for await(const batch of drivePages(query,{kind:'preview',beforePage})){
+   for(const file of batch){
     const index=names.indexOf(file?.name);
     if(index<0||found[index]||file.mimeType!==types[index]||
      file.parents?.length!==1||file.parents[0]!==parent||!validId(file.id))continue;
@@ -271,12 +275,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(!Number.isFinite(size)||size<=0)continue;
     found[index]=safeFile(file);
    }
-   pageToken=data.nextPageToken||null;
-   if(!pageToken||found.every(Boolean))return found;
-   if(tokens.has(pageToken))throw failure('Google Drive returned repeated preview pages.');
-   tokens.add(pageToken);
+   if(found.every(Boolean))break;
   }
-  throw failure('Google Drive preview listing exceeds the safe scan limit.');
+  return found;
  }
  async function videoSourceInfo(id){
   const source=await checkedMetadata(id,',md5Checksum,videoMediaMetadata(durationMillis)');
@@ -367,16 +368,13 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  // Recovery after an interrupted browser/device/server session. Only exact
  // reserved preview names under this Drive's configured folder are deleted.
  async function purgeStaleVideoAssets(isActive,scope,olderThan){
-  let token,checked=0,deleted=0;
-  do{
-   const {data}=await request({method:'GET',url:API,params:{
-    // Google Drive can filter by creation date. Avoid downloading pages of
-    // recent previews that local checks would discard as too young anyway.
-    q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false and createdTime < '${new Date(olderThan).toISOString()}'`,
-    fields:'nextPageToken,files(id,name,parents,createdTime,mimeType)',
-    pageSize:100,supportsAllDrives:true,...(token?{pageToken:token}:{})
-   }});
-   for(const file of data.files||[]){
+  let checked=0,deleted=0;
+  const query={
+   q:`name contains '${PREVIEW_ASSET_PREFIX}' and trashed = false and createdTime < '${new Date(olderThan).toISOString()}'`,
+   fields:'id,name,parents,createdTime,mimeType'
+  };
+  for await(const batch of drivePages(query,{kind:'preview'})){
+   for(const file of batch){
     const marker=previewAssetSource(file.name);
     if(!marker||file.mimeType!==(marker.extension==='mp4'?'video/mp4':'image/jpeg')||
      !validId(file.id)||!Array.isArray(file.parents)||file.parents.length!==1||
@@ -387,8 +385,8 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      params:{supportsAllDrives:true}});
     deleted++;
    }
-   checked++;token=data.nextPageToken||null;
-  }while(token&&checked<20);
+   if(++checked>=20)break;
+  }
   return deleted;
  }
  async function videoForTicket(id,mode){
@@ -403,11 +401,12 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   await folderPath(file.parents[0]);
   return safeFile(file);
  }
+ const cacheKey=(kind,meta)=>meta.version?folderId+':'+kind+':'+meta.id+':'+meta.version:null;
  async function thumbnail(id){
   // Never expose Drive thumbnailLink to the browser. It is short-lived and
   // may grant access to a private file; proxy only verified Google URLs.
   const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
-  const key=meta.version?folderId+':thumbnail:'+id+':'+meta.version:null;
+  const key=cacheKey('thumbnail',meta);
   const loader=()=>loadThumbnail(meta);
   return previewCache?previewCache.load(key,loader,{thumbnail:meta.mimeType!=='application/pdf'}):loader();
  }
@@ -425,7 +424,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
     if(localPdfThumbnailRunning)throw failure('Thumbnail is unavailable.',404);
     localPdfThumbnailRunning=true;
     try{
-     const file=safeFile(meta),key=meta.version?folderId+':preview:'+id+':'+meta.version:null;
+     const file=safeFile(meta),key=cacheKey('preview',meta);
      const pdf=previewCache?await previewCache.load(key,()=>loadDownload(file,true),{background:warm}):await loadDownload(file,true);
      const chunks=[];let length=0;
      for await(const chunk of addAbortSignal(AbortSignal.timeout(30_000),pdf.stream)){
@@ -486,9 +485,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
      const count=Math.min(bytes.length,signature.length-length);
      bytes.copy(signature,length,0,count);length+=count;
     }
-    const format=signature.subarray(0,8).equals(PNG_MAGIC)?'image/png':
-     signature[0]===0xff&&signature[1]===0xd8&&signature[2]===0xff?'image/jpeg':
-     signature.toString('ascii',0,4)==='RIFF'&&signature.toString('ascii',8,12)==='WEBP'?'image/webp':null;
+    const format=imageSignature(signature);
     if(format!==meta.mimeType)throw failure('Thumbnail is unavailable.',404);
     const verified=Readable.from((async function*(){
      try{
@@ -535,7 +532,7 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
  async function download(id,{preview=false}={}){
   const meta=await checkedMetadata(id,preview&&previewCache?',version':'');
   const file=safeFile(meta);
-  const key=preview&&meta.version&&(NATIVE_TYPES.has(file.mimeType)||smallPdf(file))?folderId+':preview:'+id+':'+meta.version:null;
+  const key=preview&&meta.version&&(NATIVE_TYPES.has(file.mimeType)||smallPdf(file))?cacheKey('preview',meta):null;
   const loader=()=>loadDownload(file,preview);
   return previewCache&&key?previewCache.load(key,loader):loader();
  }
@@ -560,9 +557,9 @@ function createResourceDrive({credentialJson,folderId=DEFAULT_FOLDER,request:pro
   const meta=await checkedMetadata(id,',thumbnailLink,md5Checksum,version');
   if(!meta.version||meta.mimeType===FOLDER_MIME)return;
   if(NATIVE_TYPES.has(meta.mimeType)||smallPdf(meta))
-   await previewCache.load(folderId+':preview:'+id+':'+meta.version,()=>loadDownload(safeFile(meta),true),{warm:true});
+   await previewCache.load(cacheKey('preview',meta),()=>loadDownload(safeFile(meta),true),{warm:true});
   if(meta.hasThumbnail||meta.thumbnailLink||(videoPoster&&canRenderPoster(meta))||(pdfThumbnail&&smallPdf(meta))||['image/jpeg','image/png','image/webp'].includes(meta.mimeType))
-   await previewCache.load(folderId+':thumbnail:'+id+':'+meta.version,()=>loadThumbnail(meta,{warm:true}),{thumbnail:meta.mimeType!=='application/pdf',warm:true});
+   await previewCache.load(cacheKey('thumbnail',meta),()=>loadThumbnail(meta,{warm:true}),{thumbnail:meta.mimeType!=='application/pdf',warm:true});
  }
  async function upload({name,filePath,folder=folderId,videoOnly=false,maxBytes=MEMBER_UPLOAD_BYTES,signal}){
   const metadata=resourceUploadMetadata(name,videoOnly);

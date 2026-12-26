@@ -46,6 +46,26 @@ function registerBotIntegrations(app,{getPool,session,requireMember,requireAdmin
 }
 function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
  // Fixed internal identifiers only; never interpolate caller input.
+ const schema=`
+ CREATE TABLE IF NOT EXISTS ${linksTable} (
+  person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  ${scopeColumn} TEXT NOT NULL,
+  sender_key TEXT NOT NULL,
+  credential_version INTEGER NOT NULL,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(${scopeColumn},sender_key)
+ );
+ CREATE TABLE IF NOT EXISTS ${challengesTable} (
+  digest TEXT PRIMARY KEY,
+  person_id BIGINT NOT NULL UNIQUE REFERENCES people(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  credential_version INTEGER NOT NULL,
+  ${scopeColumn} TEXT NOT NULL,
+  sender_key TEXT,
+  sender_hint TEXT,
+  expires_at TIMESTAMPTZ NOT NULL
+ );
+`;
  async function linkedPerson(db,scopeValue,senderKey){
   if(!senderKey)return null;
   return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND p.is_active AND p.password_hash IS NOT NULL AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
@@ -114,7 +134,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
    res.json({available:!!ctx,...extras,linked:false,linking:null});
   });
  }
- return {linkedPerson,unlinkSender,linkChallenge,registerAccountRoutes};
+ return {schema,linkedPerson,unlinkSender,linkChallenge,registerAccountRoutes};
 }
 const commandDescriptions={
  link:'Connect your TMC account',unlink:'Disconnect your TMC account',profile:'View your membership information',

@@ -4,7 +4,7 @@ const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {isPreview}=require('./deployment-env');
 const {csvField}=require('./subscriber-management');
-const {generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
+const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
 
@@ -222,24 +222,18 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
  });
  app.post('/api/pos/sales/:id/confirm-transfer',...operate,async(req,res)=>{
   const ref=transferId(req.body?.reference);
-  let row;
-  try{
-   row=await write(req,async db=>{
-    const sale=await findSale(db,req.params.id,req.user,true);
-    check(['zelle','cashapp'].includes(sale.method)&&sale.status==='awaiting_transfer','This transfer is no longer awaiting confirmation.',409);
-    const {rows:[updated]}=await db.query(
-     `UPDATE pos_sales SET status='paid',verification='manual',paid_at=now(),reference=$2,revision=revision+1
-      WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
-     [sale.id,ref]
-    );
-    check(updated,'Checkout changed. Reload and check status.',409);
-    await audit(db,updated,req.user,'Payment confirmed manually',`${sale.method} · ${sale.amount} cents · ${ref}`);
-    return updated;
-   });
-  }catch(error){
-   if(error.code==='23505'&&error.constraint==='pos_reference')check(false,'That confirmation ID has already been recorded.',409);
-   throw error;
-  }
+  const row=await write(req,async db=>{
+   const sale=await findSale(db,req.params.id,req.user,true);
+   check(['zelle','cashapp'].includes(sale.method)&&sale.status==='awaiting_transfer','This transfer is no longer awaiting confirmation.',409);
+   const {rows:[updated]}=await db.query(
+    `UPDATE pos_sales SET status='paid',verification='manual',paid_at=now(),reference=$2,revision=revision+1
+     WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
+    [sale.id,ref]
+   );
+   check(updated,'Checkout changed. Reload and check status.',409);
+   await audit(db,updated,req.user,'Payment confirmed manually',`${sale.method} · ${sale.amount} cents · ${ref}`);
+   return updated;
+  }).catch(uniqueConflict('That confirmation ID has already been recorded.'));
   res.json(await decorate(row,req.user));
  });
  app.post('/api/pos/sales/:id/check',...operate,async(req,res)=>{
@@ -271,12 +265,8 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   res.json(await decorate(row,req.user));
  });
  app.post('/api/pos/adjust',...operate,async(req,res)=>{
-  let row;
-  try{row=await write(req,db=>adjust(db,req.user,req.body??{},card));}
-  catch(error){
-   if(error.code==='23505'&&error.constraint==='pos_transfer_refund')check(false,'That refund reference has already been recorded.',409);
-   throw error;
-  }
+  let row=await write(req,db=>adjust(db,req.user,req.body??{},card))
+   .catch(uniqueConflict('That refund reference has already been recorded.','pos_transfer_refund'));
   if(row.method==='card'&&row.provider==='square'&&req.body.action==='refund')row=await squareRequest(()=>card().refund(row));
   if(row.method==='card'&&row.provider==='square'&&req.body.action==='void'&&row.status==='pending')row=await squareRequest(()=>card().cancel(row));
   res.json(await decorate(row,req.user));
@@ -298,21 +288,20 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig}){
   try{res.json(await gmail.scan({force:true}));}
   catch{check(false,'Could not read Gmail transfer notifications. Check the Google authorization.',503);}
  });
+ function transferEventId(req){
+  const value=Number(req.params.eventId);
+  check(Number.isSafeInteger(value)&&value>0,'Invalid event ID.');
+  return value;
+ }
  app.post('/api/pos/transfer-events/:eventId/match',...manage,async(req,res)=>{
-  const eventId=Number(req.params.eventId);
-  check(Number.isSafeInteger(eventId)&&eventId>0,'Invalid event ID.');
+  const eventId=transferEventId(req);
   const saleId=id(req.body?.saleId),reason=field(req.body?.reason??'Matched from transfer notification',300);
-  let updated;
-  try{updated=await write(req,db=>manualMatchEvent(db,req.user,eventId,saleId,reason));}
-  catch(error){
-   if(error.code==='23505'&&error.constraint==='pos_reference')check(false,'That transaction ID is already recorded on another sale.',409);
-   throw error;
-  }
+  const updated=await write(req,db=>manualMatchEvent(db,req.user,eventId,saleId,reason))
+   .catch(uniqueConflict('That transaction ID is already recorded on another sale.'));
   res.json(await decorate(updated,req.user));
  });
  app.post('/api/pos/transfer-events/:eventId/dismiss',...manage,async(req,res)=>{
-  const eventId=Number(req.params.eventId);
-  check(Number.isSafeInteger(eventId)&&eventId>0,'Invalid event ID.');
+  const eventId=transferEventId(req);
   const reason=field(req.body?.reason,300);
   const event=await write(req,db=>dismissEvent(db,req.user,eventId,reason));
   res.json({event});

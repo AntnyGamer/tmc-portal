@@ -4,7 +4,9 @@ const crypto=require('node:crypto');
 const {schema:NEWSLETTER_CONSENT_SCHEMA,recordApplicationConsent}=require('./newsletter-consent');
 const {productionMain,isPreview}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
-const {problem,field,isoDate}=require('./member-hub-common');
+const {UUID,problem,field,isoDate}=require('./member-hub-common');
+const {safeEqualText}=require('../process-utils');
+const {verifyTurnstile}=require('./turnstile');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
 
 const APPLY='/api/public/membership-application';
@@ -12,7 +14,6 @@ const CONFIRM='/membership-application/verify';
 const TERMS='2026-11-28-v8';
 const PRIVACY_POLICY='2026-11-28';
 const ORIGINS=new Set(['https://www.themoralcoalition.org','https://themoralcoalition.org']);
-const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE_SIZE=10;
 const schema=`
  CREATE TABLE IF NOT EXISTS membership_applications (
@@ -146,7 +147,7 @@ async function verifyApplication(pool,key,token,{includeOutcome=false}={}){
  return withTransaction(pool,async db=>{
   const {rows:[item]}=await db.query(`SELECT id,email,submitted_at,status,details,verify_expires_at,verify_expires_at>NOW() AS current
    FROM membership_applications WHERE id=$1 FOR UPDATE`,[token.slice(0,36)]);
-  if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!crypto.timingSafeEqual(Buffer.from(token),Buffer.from(verificationToken(key,item.id,item.verify_expires_at))))return false;
+  if(!item?.current||!['unverified','pending','approved'].includes(item.status)||!safeEqualText(token,verificationToken(key,item.id,item.verify_expires_at)))return false;
   const completed=item.status==='unverified';
   let subscribed=false;
   if(completed){
@@ -283,16 +284,9 @@ async function decidePortalApplication({id,body,user,key,adminWrite,recordActivi
 
 async function verifyCaptcha(token,secret,origin,request=fetch){
  if(typeof token!=='string'||!token||token.length>2048)throw problem('Complete the security check.');
- let result;
- try{
-  const response=await request('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
-   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret,response:token}),
-   signal:AbortSignal.timeout(6000),redirect:'error'
-  });
-  if(!response.ok)throw Error('Turnstile unavailable');
-  result=await response.json();
- }catch{throw problem('The security check is temporarily unavailable. Please try again.',503);}
- if(!result.success||result.action!=='membership_apply'||result.hostname!==new URL(origin).hostname)
+ const valid=await verifyTurnstile(request,token,secret,origin,'membership_apply',6000);
+ if(valid===null)throw problem('The security check is temporarily unavailable. Please try again.',503);
+ if(!valid)
   throw problem('Complete a new security check and try again.');
 }
 

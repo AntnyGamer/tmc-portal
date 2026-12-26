@@ -210,6 +210,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   const digest=hash(state);
   const pending=await getPool().query('SELECT 1 FROM discord_oauth_states WHERE digest=$1 AND session_id=$2 AND expires_at>NOW()',[digest,req.user.sid]);
   if(!pending.rows.length)throw problem('Your Discord connection request expired. Please try connecting again.');
+  const clearState=()=>getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
   let user,member;
   try{
    const tokenResponse=await fetcher(apiOrigin+'/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:config.application,client_secret:config.secret,grant_type:'authorization_code',code,redirect_uri:redirect}),redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -221,11 +222,11 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
    member=await request(guild+'/members/'+user.id,{missingCode:10007});
   }catch(error){
    console.error('Discord authorization failed:',error.status||error.name,error.discordCode||'');
-   await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
+   await clearState();
    throw problem('I couldn\'t verify your Discord account right now. Please try connecting again.',503);
   }
   if(!member||!Array.isArray(member.roles)||member.pending||user.bot||member.user?.bot||member.user&&member.user.id!==user.id){
-   await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
+   await clearState();
    throw problem('Please join the official TMC Discord server and complete its membership screening before connecting your account.',403);
   }
   try{
@@ -237,7 +238,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
     await db.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[user.id,person.id]);
    });
   }catch(error){
-   await getPool().query('DELETE FROM discord_oauth_states WHERE digest=$1 AND session_id=$2',[digest,req.user.sid]);
+   await clearState();
    if(error.code==='23505')throw problem('An account is already connected or being disconnected. Try again once it has been disconnected.',409);
    throw error;
   }

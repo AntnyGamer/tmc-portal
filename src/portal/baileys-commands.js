@@ -3,32 +3,14 @@ const {createHmac}=require('node:crypto');
 const {problem}=require('./member-hub-common');
 const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,sharedCommand,platformCommands,enabledCommands,createPhoneBotLinks}=require('./bot-commands');
 
-const schema=`
- CREATE TABLE IF NOT EXISTS baileys_links (
-  person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
-  account_key TEXT NOT NULL,
-  sender_key TEXT NOT NULL,
-  credential_version INTEGER NOT NULL,
-  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(account_key,sender_key)
- );
- CREATE TABLE IF NOT EXISTS baileys_link_challenges (
-  digest TEXT PRIMARY KEY,
-  person_id BIGINT NOT NULL UNIQUE REFERENCES people(id) ON DELETE CASCADE,
-  session_id TEXT NOT NULL,
-  credential_version INTEGER NOT NULL,
-  account_key TEXT NOT NULL,
-  sender_key TEXT,
-  sender_hint TEXT,
-  expires_at TIMESTAMPTZ NOT NULL
- );
+const links=createPhoneBotLinks({linksTable:'baileys_links',challengesTable:'baileys_link_challenges',scopeColumn:'account_key'});
+const schema=links.schema+`
  CREATE TABLE IF NOT EXISTS baileys_inbound (
   digest TEXT PRIMARY KEY,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
 `;
 const supportedNames=platformCommands('whatsapp');
-const links=createPhoneBotLinks({linksTable:'baileys_links',challengesTable:'baileys_link_challenges',scopeColumn:'account_key'});
 const freshMs=120000;
 const groupId=value=>typeof value==='string'&&/^[1-9]\d{4,24}(?:-\d{1,20})?@g\.us$/.test(value);
 function userJid(value){

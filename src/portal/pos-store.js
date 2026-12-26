@@ -4,7 +4,9 @@ const {httpError}=require('../http-error');
 const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
 const {isPreview}=require('./deployment-env');
-const qrCode=require('qrcode-generator');
+const {makeQR}=require('./qr');
+const WINDOW_BEFORE_MS=2*60_000;
+const WINDOW_AFTER_MS=24*60*60_000;
 
 // Keep immutable sale snapshots even if an account or a product later disappears.
 // The ledger is authoritative; the donation sheet is a separate projection.
@@ -201,10 +203,14 @@ function configuration(body){
 const canSell=(user,fund)=>fund.active&&(allowed(user,'fundraisers')||allowed(user,'register')&&
  (!fund.config.operators.length||fund.config.operators.includes(user.personId)));
 function paymentQR(value){
- const qr=qrCode(0,'M');
- qr.addData(value,'Byte');
- qr.make();
- return qr.createDataURL(7);
+ return makeQR(value).createDataURL(7);
+}
+
+function uniqueConflict(message,constraint='pos_reference'){
+ return error=>{
+  if(error.code==='23505'&&error.constraint===constraint)check(false,message,409);
+  throw error;
+ };
 }
 function catalog(fund,square){
  const {presets,products,methods,instructions}=fund.config;
@@ -307,7 +313,7 @@ async function checkout(db,user,body,square){
  return sale;
 }
 module.exports={
- generalId,CARD_MIN_CENTS,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
+ generalId,CARD_MIN_CENTS,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,uniqueConflict,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
  transferPaymentUrl,transferTargets,configuration,canSell,catalog,transferDisplay,
  paymentQR,audit,findSale,receipt,checkout
 };

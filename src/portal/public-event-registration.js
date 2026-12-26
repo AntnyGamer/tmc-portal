@@ -5,7 +5,8 @@ const {createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
-const {publicCalendarFeed,problem,requiredId,field,requireManager,transaction,zonedInstant}=require('./member-hub-common');
+const {UUID:uuid,publicCalendarFeed,problem,requiredId,field,requireManager,transaction,zonedInstant}=require('./member-hub-common');
+const {verifyTurnstile}=require('./turnstile');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {escapeHtml:e,renderEmail}=require('../notifications/email-template');
 const {csvField}=require('./subscriber-management');
@@ -22,7 +23,6 @@ const schema=`
  );
  CREATE INDEX IF NOT EXISTS hub_event_guests_active ON hub_event_guest(item_id,status) WHERE status IN ('pending','going');
 `;
-const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const token=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([a-f0-9]{64})$/;
 const publicEvent="kind='event' AND published AND audience='all' AND review_status='approved' AND archived_at IS NULL";
 const registrationOpen=event=>event.starts_at>new Date()&&
@@ -231,16 +231,8 @@ function registerGuestRoutes(app,{pool,key,throttle,restrictOrigin,env,fetcher,p
   if(!event||!registrationOpen(event))return res.sendStatus(404);
   const email=emailAddress(req.body.email),name=field(req.body.name,'your name',100,true),captcha=req.body['cf-turnstile-response'];
   if(!email||req.body.website||/[\x00-\x1f]/.test(name)||typeof captcha!=='string'||!captcha||captcha.length>2048)throw problem('Complete the required fields and the security check.');
-  let answer;
-  try{
-   const response=await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:env.TMC_EVENT_TURNSTILE_SECRET,response:captcha}),
-    redirect:'error',signal:AbortSignal.timeout(5000)
-   });
-   if(response.ok)answer=await response.json();
-   else await response.body?.cancel();
-  }catch{}
-  if(!answer?.success||answer.action!=='event_rsvp'||answer.hostname!==new URL(publicPortalOrigin()).hostname)throw problem('Complete a fresh security check.');
+  if(!await verifyTurnstile(fetcher,captcha,env.TMC_EVENT_TURNSTILE_SECRET,publicPortalOrigin(),'event_rsvp',5000))
+   throw problem('Complete a fresh security check.');
   await pool.query(`INSERT INTO hub_event_guest(id,item_id,email,name,status)
    SELECT $1,a.id,$3,$4,'pending' FROM hub_activities a WHERE a.id=$2 AND ${publicEvent}
     AND LEAST(starts_at,COALESCE(registration_deadline,starts_at))>NOW()
@@ -325,19 +317,12 @@ async function eventRegistrationDelivery(db,key,env,send){
   [item.id,claim,Math.max(60*2**item.attempts,error.retryAfter??0),[400,401,403,422].includes(error.providerStatus)]);
  }
 }
-const {startPollingWorker}=require('../process-utils');
+const {startVerificationWorker}=require('../process-utils');
 function startPublicEventDelivery(pool,key,env=process.env,send=sendEmail){
- let cleanedAt=0;
- return startPollingWorker({
-  enabled:canRegister(env),intervalMs:5000,initialDelayMs:5000,
-  errorLabel:'Event registration worker:',
-  task:async()=>{
-   if(Date.now()-cleanedAt>3600_000){
-    await pool.query("DELETE FROM hub_event_guest WHERE status='pending' AND expires_at<NOW()-INTERVAL '1 day'");
-    cleanedAt=Date.now();
-   }
-   await eventRegistrationDelivery(pool,key,env,send);
-  }
+ return startVerificationWorker({
+  enabled:canRegister(env),errorLabel:'Event registration worker:',
+  cleanup:()=>pool.query("DELETE FROM hub_event_guest WHERE status='pending' AND expires_at<NOW()-INTERVAL '1 day'"),
+  deliver:()=>eventRegistrationDelivery(pool,key,env,send)
  });
 }
 

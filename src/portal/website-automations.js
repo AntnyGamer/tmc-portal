@@ -1,4 +1,6 @@
 'use strict';
+const {readEditor}=require('./editor-client');
+const {UUID_INSENSITIVE:validId}=require('./member-hub-common');
 const {httpError:bad}=require('../http-error');
 const builtins=require('./builtin-automations');
 
@@ -51,7 +53,6 @@ const bounded=(value,min,max)=>{
  const length=value.trim().length;
  return length>=min&&length<=max;
 };
-const validId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const emailAllowed=env=>productionMain(env)&&env.TMC_AUTOMATION_EMAIL_ENABLED==='true'&&Boolean(env.RESEND_API_KEY&&env.EMAIL_FROM);
 const stopPending=(db,id)=>db.query(`UPDATE website_automation_job
  SET state=CASE WHEN first_attempt IS NULL THEN 'skipped' ELSE 'attention' END,finished_at=NOW()
@@ -125,9 +126,7 @@ async function queueRule(db,rule,source,parameters=[]){
 
 async function websiteSignals(env,fetcher){
  if(!env.TMC_WEBSITE_EDITOR_KEY||env.TMC_WEBSITE_EDITOR_KEY.length<32)return [];
- const response=await fetcher('http://127.0.0.1:4174/_manage/automation-events',{
-  headers:{Authorization:'Bearer '+env.TMC_WEBSITE_EDITOR_KEY,'X-TMC-Actor':'0'},redirect:'error',signal:AbortSignal.timeout(4500)
- });
+ const response=await readEditor(fetcher,env,'automation-events',4500);
  if(!response.ok){await response.body?.cancel();return [];}
  const result=await response.json();
  return Array.isArray(result)?result.slice(0,500).filter(item=>websiteEvents.includes(item.event)&&

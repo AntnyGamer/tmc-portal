@@ -28,6 +28,20 @@ function startPollingWorker({intervalMs,initialDelayMs=0,task,errorLabel,enabled
  return ()=>{stopped=true;clearTimeout(timer);};
 }
 
+function startVerificationWorker({enabled,errorLabel,cleanup,deliver}){
+ let cleanedAt=0;
+ return startPollingWorker({
+  enabled,errorLabel,intervalMs:5000,initialDelayMs:5000,
+  task:async()=>{
+   if(Date.now()-cleanedAt>3600_000){
+    await cleanup();
+    cleanedAt=Date.now();
+   }
+   await deliver();
+  }
+ });
+}
+
 function executable(name){
  return (process.env.PATH||'').split(delimiter).some(dir=>{
   if(!isAbsolute(dir))return false;
@@ -70,4 +84,4 @@ async function reapPidDirectories({base=tmpdir(),pattern,isAlive=processAlive,re
   await rm(dir,{recursive:true,force:true}).catch(error=>console.error(errorLabel,error.code||error.name));
  }
 }
-module.exports={safeEqualText,startPollingWorker,executable,processAlive,collectStdout,collectJpeg,reapPidDirectories};
+module.exports={safeEqualText,startPollingWorker,startVerificationWorker,executable,processAlive,collectStdout,collectJpeg,reapPidDirectories};

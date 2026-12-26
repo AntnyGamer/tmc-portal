@@ -3,6 +3,8 @@ const {httpError:problem}=require('../http-error');
 const {allowed}=require('./permissions');
 const {withTransaction}=require('../data/transaction');
 
+const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const UUID_INSENSITIVE=new RegExp(UUID.source,'i');
 const PUBLIC_CALENDAR_PATH = '/tmc-events.ics';
 const publicCalendarFeed = () => (process.env.TMC_PUBLIC_CALENDAR ?? 'true') === 'true' ? PUBLIC_CALENDAR_PATH : null;
 
@@ -106,5 +108,5 @@ function zonedInstant(value, zone, occurrence = 'earlier', optional = false) {
  return new Date(occurrence === 'later' ? matches.at(-1) : matches[0]);
 }
 
-module.exports = {problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
+module.exports = {UUID, UUID_INSENSITIVE, problem, requiredId, field, choice, amount, webUrl, canManage, requireManager, transaction, isoDate, zonedInstant,
  publicCalendarFeed, PUBLIC_CALENDAR_PATH, managerRoles};

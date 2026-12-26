@@ -1,7 +1,8 @@
 'use strict';
 const {allowed}=require('./permissions');
 const crypto = require('node:crypto');
-const qrcode = require('qrcode-generator');
+const {makeQR}=require('./qr');
+const {safeEqualText}=require('../process-utils');
 const {problem, requiredId, field, choice, amount, canManage, requireManager, transaction, webUrl, isoDate} = require('./member-hub-common');
 
 const schema = `
@@ -93,9 +94,7 @@ function referralQR(link) {
  // QR byte mode at level M supports up to 2331 bytes. Keep sharing available
  // even if an unusually long configured application URL cannot be encoded.
  if(Buffer.byteLength(link)>2331)return null;
- const qr=qrcode(0,'M');
- qr.addData(link,'Byte');
- qr.make();
+ const qr=makeQR(link);
  const size=qr.getModuleCount();
  return Array.from({length:size},(_,row)=>Array.from({length:size},(_,col)=>qr.isDark(row,col)?'1':'0').join(''));
 }
@@ -130,7 +129,7 @@ function verifyCard(key, token, now = Date.now()) {
  if (!shortCodePattern.test(id || '') || !/^\d{1,10}$/.test(version || '') || !/^\d{1,8}$/.test(expiration || '') ||
   Number(expiration) <= Math.floor(now / 86400000) || !/^[\w-]{43}$/.test(signature || '') || extra.length) return null;
  const expected = cardSignature(key, [id,version,expiration].join('.'));
- if (!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(signature))) return null;
+ if (!safeEqualText(expected,signature)) return null;
  return {id, version:Number(version)};
 }
 

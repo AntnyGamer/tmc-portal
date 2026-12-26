@@ -2,12 +2,10 @@
 const {createHash}=require('node:crypto');
 const {createGoogleOwnerClient,OWNER_EMAIL,parseAuthorizedUser}=require('../data/google-auth');
 const {withTransaction}=require('../data/transaction');
-const {check,audit,extractPaymentRefs,transferTargets}=require('./pos-store');
+const {WINDOW_BEFORE_MS,WINDOW_AFTER_MS,check,audit,extractPaymentRefs,transferTargets}=require('./pos-store');
 
 const GMAIL_BASE='https://gmail.googleapis.com/gmail/v1/users/me';
 const MAX_BODY_BYTES=200*1024;
-const WINDOW_BEFORE_MS=2*60_000;
-const WINDOW_AFTER_MS=24*60*60_000;
 
 // Verified from genuine incoming notification emails in themoralcoalition@gmail.com:
 // - Cash App currently sends from cash@square.com and states future notifications will move to noreply@notifications.cash.app.
@@ -332,6 +330,58 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   return true;
  }
 
+ async function matchTransfer(db,event,paymentRef){
+  const conflict=matchReason=>({matchState:'conflict',matchReason});
+  const unmatched=matchReason=>({matchState:'unmatched',matchReason});
+  if(!event.authOk)return conflict(event.authReason||'Email failed authentication');
+  if(event.parseIssue||!event.amount)return unmatched(event.parseIssue||'Could not confirm a single payment amount');
+  const emails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
+  if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');
+  if(event.refs.length>1)return conflict('Multiple checkout references found in email');
+  if(!paymentRef){
+   const {rows}=await db.query(
+    `SELECT id FROM pos_sales
+     WHERE sandbox=false AND method=$1 AND status='awaiting_transfer' AND amount=$2
+       AND created_at <= $3::timestamptz + interval '2 minutes'
+       AND created_at >= $3::timestamptz - interval '24 hours'
+     LIMIT 2`,
+    [event.method,event.amount,event.receivedAt]
+   );
+   if(rows.length>1)return unmatched('Multiple open checkouts match this amount; reference missing');
+   return unmatched(rows.length?'Reference missing; confirm manually':'No matching open checkout');
+  }
+
+  const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
+  if(!sale)return unmatched('Checkout reference not found');
+  if(sale.method!==event.method)return conflict('Payment method does not match checkout');
+  if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&
+     sale.reference?.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
+   return {matchState:'reconciled',matchReason:'Already confirmed manually with same transaction ID',matchedSale:sale.id};
+  }
+  if(sale.status!=='awaiting_transfer')return conflict('Reference already used on another transaction');
+  if(sale.amount!==event.amount)return conflict('Amount does not match checkout');
+  const elapsed=new Date(event.receivedAt)-new Date(sale.created_at);
+  if(!Number.isFinite(elapsed)||elapsed< -WINDOW_BEFORE_MS||elapsed>WINDOW_AFTER_MS)
+   return conflict('Email timestamp is outside the checkout window');
+  const {rows:[matched]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
+  if(matched)return conflict('Checkout already matched to another notification');
+  const reference=event.providerTxId||('EMAIL-'+paymentRef);
+  const {rows:[duplicate]}=await db.query(
+   "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
+   [event.method,reference,sale.id]
+  );
+  if(duplicate)return conflict('Transaction ID already linked to another sale');
+  const {rows:[updated]}=await db.query(
+   `UPDATE pos_sales SET status='paid',verification='email_detected',paid_at=$2,reference=$3,revision=revision+1
+    WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
+   [sale.id,event.receivedAt,reference]
+  );
+  if(!updated)return unmatched('Manual confirmation required');
+  await audit(db,updated,null,'Payment detected (email)',
+   `${event.method} · ${event.amount} cents · ${paymentRef}${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
+  return {matchState:'matched',matchReason:'Matched by authenticated email, reference, amount, and time',matchedSale:updated.id};
+ }
+
  async function ingestEvent(event){
   return withTransaction(pool,async db=>{
    const {rows:[existing]}=await db.query('SELECT id FROM pos_payment_events WHERE gmail_message_id=$1',[event.gmailMessageId]);
@@ -351,78 +401,7 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
     }
    }
    const paymentRef=event.refs.length===1?event.refs[0]:null;
-   let matchState='unmatched',matchReason='Manual confirmation required',matchedSale=null;
-   const zelleEmails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
-
-   if(!event.authOk){
-    matchState='conflict';matchReason=event.authReason||'Email failed authentication';
-   }else if(event.parseIssue||!event.amount){
-    matchState='unmatched';matchReason=event.parseIssue||'Could not confirm a single payment amount';
-   }else if(!destinationMatches(event,zelleEmails)){
-    matchState='conflict';matchReason='Payment destination does not match configured TMC account';
-   }else if(event.refs.length>1){
-    matchState='conflict';matchReason='Multiple checkout references found in email';
-   }else if(paymentRef){
-    const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
-    if(!sale){
-     matchState='unmatched';matchReason='Checkout reference not found';
-    }else if(sale.method!==event.method){
-     matchState='conflict';matchReason='Payment method does not match checkout';
-    }else if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&sale.reference&&sale.reference.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
-     matchState='reconciled';matchReason='Already confirmed manually with same transaction ID';matchedSale=sale.id;
-    }else if(sale.status!=='awaiting_transfer'){
-     matchState='conflict';matchReason='Reference already used on another transaction';
-    }else if(sale.amount!==event.amount){
-     matchState='conflict';matchReason='Amount does not match checkout';
-    }else{
-     const receivedMs=new Date(event.receivedAt).getTime();
-     const createdMs=new Date(sale.created_at).getTime();
-     if(receivedMs<createdMs-WINDOW_BEFORE_MS||receivedMs>createdMs+WINDOW_AFTER_MS){
-      matchState='conflict';matchReason='Email timestamp is outside the checkout window';
-     }else{
-      const {rows:[alreadyMatched]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
-      if(alreadyMatched){
-       matchState='conflict';matchReason='Checkout already matched to another notification';
-      }else{
-       const reference=event.providerTxId||('EMAIL-'+paymentRef);
-       const {rows:[dupSaleRef]}=await db.query(
-        "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
-        [event.method,reference,sale.id]
-       );
-       if(dupSaleRef){
-        matchState='conflict';matchReason='Transaction ID already linked to another sale';
-       }else{
-        const {rows:[updated]}=await db.query(
-         `UPDATE pos_sales SET status='paid',verification='email_detected',paid_at=$2,reference=$3,revision=revision+1
-          WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
-         [sale.id,event.receivedAt,reference]
-        );
-        if(updated){
-         await audit(db,updated,null,'Payment detected (email)',
-          `${event.method} · ${event.amount} cents · ${paymentRef}${event.providerTxId?' · '+event.providerTxId:''}`,
-          'Gmail monitor');
-         matchState='matched';matchReason='Matched by authenticated email, reference, amount, and time';matchedSale=updated.id;
-        }
-       }
-      }
-     }
-    }
-   }else{
-    const {rows:candidates}=await db.query(
-     `SELECT id FROM pos_sales
-      WHERE sandbox=false AND method=$1 AND status='awaiting_transfer' AND amount=$2
-        AND created_at <= $3::timestamptz + interval '2 minutes'
-        AND created_at >= $3::timestamptz - interval '24 hours'
-      LIMIT 3`,
-     [event.method,event.amount,event.receivedAt]
-    );
-    matchReason=candidates.length>1
-     ?'Multiple open checkouts match this amount; reference missing'
-     :candidates.length===1
-      ?'Reference missing; confirm manually'
-      :'No matching open checkout';
-   }
-
+   const {matchState,matchReason,matchedSale=null}=await matchTransfer(db,event,paymentRef);
    await db.query(
     `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,

@@ -6,25 +6,8 @@ const {problem}=require('./member-hub-common');
 const {safeEqualText}=require('../process-utils');
 const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationEnabled,requireIntegrationEnabled,sharedCommand,platformCommands,enabledCommands,registerCommandSettings,createPhoneBotLinks}=require('./bot-commands');
 
-const schema=`
- CREATE TABLE IF NOT EXISTS whatsapp_links (
-  person_id BIGINT PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
-  phone_number_id TEXT NOT NULL,
-  sender_key TEXT NOT NULL,
-  credential_version INTEGER NOT NULL,
-  linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(phone_number_id,sender_key)
- );
- CREATE TABLE IF NOT EXISTS whatsapp_link_challenges (
-  digest TEXT PRIMARY KEY,
-  person_id BIGINT NOT NULL UNIQUE REFERENCES people(id) ON DELETE CASCADE,
-  session_id TEXT NOT NULL,
-  credential_version INTEGER NOT NULL,
-  phone_number_id TEXT NOT NULL,
-  sender_key TEXT,
-  sender_hint TEXT,
-  expires_at TIMESTAMPTZ NOT NULL
- );
+const links=createPhoneBotLinks({linksTable:'whatsapp_links',challengesTable:'whatsapp_link_challenges',scopeColumn:'phone_number_id'});
+const schema=links.schema+`
  CREATE TABLE IF NOT EXISTS whatsapp_inbound (
   phone_number_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -51,7 +34,6 @@ const schema=`
 `;
 const replyLimit=1000,windowMs=86400000;
 const supportedNames=platformCommands('whatsapp');
-const links=createPhoneBotLinks({linksTable:'whatsapp_links',challengesTable:'whatsapp_link_challenges',scopeColumn:'phone_number_id'});
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const validId=value=>typeof value==='string'&&/^[1-9]\d{5,24}$/.test(value);
 const validPhone=value=>typeof value==='string'&&/^[1-9]\d{7,14}$/.test(value);

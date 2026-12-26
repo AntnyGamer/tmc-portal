@@ -311,6 +311,14 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
   if(!actor?.sid||!actor.personId)throw problem('Please sign in again.',401);
   await lockBotAdminSession(getPool(),actor);
  }
+ function withAdminLease(actor,work){
+  return lock(async()=>{
+   await assertActor(actor);
+   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
+   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+   return work();
+  });
+ }
  const manager={
   start(){if(!available)return;stopped=false;void lock(async()=>{await initDb();config=await readConfig();if(config.enabled)await connect(false);}).catch(()=>fail('Could not load connection settings.'));},
   stop(){stopped=true;clearRetry();closeSocket();return lock(release);},
@@ -351,18 +359,12 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    await connect(true,phone?{phone,sid:actor.sid}:null);
    return manager.getStatus({actor});
   });},
-  disable(actor){return lock(async()=>{
-   await assertActor(actor);
-   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
-   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+  disable(actor){return withAdminLease(actor,async()=>{
    clearRetry();await lease.query('UPDATE baileys_settings SET enabled=FALSE WHERE singleton');
    config=await readConfig(lease);await release();status='disabled';lastError=null;
    return manager.getStatus();
   });},
-  forget(actor){return lock(async()=>{
-   await assertActor(actor);
-   if(!available)throw problem('WhatsApp linked devices are unavailable.',503);
-   if(!await acquire())throw problem('Connection is managed by another portal process.',409);
+  forget(actor){return withAdminLease(actor,async()=>{
    clearRetry();connected=0;config={...config,enabled:false};
    const current=sock;
    if(current){let timeout;try{await Promise.race([current.logout(),new Promise(resolve=>{timeout=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timeout);}}

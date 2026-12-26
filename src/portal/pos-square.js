@@ -4,7 +4,7 @@ const {safeEqualText}=require('../process-utils');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {httpError}=require('../http-error');
-const {CARD_MIN_CENTS,check,findSale,audit,extractPaymentRefs}=require('./pos-store');
+const {uniqueConflict,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,CARD_MIN_CENTS,check,findSale,audit,extractPaymentRefs}=require('./pos-store');
 
 const SQUARE_ID=/^[A-Za-z0-9_-]{8,192}$/;
 const LOCATION_ID=/^[A-Za-z0-9_-]{4,64}$/;
@@ -12,8 +12,6 @@ const APP_ID=/^(sandbox-sq0idb-|sq0idp-|sq0ids-)[A-Za-z0-9_-]{8,120}$/;
 const API_VERSION=/^20\d\d-\d\d-\d\d$/;
 const DEFAULT_API_VERSION='2026-11-18';
 const CARD_SOURCES=new Set(['CARD','WALLET']);
-const RECOVERY_WINDOW_BEFORE_MS=2*60_000;
-const RECOVERY_WINDOW_AFTER_MS=24*60*60_000;
 
 function validUrl(raw,allowLoopbackHttp=false){
  if(!raw)return '';
@@ -261,8 +259,8 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
  async function recoverByRef(sale){
   if(!sale.payment_ref)return {order:null,payment:null};
   const createdMs=new Date(sale.created_at).getTime();
-  const beginTime=new Date(createdMs-RECOVERY_WINDOW_BEFORE_MS).toISOString();
-  const endTime=new Date(Math.min(now()+RECOVERY_WINDOW_BEFORE_MS,createdMs+RECOVERY_WINDOW_AFTER_MS)).toISOString();
+  const beginTime=new Date(createdMs-WINDOW_BEFORE_MS).toISOString();
+  const endTime=new Date(Math.min(now()+WINDOW_BEFORE_MS,createdMs+WINDOW_AFTER_MS)).toISOString();
   const matches=[];
   let cursor=null;
   for(let page=0;page<5;page++){
@@ -362,6 +360,14 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   return {status,refunded:completed,refundId:latestId,refundKey};
  }
 
+ const referenceConflict=uniqueConflict('That Square payment is already linked to another checkout.');
+ function bindReference(sale,payment,orderId){
+  return pool.query(
+   `UPDATE pos_sales SET reference=$2,square_order_id=COALESCE($3,square_order_id),revision=revision+1
+    WHERE id=$1 AND status='pending' AND reference IS NULL`,
+   [sale.id,payment.id,orderId||null]
+  ).catch(referenceConflict);
+ }
  async function sync(sale,hintId=null,retries=2){
   checkMode(sale);
   if(sale.status==='void')return sale;
@@ -370,8 +376,6 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   if(lookupId){
    check(SQUARE_ID.test(lookupId),'Enter a valid Square payment or order ID.',400);
    found=await fetchOrderAndPayment(lookupId);
-   // If an operator supplied a wrong/unrelated ID while unbound, allow fallback error clearly.
-   if(!found.payment&&!sale.reference)return {...sale,ready:live,awaitingSquare:true};
   }else{
    found=await recoverByRef(sale);
   }
@@ -381,7 +385,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   if(!sale.reference&&!sale.square_order_id&&hintId&&payment.created_at){
    const payMs=Date.parse(payment.created_at);
    const createdMs=new Date(sale.created_at).getTime();
-   check(Number.isFinite(payMs)&&payMs>=createdMs-RECOVERY_WINDOW_BEFORE_MS&&payMs<=createdMs+RECOVERY_WINDOW_AFTER_MS,
+   check(Number.isFinite(payMs)&&payMs>=createdMs-WINDOW_BEFORE_MS&&payMs<=createdMs+WINDOW_AFTER_MS,
     'Square payment timestamp is outside this checkout window.',409);
   }
   // Ensure this Square payment is not already bound to another sale.
@@ -400,45 +404,27 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
    if(nextFee!==null)fee=nextFee;
    verification='provider_verified';
    paidAt=sale.paid_at||payment.created_at||new Date(now()).toISOString();
-   const refundState=await inspectRefunds(payment,sale);
-   status=refundState.status;refunded=refundState.refunded;refundId=refundState.refundId;refundKey=refundState.refundKey;
+   ({status,refunded,refundId,refundKey}=await inspectRefunds(payment,sale));
   }else{
    // APPROVED or PENDING is not settled yet; never mark paid prematurely.
-   if(!sale.reference){
-    try{
-     await pool.query(
-      `UPDATE pos_sales SET reference=$2,square_order_id=COALESCE($3,square_order_id),revision=revision+1
-       WHERE id=$1 AND status='pending' AND reference IS NULL`,
-      [sale.id,payment.id,orderId||null]
-     );
-    }catch(error){
-     if(error.code==='23505'&&error.constraint==='pos_reference')check(false,'That Square payment is already linked to another checkout.',409);
-     throw error;
-    }
-   }
+   if(!sale.reference)await bindReference(sale,payment,orderId);
    return {...sale,reference:payment.id,square_order_id:orderId||null,processing:true};
   }
   const unchanged=sale.reference===payment.id&&sale.square_order_id===(orderId||null)&&
    status===sale.status&&fee===sale.fee&&refunded===sale.refunded&&refundId===sale.refund_id&&
    refundKey===sale.refund_key&&verification===sale.verification;
   if(unchanged)return sale;
-  let updated;
-  try{
-   updated=await withTransaction(pool,async db=>{
-    const {rows:[row]}=await db.query(
-     `UPDATE pos_sales SET reference=$2,square_order_id=COALESCE($3,square_order_id),status=$4,fee=$5,refunded=$6,
-      refund_id=$7,refund_key=$8,verification=$9,paid_at=CASE WHEN $4='void' THEN paid_at ELSE COALESCE(paid_at,$10::timestamptz,now()) END,
-      revision=revision+1 WHERE id=$1 AND revision=$11 RETURNING *`,
-     [sale.id,payment.id,orderId||null,status,fee,refunded,refundId,refundKey,verification,paidAt,sale.revision]
-    );
-    if(!row)return null;
-    await audit(db,row,null,'Square · '+status,'Fee '+(fee??'pending')+' · returned '+refunded+' cents'+(refundId?' · '+refundId:''));
-    return row;
-   });
-  }catch(error){
-   if(error.code==='23505'&&error.constraint==='pos_reference')check(false,'That Square payment is already linked to another checkout.',409);
-   throw error;
-  }
+  const updated=await withTransaction(pool,async db=>{
+   const {rows:[row]}=await db.query(
+    `UPDATE pos_sales SET reference=$2,square_order_id=COALESCE($3,square_order_id),status=$4,fee=$5,refunded=$6,
+     refund_id=$7,refund_key=$8,verification=$9,paid_at=CASE WHEN $4='void' THEN paid_at ELSE COALESCE(paid_at,$10::timestamptz,now()) END,
+     revision=revision+1 WHERE id=$1 AND revision=$11 RETURNING *`,
+    [sale.id,payment.id,orderId||null,status,fee,refunded,refundId,refundKey,verification,paidAt,sale.revision]
+   );
+   if(!row)return null;
+   await audit(db,row,null,'Square · '+status,'Fee '+(fee??'pending')+' · returned '+refunded+' cents'+(refundId?' · '+refundId:''));
+   return row;
+  }).catch(referenceConflict);
   if(updated)return updated;
   check(retries>0,'Payment changed during reconciliation. Check again.',503);
   return sync(await findSale(pool,sale.id),hintId,retries-1);
@@ -537,11 +523,7 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   });
   const payment=created?.payment;
   check(payment?.id&&SQUARE_ID.test(payment.id),'Sandbox payment could not be created.',503);
-  await pool.query(
-   `UPDATE pos_sales SET reference=$2,square_order_id=COALESCE($3,square_order_id),revision=revision+1
-    WHERE id=$1 AND status='pending' AND reference IS NULL`,
-   [sale.id,payment.id,payment.order_id||null]
-  );
+  await bindReference(sale,payment,payment.order_id);
   return sync(await findSale(pool,sale.id));
  }
 
@@ -583,18 +565,17 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   const refs=collectRefs(paymentObj,orderObj);
   if(paymentId||orderId||refs.length){
    await initDb();
-   let sale=null;
-   if(typeof paymentId==='string'&&SQUARE_ID.test(paymentId)){
-    ({rows:[sale]}=await pool.query("SELECT * FROM pos_sales WHERE method='card' AND provider='square' AND reference=$1 AND sandbox=$2",[paymentId,!live]));
-   }
-   if(!sale&&typeof orderId==='string'&&SQUARE_ID.test(orderId)){
-    ({rows:[sale]}=await pool.query("SELECT * FROM pos_sales WHERE method='card' AND provider='square' AND square_order_id=$1 AND sandbox=$2",[orderId,!live]));
-   }
-   if(!sale&&refs.length===1){
-    ({rows:[sale]}=await pool.query("SELECT * FROM pos_sales WHERE method='card' AND provider='square' AND payment_ref=$1 AND sandbox=$2",[refs[0],!live]));
-   }
+   const validId=value=>typeof value==='string'&&SQUARE_ID.test(value)?value:null;
+   const hint=validId(paymentId);
+   // Preserve the lookup priority when an event contains several identifiers.
+   const {rows:[sale]}=await pool.query(
+    `SELECT * FROM pos_sales WHERE method='card' AND provider='square' AND sandbox=$1
+      AND (reference=$2 OR square_order_id=$3 OR payment_ref=$4)
+     ORDER BY CASE WHEN reference=$2 THEN 0 WHEN square_order_id=$3 THEN 1 ELSE 2 END LIMIT 1`,
+    [!live,hint,validId(orderId),refs.length===1?refs[0]:null]
+   );
    if(sale){
-    try{await sync(sale,typeof paymentId==='string'&&SQUARE_ID.test(paymentId)?paymentId:null);}
+    try{await sync(sale,hint);}
     catch(err){if(err?.status===503)return res.sendStatus(503);}
    }
   }
