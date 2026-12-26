@@ -1,5 +1,5 @@
 'use strict';
-const {PGlite,withServer,createPool}=require('./helpers/server-harness');
+const {PGlite,withServer,createPool,withEnv}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
@@ -22,28 +22,20 @@ async function createIntakeDb(t,{peopleSql=PEOPLE_STATUS,extraSql=''}={}){
  return {db,pool:createPool(db)};
 }
 
-test('preview and nonproduction processes cannot enable public membership intake',()=>{
- const fixture={TMC_DEPLOYMENT_BRANCH:'main',NODE_ENV:'production',TMC_PORTAL_APPLICATIONS_ENABLED:'true',
+test('preview and nonproduction processes cannot enable public membership intake',t=>{
+ withEnv(t,{TMC_DEPLOYMENT_BRANCH:'main',NODE_ENV:'production',TMC_PORTAL_APPLICATIONS_ENABLED:'true',
   TMC_APPLICATION_TURNSTILE_SITE_KEY:'site',TMC_APPLICATION_TURNSTILE_SECRET:'turnstile',
-  RESEND_API_KEY:'resend',EMAIL_FROM:'test@example.invalid',TMC_DEPLOYMENT_PREVIEW:'false'};
- const previous=Object.fromEntries(Object.keys(fixture).map(k=>[k,process.env[k]]));
- try{
-  Object.assign(process.env,fixture);
-  assert.equal(intake.settings().enabled,true);
-  process.env.TMC_PORTAL_APPLICATIONS_ENABLED='false';
-  assert.equal(intake.settings().enabled,false);
-  assert.equal(intake.settings().review,true);
-  process.env.TMC_PORTAL_APPLICATIONS_ENABLED='true';
-  process.env.TMC_DEPLOYMENT_PREVIEW='true';
-  assert.equal(intake.settings().enabled,false);
-  process.env.TMC_DEPLOYMENT_PREVIEW='false';
-  process.env.NODE_ENV='test';
-  assert.equal(intake.settings().enabled,false);
- }finally{
-  for(const [key,value] of Object.entries(previous)){
-   if(value===undefined)delete process.env[key];else process.env[key]=value;
-  }
- }
+  RESEND_API_KEY:'resend',EMAIL_FROM:'test@example.invalid',TMC_DEPLOYMENT_PREVIEW:'false'});
+ assert.equal(intake.settings().enabled,true);
+ process.env.TMC_PORTAL_APPLICATIONS_ENABLED='false';
+ assert.equal(intake.settings().enabled,false);
+ assert.equal(intake.settings().review,true);
+ process.env.TMC_PORTAL_APPLICATIONS_ENABLED='true';
+ process.env.TMC_DEPLOYMENT_PREVIEW='true';
+ assert.equal(intake.settings().enabled,false);
+ process.env.TMC_DEPLOYMENT_PREVIEW='false';
+ process.env.NODE_ENV='test';
+ assert.equal(intake.settings().enabled,false);
 });
 
 test('verifies, reviews, approves and provisions exactly one portal member with durable work',async t=>{

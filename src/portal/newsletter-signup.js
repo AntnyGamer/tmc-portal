@@ -4,7 +4,7 @@ const {createHash,createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
-const {renderEmail}=require('../notifications/email-template');
+const {renderEmail,renderPortalPage}=require('../notifications/email-template');
 const {analyticsReceipt,allowAnalyticsReceipt}=require('./membership-intake');
 
 const api='/api/newsletter/website-signup';
@@ -56,9 +56,7 @@ async function verifySignup(pool,key,token){
 }
 
 function page(title,content,script=''){
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-  '<title>'+title+' · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css">'+script+'</head>'+
-  '<body><main><h1>'+title+'</h1>'+content+'<a href="https://www.themoralcoalition.org/">Visit The Moral Coalition</a></main></body></html>';
+ return renderPortalPage({title,robots:'',head:script,body:content+'<a href="https://www.themoralcoalition.org/">Visit The Moral Coalition</a>'});
 }
 function registerNewsletterSignup(app,{pool,key,throttle,urlencoded,env=process.env}){
  app.post(api,async(req,res)=>{

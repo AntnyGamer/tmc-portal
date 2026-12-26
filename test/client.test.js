@@ -2090,7 +2090,6 @@ test('self-service password form validates confirmation and clears credentials o
 test('deactivation requires user confirmation and locks the portal on success',async t=>{
  const requests=[];
  const p=await portal(t,(url,options)=>{
-  if(url==='/api/settings')return json({preferences:{appearance:'light',timeFormat:'12h',dateFormat:'short'}});
   if(url==='/api/account/deactivate'){requests.push(parseBody(options));return json({ok:true});}
  });
  await openSettings(p);
@@ -2592,11 +2591,10 @@ test('membership staff can assign an overlapping campaign to an approved referra
   {id:'3',title:'Past campaign',starts_on:'2026-10-01',ends_on:'2026-10-31'}];
  let saved;
  const p=await portal(t,(url,opts)=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns,canManage:true,
    referrals:[{referred_id:'12',referred_name:'Applicant',referrer_name:'Recruiter',status:'approved',
     campaign:saved?'Second campaign':null,reward_ready:!!saved,created_at:'2026-11-26T12:00:00Z',referral_date:'2026-11-26'}]});
-  if(url==='/api/hub/recruitment/referrals/12'){saved=JSON.parse(opts.body);return json({ok:true});}
+  if(url==='/api/hub/recruitment/referrals/12'){saved=parseBody(opts);return json({ok:true});}
  },{withHub:true});
  p.activate();await flush(1);
  p.w.document.querySelector('[data-hub="recruitment"]').click();await flush();
@@ -2616,11 +2614,10 @@ test('campaign retention settings are editable and rewards show waiting requirem
  let saved;
  const campaign={id:'1',title:'Recruitment',reward:'Gift',starts_on:'2026-11-01',ends_on:'2026-11-30',minimum_days:7,minimum_visits:3};
  const p=await portal(t,(url,opts)=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[campaign],canManage:true,
    referrals:[{referred_id:'12',status:'approved',campaign:'Recruitment',created_at:'2026-11-26T12:00:00Z',
     reward_eligible_at:'2026-12-03T12:00:00Z',minimum_visits:3,visit_days:1,reward_ready:false}]});
-  if(url==='/api/hub/recruitment/campaigns/1'){saved=JSON.parse(opts.body);return json({ok:true});}
+  if(url==='/api/hub/recruitment/campaigns/1'){saved=parseBody(opts);return json({ok:true});}
  },{withHub:true});
  p.activate();await flush();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await flush();
@@ -2638,10 +2635,9 @@ test('campaign retention settings are editable and rewards show waiting requirem
 test('administrators can confirm or cancel disqualifying an approved referral',async t=>{
  let outcome='approved',requests=0;
  const p=await portal(t,(url,opts)=>{
-  if(url==='/api/hub/dashboard')return json({events:[],opportunities:[]});
   if(url==='/api/hub/recruitment')return json({code:'ABCDEF23',campaigns:[],canManage:true,canDisqualify:true,
    referrals:[{referred_id:'12',status:outcome,referred_name:'Applicant',referrer_name:'Recruiter',created_at:'2026-11-26T12:00:00Z'}]});
-  if(url==='/api/hub/recruitment/referrals/12'){requests++;outcome=JSON.parse(opts.body).status;return json({ok:true});}
+  if(url==='/api/hub/recruitment/referrals/12'){requests++;outcome=parseBody(opts).status;return json({ok:true});}
  },{withHub:true});
  p.activate();await flush();
  p.w.document.querySelector('[data-hub="recruitment"]').click();await flush();
@@ -3269,9 +3265,8 @@ test('resource search matches loaded files without requesting them again',async 
 
 test('hidden member directory filters cannot reveal another profile',async t=>{
  const p=await portal(t);
- Object.assign(p.client.state,{personId:'1',personName:'Current Member',gateType:'other',
+ withRole(p,'member',{personId:'1',personName:'Current Member',gateType:'other',
   people:[{id:'1',name:'Current Member',portal_type:'other'},{id:'2',name:'Renée Silva',portal_type:'other'}]});
- p.client.screen('member');
  const names=()=>[...p.$('leaders').querySelectorAll('.person h2')].map(h=>h.textContent.trim());
  assert.deepEqual(names(),['Current Member You']);
  const search=p.$('peopleSearch'),requests=p.requests.length;
@@ -3921,7 +3916,7 @@ test('members and volunteers share a private profile-only layout',async t=>{
   p.activate();
   p.client.screen('locked');
   const self={id:'21',name:'Taylor Example',portal_type:'other',other_label:label,participation_mode:'remote',roles:[]};
-  Object.assign(p.client.state,{stage:'member',admin:false,gateType:'other',personId:'21',personName:self.name,
+  withRole(p,'member',{gateType:'other',personId:'21',personName:self.name,
    people:[self,{id:'22',name:'Different Account',portal_type:'other',other_label:'member',roles:[]}],
    tasks:[{id:'41',person_id:'21',title:'Personal assignment',status:'current'},
           {id:'42',person_id:'22',title:'Private peer assignment',status:'current'},
@@ -3930,7 +3925,6 @@ test('members and volunteers share a private profile-only layout',async t=>{
           {id:'45',person_id:'22',title:'Overdue peer assignment',status:'current',due_date:'2020-01-01'},
           {id:'46',person_id:'21',title:'Completed assignment',status:'completed',due_date:'2020-01-01'},
           {id:'47',person_id:'21',title:'Repeating assignment',status:'current',repeat_days:7,due_date:'2020-01-01'}]});
-  p.client.screen('member');
   assert.equal(isHidden(p.$('personalProfile')),false);
   assert.equal(p.$('profileName').textContent,'Taylor Example');
   assert.equal(p.$('profileType').textContent,label==='volunteer'?'Volunteer':'Member');
@@ -4117,8 +4111,7 @@ test('direct workspace links respect account permissions before requesting restr
 test('portal navigation exposes account overview and donations to ordinary members',async t=>{
  const p=await portal(t,{},{withHub:true});
  p.activate();
- Object.assign(p.client.state,{admin:false,personId:'2',personName:'Synthetic Member',gateType:'other'});
- p.client.screen('member');
+ withRole(p,'member',{personId:'2',personName:'Synthetic Member',gateType:'other'});
  const sidebar=p.w.document.querySelector('.portal-sidebar'),more=p.$('portalMore');
  for(const nav of [sidebar,more]){
   assert.equal(nav.querySelector('[data-page-link="account"]').hidden,false);
@@ -4155,8 +4148,7 @@ test('dashboard selects the same three earliest tasks, preserving stable ties an
 test('volunteers cannot see or open membership card controls but members can',async t=>{
  const p=await portal(t,{'GET /api/hub/profile':()=>({person:{name:'Synthetic Volunteer',category:'volunteer',membership_id:null},profile:{onboarding_steps:[]},history:[],canManage:false})},{withHub:true});
  p.activate();
- Object.assign(p.client.state,{admin:false,gateType:'other',personId:'2',personName:'Synthetic Volunteer',people:[{id:'2',name:'Synthetic Volunteer',portal_type:'other',other_label:'volunteer'}]});
- p.client.screen('member');
+ withRole(p,'member',{gateType:'other',personId:'2',personName:'Synthetic Volunteer',people:[{id:'2',name:'Synthetic Volunteer',portal_type:'other',other_label:'volunteer'}]});
  for(const el of p.w.document.querySelectorAll('[data-hub="card"]'))assert.equal(el.hidden,true);
  await click(p,p.$('hubHome').querySelector('[data-hub="card"]'),1);
  assert.equal(p.requests.some(r=>r.url==='/api/hub/card'),false);
@@ -4962,9 +4954,8 @@ test('application decisions and pagination cannot overlap and failed decisions r
   if(url==='/api/hub/portal-applications')return json({configured:true,canDecide:true,items:[{id,name:'Test Applicant'}],nextCursor:id});
   if(url==='/api/hub/portal-applications/'+id&&options?.method==='POST'){decisions++;return decision.wait();}
  },{withHub:true});
- p.activate();await flush();
- p.w.document.querySelector('[data-page-link="applications"]').click();await flush();
- const content=p.$('hubDialogContent'),approve=content.querySelector('[data-value="approve"]'),reject=content.querySelector('[data-value="block"]'),more=content.querySelector('[data-hub="applications-next"]'),refresh=content.querySelector('[data-hub="applications"]');
+ const content=await openPage(p,'applications');
+ const approve=content.querySelector('[data-value="approve"]'),reject=content.querySelector('[data-value="block"]'),more=content.querySelector('[data-hub="applications-next"]'),refresh=content.querySelector('[data-hub="applications"]');
  p.w.confirm=()=>true;await click(p,approve,1);
  for(const button of [approve,reject,more,refresh])assert.equal(button.disabled,true);
  reject.click();more.click();await click(p,refresh,1);

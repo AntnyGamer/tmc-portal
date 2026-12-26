@@ -1,23 +1,20 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,withEnv,mockResend}=require('./helpers/server-harness');
 const {peopleColumns,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('../src/notifications/inactivity-reminders');
 
 test('inactivity reminder respects opt-in and real visits, sends once per period, and retries safely',async t=>{
  const db=await PGlite.create();
- const originalFetch=global.fetch,env={RESEND_API_KEY:process.env.RESEND_API_KEY,EMAIL_FROM:process.env.EMAIL_FROM,PUBLIC_BASE_URL:process.env.PUBLIC_BASE_URL};
- process.env.RESEND_API_KEY='fake-test-key';
- process.env.EMAIL_FROM='The Moral Coalition <notifications@example.org>';
- process.env.PUBLIC_BASE_URL='https://portal.themoralcoalition.org';
+ t.after(()=>db.close());
+ withEnv(t,{RESEND_API_KEY:'fake-test-key',EMAIL_FROM:'The Moral Coalition <notifications@example.org>',PUBLIC_BASE_URL:'https://portal.themoralcoalition.org'});
  const calls=[];
  let fail=false;
- global.fetch=async(url,options)=>{
+ mockResend(t,async(url,options)=>{
   assert.equal(url,'https://api.resend.com/emails');
   calls.push({body:JSON.parse(options.body),key:options.headers['Idempotency-Key']});
   return {ok:!fail};
- };
- t.after(async()=>{global.fetch=originalFetch;for(const [k,v] of Object.entries(env)){if(v===undefined)delete process.env[k];else process.env[k]=v;}await db.close();});
+ });
  await db.exec(`${require('../src/portal/builtin-automations').schema}
   CREATE TABLE people(id BIGINT PRIMARY KEY,name TEXT,email_address TEXT,is_active BOOLEAN DEFAULT TRUE,password_hash TEXT DEFAULT 'hash',email_pending TEXT,email_verify_expires TIMESTAMPTZ,${peopleColumns})`);
  await db.exec(`

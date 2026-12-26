@@ -337,16 +337,13 @@
   const body={title:$('announcementTitle').value,body:$('announcementBody').value,
    audience:$('announcementAudience').value,pinned:$('announcementPinned').checked,
    requires_ack:$('announcementRequiresAck').checked};
-  const version=sessionVersion,revision=f.editorRevision;
-  const current=makeGuard(()=>revision===f.editorRevision);
-  setEditorSaving(true);
-  try{
+  const revision=f.editorRevision,current=makeGuard(()=>revision===f.editorRevision);
+  await runAction(busy=>{if(current())setEditorSaving(busy);},error=>{if(current())$('announcementsMessage').textContent=error;},async version=>{
    await apiJson(id?'/api/announcements/'+encodeURIComponent(id):'/api/announcements',id?'PATCH':'POST',body);
    if(version!==sessionVersion)return;
    if(current())resetEditor();
    await refreshAnnouncementList(true);
-  }catch(error){if(current())$('announcementsMessage').textContent=error.message;}
-  finally{if(current())setEditorSaving(false);}
+  });
  });
  function onDisplaySettingsChange(){renderDashboard();renderAnnouncements(true);}
  window.TMCContent={onRender,onLock,onResources:updateNewResourceCount,onDisplaySettingsChange,focusAnnouncement,refreshAnnouncementList,refreshRules,openLinkedAnnouncement,rememberHash:()=>{if(!location.hash.startsWith('#announcement-'))f.lastDeepLink=null;}};

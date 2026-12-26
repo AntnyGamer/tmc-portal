@@ -9,7 +9,7 @@ const {withTransaction}=require('../data/transaction');
 const {UUID:uuid,publicCalendarFeed,problem,requiredId,field,requireManager,transaction,zonedInstant}=require('./member-hub-common');
 const {verifyTurnstile}=require('./turnstile');
 const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
-const {escapeHtml:e,renderEmail}=require('../notifications/email-template');
+const {escapeHtml:e,renderEmail,renderPortalPage}=require('../notifications/email-template');
 const {csvField}=require('./subscriber-management');
 
 const schema=`
@@ -77,24 +77,7 @@ async function confirmRegistration(pool,id,kind,key,value){
 }
 
 function page(title,content,script='',description='Event registration and confirmation for The Moral Coalition.'){
- return [
-  '<!doctype html>',
-  '<html lang="en">',
-  ' <head>',
-  '  <meta charset="utf-8">',
-  '  <meta name="viewport" content="width=device-width,initial-scale=1">',
-  '  <meta name="description" content="'+e(description)+'">',
-  '  <meta name="robots" content="noindex,nofollow">',
-  '  <title>'+e(title)+' · The Moral Coalition</title>',
-  '  <link rel="stylesheet" href="/verify-email.css">',
-  '  <link rel="stylesheet" href="/event-registration.css">',
-  script,
-  ' </head>',
-  ' <body>',
-  '  <main><h1>'+e(title)+'</h1>'+content+'</main>',
-  ' </body>',
-  '</html>'
- ].filter(Boolean).join('\n');
+ return renderPortalPage({title,description,robots:'noindex,nofollow',styles:['/verify-email.css','/event-registration.css'],head:script,body:content});
 }
 const button=label=>'<button class="button" type="submit">'+label+'</button>';
 const selfForm=body=>'<form method="post">'+body+'</form>';

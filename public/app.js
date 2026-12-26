@@ -1533,15 +1533,13 @@ $('issueActivation').addEventListener('click',async()=>{
  const button=$('issueActivation');
  if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
  const current=personEditorGuard(id);
- button.disabled=true;
- try{
+ await runAction(busy=>{if(current())button.disabled=busy;},error=>{if(current())showError('personError',{message:error});},async()=>{
   const result=await api('/api/people/'+encodeURIComponent(id)+'/activation',{method:'POST'});
   if(!current())return;
   $('activationIssuedCode').textContent=result.code;
   $('activationIssued').classList.remove('hidden');
   $('personError').textContent='';
- }catch(error){if(current())showError('personError',error);}
- finally{if(current())button.disabled=false;}
+ });
 });
 $('copyActivation').addEventListener('click',async()=>{
  const code=$('activationIssuedCode').textContent,version=sessionVersion,revision=personEditorRevision;
@@ -3222,17 +3220,20 @@ $('changePasswordForm').addEventListener('submit',async event=>{
  const message=$('changePasswordMessage');
  if(newPassword!==$('confirmPassword').value){message.textContent='New passwords do not match.';return;}
  if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
- const version=sessionVersion;
- button.disabled=opener.disabled=true;button.textContent='Changing password...';message.textContent='';
- setChangePasswordDisabled(true);
- try{
-  const result=await apiJson('/api/account/password','POST',{currentPassword,newPassword});
-  if(version!==sessionVersion||!result.ok)return;
-  screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
- }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
- finally{if(version===sessionVersion){button.disabled=opener.disabled=false;button.textContent='Change password';
-  setChangePasswordDisabled(false);
- }}
+ await runAction(
+  busy=>{
+   button.disabled=opener.disabled=busy;
+   button.textContent=busy?'Changing password...':'Change password';
+   setChangePasswordDisabled(busy);
+   if(busy)message.textContent='';
+  },
+  error=>{if($('changePasswordDialog').open)message.textContent=error;},
+  async version=>{
+   const result=await apiJson('/api/account/password','POST',{currentPassword,newPassword});
+   if(version!==sessionVersion||!result.ok)return;
+   screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
+  }
+ );
 });
 $('deactivateAccount').addEventListener('click',()=>{
  if(!authenticated())return;
@@ -3248,16 +3249,14 @@ $('deactivateCancel').addEventListener('click',()=>{
 $('deactivateForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('deactivateSubmit').disabled)return;
- const button=$('deactivateSubmit'),version=sessionVersion;
- button.disabled=true;$('deactivateMessage').textContent='';
- try{
+ const button=$('deactivateSubmit');
+ await runAction(busy=>{button.disabled=busy;if(busy)$('deactivateMessage').textContent='';},error=>{$('deactivateMessage').textContent=error;},async version=>{
   const result=await apiJson('/api/account/deactivate','POST',{password:$('deactivatePassword').value,confirm:$('deactivateConfirmation').value});
   if(version!==sessionVersion||!result.ok)return;
   screen('locked');
   broadcastSession('locked');
   notice('Your account is deactivated. Ask an administrator to reactivate it.');
- }catch(error){if(version===sessionVersion)$('deactivateMessage').textContent=error.message;}
- finally{button.disabled=false;}
+ });
 });
 function showPendingEmail(preferences){
  clearTimeout(emailResendTimer);emailResendTimer=null;

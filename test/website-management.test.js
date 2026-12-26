@@ -1,14 +1,13 @@
 'use strict';
 
 const assert=require('node:assert/strict');
-const {once}=require('node:events');
 const {test}=require('node:test');
 const express=require('express');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,withServer}=require('./helpers/server-harness');
 const {registerWebsiteManagement}=require('../src/portal/website-management');
 const {schema,recordApplicationConsent}=require('../src/portal/newsletter-consent');
 
-test('management routes reuse administrator authorization and the production service target',async()=>{
+test('management routes reuse administrator authorization and the production service target',async t=>{
  const app=express(), calls=[];
  let uploaded;
  app.use(express.json());
@@ -31,10 +30,8 @@ test('management routes reuse administrator authorization and the production ser
    return Response.json({picked:url.pathname},{headers:{'X-Frame-Options':'SAMEORIGIN'}});
   }
  });
- const server=app.listen(0,'127.0.0.1'); await once(server,'listening');
- const origin='http://127.0.0.1:'+server.address().port;
+ const origin=await withServer(t,app);
  const headers={'x-test-role':'admin'};
- try{
   assert.equal((await fetch(origin+'/api/website/draft?path=%2F')).status,401);
   assert.equal((await fetch(origin+'/api/website/draft?path=%2F',{headers:{'x-test-role':'member'}})).status,403);
   assert.equal((await fetch(origin+'/api/website/anything',{headers})).status,404);
@@ -95,12 +92,11 @@ test('management routes reuse administrator authorization and the production ser
    assert.equal((await submit('admin',origin)).status,200);
    assert.deepEqual(JSON.parse(calls.at(-1)[1].body),body);
   }
- }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
-test('recording verified newsletter consent preserves suppression and requires affirmative opt-in',async()=>{
+test('recording verified newsletter consent preserves suppression and requires affirmative opt-in',async t=>{
  const db=new PGlite();
- try{
+ t.after(()=>db.close());
   await db.exec('CREATE TABLE membership_applications(id UUID PRIMARY KEY);'+schema);
   const id='605a71a3-9bd3-46b0-b61c-3f1bde21f954';
   await db.query('INSERT INTO membership_applications VALUES($1)',[id]);
@@ -113,5 +109,4 @@ test('recording verified newsletter consent preserves suppression and requires a
   await db.query("UPDATE newsletter_consent SET status='suppressed'");
   await recordApplicationConsent(db,{...application,submitted_at:'2026-12-08T00:00:00Z'});
   assert.equal((await db.query('SELECT status FROM newsletter_consent')).rows[0].status,'suppressed');
- }finally{await db.close();}
 });

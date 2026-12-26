@@ -57,7 +57,7 @@ const {backupStatus}=require('./src/portal/backup-status');
 const {advanceTaskCycles}=require('./src/portal/task-cycles');
 const {completeTask,saveTaskProgress,queueDeadlineReminders}=require('./src/portal/task-notifications');
 const {emailAvailable,emailAddress,tokenHash,publicPortalOrigin,sendEmail,sendPendingEmails,checkEmailQueue}=require('./src/notifications/email-delivery');
-const {renderEmail}=require('./src/notifications/email-template');
+const {renderEmail,renderPortalPage}=require('./src/notifications/email-template');
 const {peopleColumns:INACTIVITY_COLUMNS,recordPortalVisit,sendInactivityReminders,sendReminderEmail}=require('./src/notifications/inactivity-reminders');
 const {vapidKey,available:pushAvailable,generateKeys:generatePushKeys,validEndpoint,validEncryptionKeys,sendPendingPushes,checkPushQueue}=require('./src/notifications/push-alerts');
 const {isVideo,workerOrigin,ready:videoReady,signTicket,verifyTicket,
@@ -553,7 +553,7 @@ function personalProfileId(user){return user.gateType==='other'&&user.level!=='a
 function sortedRoles(roles){return [...roles].sort((a,b)=>ROLE_POSITION.get(a)-ROLE_POSITION.get(b));}
 function validNewPassword(password){return typeof password==='string'&&password.length>=8&&password.length<=128;}
 async function hasOtherAdmin(client,id){
- const result=await client.query('SELECT 1 FROM people WHERE is_admin=TRUE AND is_active=TRUE AND password_hash IS NOT NULL AND id<>$1 LIMIT 1',[id]);
+ const result=await client.query(`SELECT 1 FROM people WHERE is_admin=TRUE AND ${activeAccountSql()} AND id<>$1 LIMIT 1`,[id]);
  return result.rowCount>0;
 }
 function safeId(v){if(typeof v!=='string'&&!(typeof v==='number'&&Number.isSafeInteger(v)))return null;const s=String(v);if(!/^[0-9]{1,18}$/.test(s))return null;const id=s.replace(/^0+/,'');return id||null;}
@@ -1116,18 +1116,31 @@ async function guardAccount(db,user,id){
  const {rows:[person]}=await db.query('SELECT id::text,is_admin,extra_permissions,roles FROM people WHERE id=$1 FOR UPDATE',[id]);
  if(person&&protectedAccount(person,user))throw problem(ownerRequired.body.error,403);
 }
+function parsePersonRequest(body,{isCreate=false}={}){
+ const permissions=body?.extra_permissions;
+ const requested=isCreate?(permissions??null):permissions;
+ if((isCreate||requested!==undefined)&&!validPermissions(requested))return {error:'Invalid extra permissions.',status:400};
+ const name=cleanString(body?.name,100),roles=body?.roles,password=body?.password,isAdmin=isCreate?body?.is_admin===true:body?.is_admin;
+ const portalType=isCreate?(body?.portal_type||'leadership'):body?.portal_type,otherLabel=body?.other_label,participationMode=body?.participation_mode??null;
+ if(!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||(!isCreate&&typeof isAdmin!=='boolean'))
+  return {error:isCreate?'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.':'Provide a name, valid roles, login area and admin access setting.',status:400};
+ if(password!==undefined&&password!==''&&!validNewPassword(password))return {error:isCreate?'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.':'Personal passwords must be 8 to 128 characters long.',status:400};
+ if(isCreate&&portalType==='other'&&roles.length)return {error:'Leadership roles belong in the Leadership area.',status:400};
+ if(!validOtherLabel(otherLabel)||(isCreate&&portalType==='leadership'&&otherLabel!=null))return {error:'Choose Member or Volunteer for accounts in Members & volunteers.',status:400};
+ if(!validParticipationMode(participationMode))return {error:'Choose In-person, Remote, or Not specified.',status:400};
+ return {name,roles,password,isAdmin,portalType,otherLabel,participationMode,requested,ranks:sortedRoles(roles)};
+}
+function roleConflictResponse(err,res,next,fallback){
+ if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':fallback});
+ return next(err);
+}
 app.post('/api/people',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
- let permissions=req.body?.extra_permissions??null;
- if(!validPermissions(permissions))return res.status(400).json({error:'Invalid extra permissions.'});
- if(!isHostOwner(req.user)&&(req.body?.is_admin===true||((permissions!==null||req.body?.roles?.length)&&!permittedDelegation(req.user,permissions??undefined))))return res.status(403).json(ownerRequired.body);
- const name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin===true,portalType=req.body?.portal_type||'leadership',otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
- if(!name||!validPortalType(portalType)||!validRoles(roles,true)||((password!==undefined&&password!=='')&&!validNewPassword(password)))return res.status(400).json({error:'Enter a name, login area and valid roles. A personal password is optional, but must be 8 to 128 characters if provided.'});
- if(portalType==='other'&&roles.length)return res.status(400).json({error:'Leadership roles belong in the Leadership area.'});
- if(!validOtherLabel(otherLabel)||portalType==='leadership'&&otherLabel!=null)return res.status(400).json({error:'Choose Member or Volunteer for accounts in Members & volunteers.'});
- if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
+ const p=parsePersonRequest(req.body,{isCreate:true});if(p.error)return res.status(p.status).json({error:p.error});
+ let permissions=p.requested;
+ if(!isHostOwner(req.user)&&(p.isAdmin||((permissions!==null||p.roles.length)&&!permittedDelegation(req.user,permissions??undefined))))return res.status(403).json(ownerRequired.body);
+ const {name,ranks,isAdmin,portalType,otherLabel,participationMode}=p;
  const savedLabel=portalType==='other'?otherLabel??'member':null;
- const ranks=sortedRoles(roles);
- const passwordHash=password?await encodePassword(password):null;
+ const passwordHash=p.password?await encodePassword(p.password):null;
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
   if(!isHostOwner(current)&&(isAdmin||((permissions!==null||ranks.length)&&!permittedDelegation(current,permissions??undefined))))return ownerRequired;
   if(!isHostOwner(current)&&ranks.length&&permissions===null)permissions=[];
@@ -1140,21 +1153,16 @@ app.post('/api/people',session,requireMember,requirePermission('members'),async(
   return {status:201,body:rows[0]};
  });
  res.status(result.status).json(result.body);
-}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'That person already exists.'});next(err);}});
+}catch(err){roleConflictResponse(err,res,next,'That person already exists.');}});
 app.patch('/api/people/:id',session,requireMember,requirePermission('members'),async(req,res,next)=>{try{
- const id=safeId(req.params.id),name=cleanString(req.body?.name,100),roles=req.body?.roles,password=req.body?.password,isAdmin=req.body?.is_admin;
- const requested=req.body?.extra_permissions;
- if(requested!==undefined&&!validPermissions(requested))return res.status(400).json({error:'Invalid extra permissions.'});
- if(!isHostOwner(req.user)&&(isAdmin===true||((requested!==undefined||roles?.length)&&!permittedDelegation(req.user,requested))))return res.status(403).json(ownerRequired.body);
- let portalType=req.body?.portal_type;
- const otherLabel=req.body?.other_label,participationMode=req.body?.participation_mode??null;
- if(!id||!name||(portalType!==undefined&&!validPortalType(portalType))||!validRoles(roles,true)||typeof isAdmin!=='boolean')return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
- if(password!==undefined&&password!==''&&!validNewPassword(password))return res.status(400).json({error:'Personal passwords must be 8 to 128 characters long.'});
- if(!validOtherLabel(otherLabel))return res.status(400).json({error:'Choose Member or Volunteer for accounts in Members & volunteers.'});
- if(!validParticipationMode(participationMode))return res.status(400).json({error:'Choose In-person, Remote, or Not specified.'});
+ const id=safeId(req.params.id);
+ if(!id)return res.status(400).json({error:'Provide a name, valid roles, login area and admin access setting.'});
+ const p=parsePersonRequest(req.body);if(p.error)return res.status(p.status).json({error:p.error});
+ const {name,ranks,isAdmin,otherLabel,participationMode,requested}=p;
+ let portalType=p.portalType;
+ if(!isHostOwner(req.user)&&(isAdmin||((requested!==undefined||p.roles.length)&&!permittedDelegation(req.user,requested))))return res.status(403).json(ownerRequired.body);
  const membership=req.body?.membership===undefined?null:membershipChanges(req.body.membership);
- const ranks=sortedRoles(roles);
- const passwordHash=password?await encodePassword(password):null;
+ const passwordHash=p.password?await encodePassword(p.password):null;
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
   if(!isHostOwner(current)&&(isAdmin||((requested!==undefined||ranks.length)&&!permittedDelegation(current,requested))))return ownerRequired;
   const roleConflict=await findRoleConflict(client,ranks,id);
@@ -1195,7 +1203,7 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
  });
  res.status(result.status).json(result.body);
-}catch(err){if(err.code==='23505')return res.status(409).json({error:err.constraint==='person_role_assignments_pkey'?'That leadership role is already assigned to another person.':'Person already exists.'});next(err);}});
+}catch(err){roleConflictResponse(err,res,next,'Person already exists.');}});
 app.patch('/api/people/:id/active',session,requireMember,requirePermission('members'),async(req,res)=>{
  const id=safeId(req.params.id),active=req.body?.active;
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
@@ -1767,18 +1775,11 @@ function emailVerifyPage({kind='confirm',token=null}={}){
   'This link has expired, has already been used, or is invalid. Open Email alerts in your portal settings to request a new link.';
  const action=valid?`<form action="/email/verify" method="POST"><input type="hidden" name="token" value="${token}"><button class="button" type="submit">Confirm my email</button></form>`:
   '<a class="button" href="/">Return to portal</a>';
- return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title>
-<link rel="stylesheet" href="/verify-email.css"></head>
-<body><main>
-<div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>
-<p class="eyebrow">${success?'Verification complete':valid?'Email verification':'Verification issue'}</p>
-<h1>${title}</h1><p>${message}</p>
-${valid?'<div class="note">This confirmation link expires 24 hours after it was sent. If you did not request email alerts, you can safely close this page.</div>':''}
-${action}
-${valid?'<a class="return-link" href="/">Back to portal</a>':''}
-</main></body></html>`;
+ return renderPortalPage({
+  title,colorScheme:true,brand:true,
+  eyebrow:success?'Verification complete':valid?'Email verification':'Verification issue',
+  body:`<p>${message}</p>${valid?'<div class="note">This confirmation link expires 24 hours after it was sent. If you did not request email alerts, you can safely close this page.</div>':''}${action}${valid?'<a class="return-link" href="/">Back to portal</a>':''}`
+ });
 }
 app.get('/email/verify',(req,res)=>{
  const token=typeof req.query.token==='string'&&/^[a-f0-9]{64}$/.test(req.query.token)?req.query.token:null;

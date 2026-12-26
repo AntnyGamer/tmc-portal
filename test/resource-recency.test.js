@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,createPool}=require('./helpers/server-harness');
 const {schema,createRecentResourceCounter}=require('../src/data/resource-recency');
 
 const file=(id,createdTime='2020-01-01T00:00:00.000Z')=>({id,createdTime});
@@ -11,10 +11,7 @@ async function setup(t,{initial=[],refreshMs=300000,scanResourceFiles,adminDrive
  await pg.exec(schema);
  let files=initial,scans=0;
  const drive={enabled:()=>true,scanResourceFiles:scanResourceFiles||(()=>(scans++,Promise.resolve(files.map(x=>({...x})))))};
- const rawPool={
-  query:(...args)=>pg.query(...args),
-  connect:async()=>({query:(...args)=>pg.query(...args),release(){}})
- };
+ const rawPool=createPool(pg);
  const pool=wrapPool?wrapPool(rawPool):rawPool;
  const counter=createRecentResourceCounter({pool,drives:{member:drive,admin:adminDrive||drive},refreshMs});
  return {counter,pg,setFiles:next=>{files=next;},scans:()=>scans};

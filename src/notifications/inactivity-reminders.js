@@ -50,7 +50,7 @@ async function sendInactivityReminders(pool){
    RETURNING p.id::text,p.name,p.email_address,p.portal_last_visit_at::text AS visit`);
    if(!item)break;
    // Recheck preferences, address and activity immediately before delivery.
-   const current=await pool.query(`SELECT ${builtins.content('inactivity')} AS content FROM people WHERE id=$1 AND is_active AND ${builtins.enabled('inactivity')} AND password_hash IS NOT NULL
+   const current=await pool.query(`SELECT ${builtins.content('inactivity')} AS content FROM people WHERE id=$1 AND ${activeAccountSql()} AND ${builtins.enabled('inactivity')}
     AND email_inactivity_enabled AND email_address=$2 AND (email_pending IS NULL OR email_verify_expires<=NOW()) AND portal_last_visit_at=$3`,[item.id,item.email_address,item.visit]);
    if(!current.rows.length)continue;
    try{

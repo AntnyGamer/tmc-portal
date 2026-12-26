@@ -8,6 +8,7 @@ const {UUID,problem,field,isoDate}=require('./member-hub-common');
 const {safeEqualText}=require('../process-utils');
 const {verifyTurnstile}=require('./turnstile');
 const {emailAddress,emailAvailable}=require('../notifications/email-delivery');
+const {renderPortalPage}=require('../notifications/email-template');
 
 const APPLY='/api/public/membership-application';
 const CONFIRM='/membership-application/verify';
@@ -322,7 +323,10 @@ function verificationPage(state,receipt=''){
  }[state];
  const script=state==='confirm'?'<script defer src="/confirm-membership-email.js"></script>':
   (receipt?'<meta name="website-analytics-receipt" content="'+receipt+'"><script defer src="/membership-analytics.js"></script>':'');
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>${title} · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css">${script}</head><body><main><div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1>${content}${state==='confirm'?'<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a>':''}</main></body></html>`;
+ return renderPortalPage({
+  title,colorScheme:true,brand:true,eyebrow,head:script,
+  body:`${content}${state==='confirm'?'<a class="return-link" href="https://www.themoralcoalition.org/apply">Back to the application</a>':''}`
+ });
 }
 
 function registerMembershipIntake(app,{pool,key,ensureDatabase,throttle,session,requireMember,requireAdmin,
