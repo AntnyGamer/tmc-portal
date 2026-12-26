@@ -127,15 +127,17 @@
    ()=>current===epoch
   );
  }
- function layout(title,html,tools=''){
+ function layout(title,html,tools='',preservePosition=false){
   const register=page==='pos';
   panel.innerHTML=`<header class="pos-heading">
    ${register?button('exit',icon('back'),'text-btn','aria-label="Return to portal" title="Return to portal"'):''}<h2 id="posTitle" tabindex="-1">${e(title)}</h2>${tools}
   </header><p id="posError" role="alert" class="error" tabindex="-1"></p>
   <div class="pos-body">${html}</div>`;
   updateBankSyncButtons();
-  $('posTitle').focus({preventScroll:true});
-  window.scrollTo?.({top:0,behavior:'instant'});
+  if(!preservePosition){
+   $('posTitle').focus({preventScroll:true});
+   window.scrollTo?.({top:0,behavior:'instant'});
+  }
  }
  const registerTools=()=>canManage()?button('manage',icon('manage'),'small-btn','aria-label="Open Financials" title="Open Financials"'):'';
  function open(target){
@@ -190,11 +192,11 @@
    plaidMode:data.status.plaidMode,gofundmeEnabled:data.status.gofundmeEnabled,preview:data.status.preview,
    donationSync:data.register.donationSync,reviews:data.reviews};
  }
- async function reloadFinancials(current,params=''){
-  const data=await get('financials'+params);
+ async function reloadFinancials(current,params='',preservePosition=false){
+  const data=await get('financials'+params,{cache:'no-store'});
   if(current!==epoch)return;
   applyFinancials(data);
-  return renderWorkspace();
+  return renderWorkspace(preservePosition);
  }
  function fresh(recoverId){
   clearTimeout(timer);remember(recoverId);attempt=sale=null;
@@ -521,7 +523,7 @@
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
     picker+'</section>';
   });
-  return '<details><summary>Monthly & annual summaries'+(count?' · '+count+' to check':'')+'</summary>'+
+  return '<details class="fin-summaries"><summary>Monthly & annual summaries'+(count?' · '+count+' to check':'')+'</summary>'+
    '<div class="pos-stack">'+entries.join('')+'</div></details>';
  }
  function bankRowHtml(t){
@@ -708,13 +710,19 @@
    ${general?`<section class="pos-report-block"><div class="pos-line"><div><strong>Default register settings</strong><small>${general.config.methods.map(k=>names[k]).join(', ')}</small></div>${button('edit',icon('edit'),'small-btn','aria-label="Edit register settings" title="Edit register settings" data-id="'+general.id+'"')}</div></section>`:''}
   </div>`;
  }
- function renderWorkspace(){
+ function renderWorkspace(preservePosition=false){
+  const scrollY=window.scrollY;
+  const moreOpen=preservePosition&&panel.querySelector('.fin-more')?.open;
+  const summariesOpen=preservePosition&&panel.querySelector('.fin-summaries')?.open;
   const reviewForms=()=>panel.querySelectorAll('form[data-bank-review],form[data-bank-link],form[data-match-event],form[data-dismiss-event]');
   const draftKey=form=>JSON.stringify(Object.entries(form.dataset));
   const drafts=new Map([...reviewForms()].map(form=>[draftKey(form),[...new FormData(form)]]));
   const title=tab==='fundraisers'?'Fundraisers':'Financials';
   const body=tab==='transactions'?renderTransactions():tab==='review'?renderReview():tab==='fundraisers'?renderFundraisers():renderOverview();
-  layout(title,`${workspaceTabs()}${body}`,button('register',icon('register')+'Open register','primary'));
+  layout(title,`${workspaceTabs()}${body}`,button('register',icon('register')+'Open register','primary'),preservePosition);
+  if(moreOpen&&panel.querySelector('.fin-more'))panel.querySelector('.fin-more').open=true;
+  if(summariesOpen&&panel.querySelector('.fin-summaries'))panel.querySelector('.fin-summaries').open=true;
+  if(preservePosition)window.scrollTo?.({top:scrollY,behavior:'instant'});
   for(const form of reviewForms())for(const [name,value] of drafts.get(draftKey(form))||[]){
    const field=form.elements.namedItem(name);
    if(field&&(field.tagName!=='SELECT'||[...field.options].some(option=>option.value===value)))field.value=value;
@@ -1044,9 +1052,15 @@
      return reloadFinancials(current);
     case 'toggle-account':{
      const acct=control.dataset.account,include=control.dataset.included==='true';
+     if(!window.confirm(include?'Include this bank account in Financials?':'Exclude this bank account from Financials?'))return;
      await post('plaid/accounts/'+encodeURIComponent(acct),{included:include});
-     if(include)await post('plaid/sync',{}).catch(()=>{});
-     return reloadFinancials(current);
+     if(current!==epoch)return;
+     await reloadFinancials(current,'',true);
+     if(include&&current===epoch){
+      await post('plaid/sync',{});
+      if(current===epoch)await reloadFinancials(current,'',true);
+     }
+     return;
     }
     case 'sync':case 'statement-verify':{
      const verify=action==='statement-verify',saleId=sale.id;
