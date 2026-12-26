@@ -221,7 +221,7 @@
   if(nextAssignment&&!tasks.includes(nextAssignment)&&(!agenda.length||overdueAt()(nextAssignment))){
    rows.unshift(dashboardRow('task-workspace',nextAssignment.title,nextAssignment.id,overdueAt()(nextAssignment)?'Overdue':'Next assignment · '+assignmentCaption(nextAssignment)));
   }
-  if(!agenda.length&&dashboard)rows.unshift('<div class="day-clear"><strong>You&#39;re all caught up!</strong><p>No events or deadlines today.</p><button type="button" class="text-btn" data-hub="opportunities">Explore ways to get involved</button></div>');
+  if(!agenda.length&&dashboard)rows.unshift('<div class="day-clear"><p>Your schedule is clear today.</p><button type="button" class="text-btn" data-hub="opportunities">Explore ways to get involved</button></div>');
   if(agenda.length>4)rows.push('<details><summary>Show '+(agenda.length-4)+' more today</summary>'+agenda.slice(4).map(entry=>entry.row).join('')+'</details>');
   $('hubPriority').hidden=false;
   cardList($('hubPriorityAction'),rows.join(''),'Loading today’s schedule…');
