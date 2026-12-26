@@ -853,7 +853,7 @@ function refreshDeadlines(){
  if(!authenticated())return;
  const now=Date.now();
  let overdueChanged=false;
- if(state.overdueOnly){
+ if(state.overdueOnly||(!state.mineOnly&&state.view==='current')){
   const before=overdueAt(lastTaskRenderAt),after=overdueAt(now);
   overdueChanged=state.tasks.some(task=>before(task)!==after(task));
  }
@@ -874,7 +874,7 @@ function refreshDeadlines(){
    else if(!late)label?.remove();
   }
  }
- if(filterChanged&&state.overdueOnly)render();
+ if(filterChanged&&(state.overdueOnly||(!state.mineOnly&&state.view==='current')))render();
  window.TMCContent?.onRender();
 }
 function reload(options){
