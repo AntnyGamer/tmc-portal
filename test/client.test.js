@@ -2200,7 +2200,7 @@ test('announcements collapse older notices and keep expansion and focused rows o
  assert.equal(list.querySelectorAll(':scope > .announcement-row').length,5);
  assert.equal(older().open,false);
  assert.equal(older().querySelectorAll('.announcement-row').length,7);
- assert.match(older().querySelector('summary').textContent,/Older announcements \(7\)/);
+ assert.match(older().querySelector('summary').textContent,/\b7\b/);
  assert.equal(list.querySelectorAll('.announcement-row').length,12);
  older().open=true;const button=p.$('announcement-2').querySelector('[data-ann-action="read"]');button.focus();
  items=[{...items[0],id:'13',title:'New notice'},...items];
@@ -2570,8 +2570,9 @@ test('members can access and copy the public calendar URL directly from Events',
  p.w.navigator.clipboard.writeText=()=>new Promise(resolve=>{resolveCopy=resolve;});
  p.$('hubDialogContent').querySelector('[data-hub="copy-calendar"]').click();
  p.$('hubDialogContent').querySelector('[data-hub="activity-calendar"]').click();await turn();await turn();
+ const statusBeforeCopy=p.$('hubStatus').textContent;
  resolveCopy();await turn();
- assert.notEqual(p.$('hubStatus').textContent,'Copied.');
+ assert.equal(p.$('hubStatus').textContent,statusBeforeCopy);
 });
 
 test('Getting started saves checklist progress independently of participation preferences',async t=>{

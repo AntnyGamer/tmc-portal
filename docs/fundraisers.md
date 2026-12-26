@@ -1,6 +1,6 @@
 # TMC fundraiser register
 
-Open **Register** at `/pos` or use the installed portal’s Register shortcut. On phones the link is in **More**. The register needs an internet connection. Cash, Zelle and Cash App work without Stripe.
+Open **Register** at `/pos` or use Register in the portal navigation. On phones the link is in **More**. The register needs an internet connection. Cash, Zelle and Cash App work without Stripe.
 
 ## Access and setup
 
