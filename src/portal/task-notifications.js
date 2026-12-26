@@ -1,5 +1,6 @@
 'use strict';
 const {activeAccountSql}=require('./permissions');
+const {deadline,eligible}=require('./responsibilities');
 const builtins=require('./builtin-automations');
 
 // Completion and delivery happen in the same database statement as the task write.
@@ -55,10 +56,9 @@ async function queueDeadlineReminders(database,personId=null){
  return database.query(`WITH due AS (
   SELECT t.id,p.id AS person_id,p.name,t.title,d.deadline FROM tasks t JOIN people p ON p.id=t.person_id
   CROSS JOIN LATERAL (
-   SELECT COALESCE(t.due_at,(t.due_date::timestamp+INTERVAL '1 day') AT TIME ZONE 'America/New_York',t.repeat_at) AS deadline
+   SELECT ${deadline} AS deadline
   ) d
-  WHERE ${audience} AND t.status='current' AND t.deleted_at IS NULL
-   AND t.blocked_at IS NULL AND (t.repeat_days IS NULL OR t.completion_notified=FALSE)
+  WHERE ${audience} AND ${eligible}
    AND ${builtins.enabled('deadline')} AND d.deadline>NOW() AND d.deadline<=NOW()+${builtins.timing('deadline')}*INTERVAL '1 hour'
  ), added AS (
   INSERT INTO task_notifications(task_id,actor_id,actor_name,task_title,kind,reminder_key)

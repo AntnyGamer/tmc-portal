@@ -1,5 +1,5 @@
 'use strict';
-const {loadServiceWorker}=require('./helpers/server-harness');
+const {loadServiceWorker,withEnv}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
@@ -10,22 +10,13 @@ const {generateKeys,vapidKey,available,validEndpoint,validEncryptionKeys,sendPen
 
 const ENDPOINT='https://fcm.googleapis.com/fcm/send/example-endpoint';
 function withVapidKeys(t,configure=true){
- const previous=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- t.after(()=>restoreVapidKeys(previous));
- if(!configure)return null;
+ if(!configure){withEnv(t,{VAPID_PUBLIC_KEY:undefined,VAPID_PRIVATE_KEY:undefined});return null;}
  const keys=generateKeys();
- process.env.VAPID_PUBLIC_KEY=keys.publicKey;
- process.env.VAPID_PRIVATE_KEY=keys.privateKey;
+ withEnv(t,{VAPID_PUBLIC_KEY:keys.publicKey,VAPID_PRIVATE_KEY:keys.privateKey});
  return keys;
 }
 const CLAIM='2026-12-02 12:00:00.123456+00';
 const deviceKeys=()=>({push_p256dh:generateKeys().publicKey,push_auth:crypto.randomBytes(16).toString('base64url')});
-function restoreVapidKeys(previous){
- if(previous[0]===undefined)delete process.env.VAPID_PUBLIC_KEY;
- else process.env.VAPID_PUBLIC_KEY=previous[0];
- if(previous[1]===undefined)delete process.env.VAPID_PRIVATE_KEY;
- else process.env.VAPID_PRIVATE_KEY=previous[1];
-}
 test('push key generator script resolves its module and produces a matching key pair',()=>{
  const script=path.join(__dirname,'..','scripts','create-push-keys.js');
  const output=execFileSync(process.execPath,[script],{encoding:'utf8',timeout:5000});
@@ -185,6 +176,7 @@ test('changing a push subscription during a sweep cancels stale delivery and cle
   CREATE TABLE notification_recipients (person_id bigint, notification_id bigint);
   CREATE TABLE task_notifications (id bigint, task_id bigint, kind text);
   CREATE TABLE tasks (id bigint, person_id bigint);
+  CREATE VIEW current_task_recipients AS SELECT * FROM notification_recipients;
   CREATE TABLE portal_announcements (id bigint, archived boolean, audience text);
   CREATE TABLE hub_notices (id bigint, person_id bigint, read_at timestamptz, kind text DEFAULT 'resource', reason text);
   INSERT INTO people VALUES (7,true,'fixture','other',false),(8,true,'fixture','leadership',false);

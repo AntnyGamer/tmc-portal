@@ -161,7 +161,8 @@ function buildWebsitePanel(){
   <form id="automation-form" class="hub-form">
    <div class="hub-fields website-fields">
     <label>Name <input maxlength="100" required name="name"></label><label>Trigger <select name="event" required></select></label>
-    <label>Action <select name="action"><option value="portal">Portal notification</option><option value="email">Administrator email</option></select></label>
+    <label>Action <select name="action"><option value="portal">Portal notification</option><option value="email">Email</option><option value="portal_email">Portal and email</option><option value="task">Assign task due in 7 days</option></select></label>
+    <label>Condition at delivery <select name="predicate"><option value="always">Always</option><option value="overdue">Recipient has overdue work</option><option value="onboarding">Onboarding incomplete</option></select></label>
     <label>Send to <select name="audience"><option value="admins">Administrators</option><option value="member">Affected member</option></select></label>
     <label>Delay (minutes) <input name="delayMinutes" type="number" value="0" min="0" max="43200" required></label>
    </div>
@@ -1488,12 +1489,16 @@ const automationForm=$('automation-form');
 let automationId=null,automationEmail=false;
 function automationInputs(){
  const inputs=automationForm.elements;
- const member=['application_approved','account_activated','member_inactive'].includes(inputs.event.value)&&inputs.action.value==='portal';
+ inputs.action.querySelector('[value="task"]').textContent=inputs.event.value==='upcoming_event'?'Assign task due at event start':'Assign task due in 7 days';
+ const member=['application_approved','account_activated','member_inactive'].includes(inputs.event.value)&&['portal','task'].includes(inputs.action.value);
  inputs.audience.options[1].disabled=!member;
- if(!member)inputs.audience.value='admins';
- const email=inputs.action.value==='email',canEdit=canDo('automationEmail');
- inputs.action.querySelector('[value="email"]').disabled=!canEdit&&!email;
- inputs.action.querySelector('[value="portal"]').disabled=!canEdit&&email;
+ if(!member&&inputs.audience.value==='member')inputs.audience.value='admins';
+ const onboarding=inputs.predicate.querySelector('[value="onboarding"]');
+ onboarding.disabled=inputs.audience.value!=='member';
+ if(onboarding.disabled&&inputs.predicate.value==='onboarding')inputs.predicate.value='always';
+ const email=inputs.action.value.includes('email'),canEdit=canDo('automationEmail');
+ for(const option of inputs.action.options)option.disabled=(!canEdit&&(email?option.value!==inputs.action.value:option.value.includes('email')))||(option.value==='task'&&!canDo('assignments')&&!option.selected);
+ for(const option of inputs.audience.options)if(option.value!=='member')option.disabled=email&&!canEdit&&!option.selected;
  inputs.name.readOnly=inputs.content.readOnly=email&&!canEdit;
  inputs.enabled.disabled=!automationId||email&&!automationEmail;
  if(inputs.enabled.disabled)inputs.enabled.checked=false;
@@ -1505,6 +1510,7 @@ function editAutomation(item=null){
  $('automation-title').textContent=item?'Edit automation':'New automation';
  if(item){
   for(const field of ['name','event','action','audience','content'])automationForm.elements[field].value=item[field];
+  automationForm.elements.predicate.value=item.predicate||'always';
   automationForm.elements.delayMinutes.value=item.delay_minutes;
   automationForm.elements.enabled.checked=Boolean(item.enabled_at);
  }
@@ -1516,6 +1522,7 @@ async function loadAutomations(){
  $('custom-automations').hidden=!canDo('automations');
  if(!canDo('automations'))return;
  automationEmail=data.emailAvailable;
+ automationForm.elements.audience.replaceChildren(new Option('Administrators','admins'),new Option('Affected member','member'),...(data.roles||[]).map(role=>new Option(role,role)));
  $('automation-status').textContent=data.runner?
   (data.emailAvailable?'':'Email delivery for custom rules is unavailable in this configuration.'):
   'Rules can be prepared in preview. Executions are disabled here.';
@@ -1529,7 +1536,7 @@ async function loadAutomations(){
    await request('automations',{id:item.id,enabled:false});
    await loadAutomations();
   })));
-  return [item.name,data.events[item.event]||item.event,item.action==='portal'?'Portal notification':'Administrator email',
+  return [item.name,data.events[item.event]||item.event,({portal:'Portal notification',portal_email:'Portal and email',email:'Email',task:'Assignment'})[item.action],
    pill(item.enabled_at?'enabled':'disabled'),actions];
  });
  const history=reportTable('Recent executions',['Rule','Trigger','Scheduled','Status','Attempts'],
@@ -1622,6 +1629,7 @@ $('automation-load').onclick=action('automation-status',loadAutomations);
 $('automation-new').onclick=()=>{editAutomation();$('automation-title').focus();};
 automationForm.elements.event.onchange=automationInputs;
 automationForm.elements.action.onchange=automationInputs;
+automationForm.elements.audience.onchange=automationInputs;
 automationForm.onsubmit=action('automation-status',async()=>{
  const fields=Object.fromEntries(new FormData(automationForm));
  await request('automations',{...fields,id:automationId??undefined,delayMinutes:Number(fields.delayMinutes),enabled:fields.enabled==='on'});

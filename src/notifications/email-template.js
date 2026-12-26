@@ -21,4 +21,19 @@ function renderEmail({title,paragraphs=[],details=[],code,steps=[],action,links=
    footer.map(paragraph).join('')+(unsubscribeUrl?'<a href="'+escapeHtml(unsubscribeUrl)+'">Unsubscribe</a>':'')+'</div>':'')+
   '</div>';
 }
-module.exports={renderEmail,escapeHtml,lines};
+function renderPortalPage({title,body,description='',robots='noindex',colorScheme=false,styles=['/verify-email.css'],head='',brand=false,eyebrow=''}){
+ const meta=[
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width,initial-scale=1">',
+  description?`<meta name="description" content="${escapeHtml(description)}">`:'',
+  robots?`<meta name="robots" content="${robots}">`:'',
+  colorScheme?'<meta name="color-scheme" content="light dark">':'',
+  `<title>${escapeHtml(title)} · The Moral Coalition</title>`,
+  ...styles.map(href=>`<link rel="stylesheet" href="${href}">`),
+  head
+ ].filter(Boolean).join('');
+ const header=(brand?'<div class="brand"><img src="/assets/tmc-logo-74.3e213b97ea2f.webp" width="44" height="44" alt="">The Moral Coalition</div>':'')+
+  (eyebrow?`<p class="eyebrow">${escapeHtml(eyebrow)}</p>`:'');
+ return `<!doctype html><html lang="en"><head>${meta}</head><body><main>${header}<h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
+}
+module.exports={renderEmail,renderPortalPage,escapeHtml,lines};

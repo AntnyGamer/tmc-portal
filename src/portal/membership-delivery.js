@@ -1,9 +1,9 @@
 'use strict';
 const {sendEmail,publicPortalOrigin,emailAvailable}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
+const {onboardingSteps}=require('./member-profile');
 const builtins=require('./builtin-automations');
 const socialLinks=require('./social-links');
-const {productionMain}=require('./deployment-env');
 const {CONFIRM,verificationToken,activationCode,activationDigest}=require('./membership-intake');
 function applicationEmail(item,key,origin){
  switch(item.kind){
@@ -64,9 +64,9 @@ async function processMembershipDelivery(pool,{key,deliver=sendEmail}){
   ), claimed AS (
    UPDATE membership_delivery j SET claimed_until=NOW()+INTERVAL '90 seconds',attempts=j.attempts+1
    FROM next WHERE j.application_id=next.application_id AND j.kind=next.kind
-   RETURNING j.application_id,j.kind,j.generation,j.attempts
+   RETURNING j.application_id,j.kind,j.generation,j.attempts,j.admin_resend_at
   ) SELECT a.id,a.email,a.status,a.verify_expires_at,a.person_id,
-    c.kind,c.generation,c.attempts,(SELECT content FROM portal_builtin_automation WHERE kind=c.kind) AS content,
+    c.kind,c.generation,c.attempts,c.admin_resend_at,(SELECT content FROM portal_builtin_automation WHERE kind=c.kind) AS content,
     p.activation_expires_at,p.is_active AS person_active,
     p.email_address AS person_email,p.password_hash IS NOT NULL AS activated,p.activation_hash
    FROM claimed c JOIN membership_applications a ON a.id=c.application_id LEFT JOIN people p ON p.id=a.person_id`);
@@ -75,9 +75,12 @@ async function processMembershipDelivery(pool,{key,deliver=sendEmail}){
   try{
    const active=['pending','approved'].includes(item.status);
    const matchesAccount=item.person_active&&item.person_email===item.email;
+   const setupDone=item.kind==='onboarding'&&!item.admin_resend_at&&(await pool.query(
+    'SELECT 1 FROM hub_profiles WHERE person_id=$1 AND (onboarding_dismissed OR cardinality(onboarding_steps)>=$2)',
+    [item.person_id,onboardingSteps.length])).rowCount;
    const validCode=matchesAccount&&!item.activated&&item.activation_expires_at>Date.now()&&item.activation_hash===activationDigest(key,item.id);
    if((item.kind==='verify'&&item.status==='unverified')||(item.kind==='acknowledge'&&active)||
-    (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount)){
+    (item.kind==='activate'&&validCode)||(item.kind==='onboarding'&&matchesAccount&&!setupDone)){
     origin??=publicPortalOrigin();
     await deliver({to:item.email,...applicationEmail(item,key,origin),idempotencyKey:'tmc-membership-'+item.generation});
     await pool.query(`INSERT INTO membership_delivery_history(application_id,kind,recipient,generation)
@@ -96,10 +99,11 @@ async function processMembershipDelivery(pool,{key,deliver=sendEmail}){
  }
 }
 
+const {liveDeployment}=require('./deployment-env');
 const {startPollingWorker}=require('../process-utils');
 function startMembershipDelivery(pool,key){
  return startPollingWorker({
-  enabled:process.env.NODE_ENV==='production'&&productionMain(),
+  enabled:liveDeployment(),
   intervalMs:30_000,initialDelayMs:5000,
   task:()=>processMembershipDelivery(pool,{key,deliver:emailAvailable()?sendEmail:null}),
   errorLabel:'Membership queue processing failed:'

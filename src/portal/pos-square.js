@@ -1,7 +1,7 @@
 'use strict';
 const {createHmac}=require('node:crypto');
 const {safeEqualText}=require('../process-utils');
-const {productionMain}=require('./deployment-env');
+const {liveDeployment}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
 const {httpError}=require('../http-error');
 const {uniqueConflict,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,CARD_MIN_CENTS,check,findSale,audit,extractPaymentRefs}=require('./pos-store');
@@ -35,7 +35,7 @@ function squareConfig(env=process.env,signingKey=env.SESSION_KEY||''){
  if(!isSandboxApp&&!liveRequested)return null;
  if(isSandboxApp&&liveRequested)return null;
  const live=liveRequested&&!isSandboxApp;
- if(live&&(env.NODE_ENV!=='production'||!productionMain(env)))return null;
+ if(live&&!liveDeployment(env))return null;
  const rawOrigin=env.PUBLIC_BASE_URL?.trim()||'';
  const origin=rawOrigin?URL.parse(rawOrigin):null;
  const safeOrigin=origin&&origin.pathname==='/'&&!origin.search&&!origin.hash&&!origin.username&&!origin.password&&
@@ -256,50 +256,52 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   return {order:null,payment};
  }
 
+ async function eachSquarePage(loadPage,onPage){
+  let cursor=null;
+  for(let page=0;page<5;page++){
+   const data=await loadPage(cursor);
+   await onPage(data);
+   cursor=data?.cursor||null;
+   if(!cursor)break;
+  }
+ }
+
  async function recoverByRef(sale){
   if(!sale.payment_ref)return {order:null,payment:null};
   const createdMs=new Date(sale.created_at).getTime();
   const beginTime=new Date(createdMs-WINDOW_BEFORE_MS).toISOString();
   const endTime=new Date(Math.min(now()+WINDOW_BEFORE_MS,createdMs+WINDOW_AFTER_MS)).toISOString();
   const matches=[];
-  let cursor=null;
-  for(let page=0;page<5;page++){
-   const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,end_time:endTime,sort_order:'ASC',limit:'100'});
-   if(cursor)params.set('cursor',cursor);
-   const data=await api('GET','/v2/payments?'+params.toString());
-   for(const payment of data?.payments||[]){
-    if(!CARD_SOURCES.has(payment.source_type))continue;
-    if(payment.amount_money?.currency!=='USD')continue;
-    if(collectRefs(payment,null).includes(sale.payment_ref))matches.push({order:null,payment});
-   }
-   cursor=data?.cursor||null;
-   if(!cursor)break;
-  }
-  if(!matches.length){
-   let orderCursor=null;
-   for(let page=0;page<5;page++){
-    const orderSearch=await api('POST','/v2/orders/search',{
-     location_ids:[locationId],
-     limit:100,
-     ...(orderCursor?{cursor:orderCursor}:{}),
-     query:{
-      filter:{
-       date_time_filter:{created_at:{start_at:beginTime,end_at:endTime}},
-       state_filter:{states:['COMPLETED','OPEN']}
-      },
-      sort:{sort_field:'CREATED_AT',sort_order:'ASC'}
-     }
-    });
-    for(const order of orderSearch?.orders||[]){
-     if(!collectRefs(null,order).includes(sale.payment_ref))continue;
-     const tender=(order.tenders||[]).find(t=>CARD_SOURCES.has(t.type)&&typeof t.payment_id==='string'&&SQUARE_ID.test(t.payment_id));
-     if(!tender)continue;
-     const payData=await api('GET','/v2/payments/'+encodeURIComponent(tender.payment_id),undefined,{allowNotFound:true});
-     if(payData?.payment)matches.push({order,payment:payData.payment});
+  await eachSquarePage(
+   cursor=>{
+    const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,end_time:endTime,sort_order:'ASC',limit:'100'});
+    if(cursor)params.set('cursor',cursor);
+    return api('GET','/v2/payments?'+params.toString());
+   },
+   data=>{
+    for(const payment of data?.payments||[]){
+     if(!CARD_SOURCES.has(payment.source_type))continue;
+     if(payment.amount_money?.currency!=='USD')continue;
+     if(collectRefs(payment,null).includes(sale.payment_ref))matches.push({order:null,payment});
     }
-    orderCursor=orderSearch?.cursor||null;
-    if(!orderCursor)break;
    }
+  );
+  if(!matches.length){
+   await eachSquarePage(
+    cursor=>api('POST','/v2/orders/search',{
+     location_ids:[locationId],limit:100,...(cursor?{cursor}:{}),
+     query:{filter:{date_time_filter:{created_at:{start_at:beginTime,end_at:endTime}},state_filter:{states:['COMPLETED','OPEN']}},sort:{sort_field:'CREATED_AT',sort_order:'ASC'}}
+    }),
+    async orderSearch=>{
+     for(const order of orderSearch?.orders||[]){
+      if(!collectRefs(null,order).includes(sale.payment_ref))continue;
+      const tender=(order.tenders||[]).find(t=>CARD_SOURCES.has(t.type)&&typeof t.payment_id==='string'&&SQUARE_ID.test(t.payment_id));
+      if(!tender)continue;
+      const payData=await api('GET','/v2/payments/'+encodeURIComponent(tender.payment_id),undefined,{allowNotFound:true});
+      if(payData?.payment)matches.push({order,payment:payData.payment});
+     }
+    }
+   );
   }
   const unique=new Map(matches.map(m=>[m.payment.id,m]));
   const active=[...unique.values()].filter(m=>!['FAILED','CANCELED'].includes(m.payment.status));
@@ -340,15 +342,14 @@ function createSquare(pool,config,{fetchImpl=globalThis.fetch,now=Date.now}={}){
   // Catch refunds initiated in the Square Dashboard if refund_ids lagged behind.
   if(reportedRefunded>completed&&!pending){
    const beginTime=new Date(new Date(payment.created_at||sale.paid_at||sale.created_at).getTime()-3600_000).toISOString();
-   let refundCursor=null;
-   for(let page=0;page<5;page++){
-    const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,sort_order:'DESC',limit:'100'});
-    if(refundCursor)params.set('cursor',refundCursor);
-    const list=await api('GET','/v2/refunds?'+params.toString());
-    for(const r of list?.refunds||[])if(r.payment_id===payment.id)ingest(r);
-    refundCursor=list?.cursor||null;
-    if(!refundCursor)break;
-   }
+   await eachSquarePage(
+    cursor=>{
+     const params=new URLSearchParams({location_id:locationId,begin_time:beginTime,sort_order:'DESC',limit:'100'});
+     if(cursor)params.set('cursor',cursor);
+     return api('GET','/v2/refunds?'+params.toString());
+    },
+    list=>{for(const r of list?.refunds||[])if(r.payment_id===payment.id)ingest(r);}
+   );
   }
   check(completed<=sale.amount,'Reconcile this refund in Square.',409);
   if(reportedRefunded>completed&&!pending)check(false,'Reconcile this refund in Square.',409);

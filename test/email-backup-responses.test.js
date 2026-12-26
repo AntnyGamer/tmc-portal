@@ -4,7 +4,7 @@ process.env.SESSION_KEY='synthetic-feature-test-session-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {patchPgPool,withPgApp}=require('./helpers/server-harness');
+const {patchPgPool,withPgApp,mockResend,withEnv}=require('./helpers/server-harness');
 let database;
 patchPgPool(()=>database);
 const {app,encodePassword,initializeDatabase}=require('../server');
@@ -47,13 +47,10 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
  const {db,base,request}=await withPgApp(t,app);
  database=db;
  await initializeDatabase();
- const nativeFetch=global.fetch,deliveries=[];
- global.fetch=async(url,opts)=>{
-  if(String(url).startsWith('https://api.resend.com/')){deliveries.push(JSON.parse(opts.body));return new Response(JSON.stringify({id:'synthetic'}),{status:200,headers:{'Content-Type':'application/json'}});}
-  return nativeFetch(url,opts);
- };
- try{
-  process.env.RESEND_API_KEY='test-only-key';process.env.EMAIL_FROM='TMC <notifications@example.org>';process.env.PUBLIC_BASE_URL='https://portal.example.org';
+ const deliveries=[];
+ mockResend(t,async(_url,opts)=>{deliveries.push(JSON.parse(opts.body));return new Response(JSON.stringify({id:'synthetic'}),{status:200,headers:{'Content-Type':'application/json'}});});
+ withEnv(t,{RESEND_API_KEY:'test-only-key',EMAIL_FROM:'TMC <notifications@example.org>',PUBLIC_BASE_URL:'https://portal.example.org'});
+ {
   const pass1=await encodePassword('ADMIN_PASSWORD'),pass2=await encodePassword('MEMBER_PASSWORD');
   await database.query("INSERT INTO people(name,rank,roles,is_admin,portal_type,password_hash) VALUES('Example Admin','President',ARRAY['President'],TRUE,'leadership',$1),('Example Member','Secretary',ARRAY['Secretary'],FALSE,'leadership',$2)",[pass1,pass2]);
   async function login(id,password){const r=await request('/api/member','POST',{entry_type:'leadership',name:id==='1'?'Example Admin':'Example Member',password});assert.equal(r.status,200);return r.cookie;}
@@ -99,7 +96,5 @@ test('admin backup excludes secrets; email setup is skippable and requires addre
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.enabled,false);
   assert.equal((await request('/api/email-preferences','GET',undefined,member)).body.inactivityEnabled,false);
   assert.equal((await database.query('SELECT portal_last_visit_at FROM people WHERE id=2')).rows[0].portal_last_visit_at,null);
- }finally{
-  global.fetch=nativeFetch;delete process.env.RESEND_API_KEY;delete process.env.EMAIL_FROM;delete process.env.PUBLIC_BASE_URL;
  }
 });

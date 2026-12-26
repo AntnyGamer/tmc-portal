@@ -2,13 +2,16 @@
 (()=>{
  const panel=$('posPanel'),e=escapeHtml;
  const generalId='00000000-0000-4000-8000-000000000001';
- const names={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const paymentMethods={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const names={...paymentMethods,gofundme:'GoFundMe',square:'Square',bank:'Bank'};
  const verificationLabels={
   provider_verified:'Square-verified',
   email_detected:'Email-detected',
-  manual:'Manual confirmation'
+  manual:'Confirmed manually'
  };
- const eventStates={matched:'Matched',reconciled:'Reconciled',unmatched:'Unmatched',conflict:'Needs review',ignored:'Ignored'};
+ const states={paid:'Completed',pending:'Waiting for payment',awaiting_transfer:'Waiting for transfer',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
+ const bankStates={matched:'Matched',needs_review:'Needs review',reviewed:'Reviewed',ignored:'Ignored'};
+ const kindLabels={income:'Income',expense:'Expense',transfer:'Internal transfer'};
  const symbol={
   cash:'M2 5h20v14H2zM12 9a3 3 0 100 6 3 3 0 000-6M5 12h.1M19 12h.1',
   card:'M2 5h20v14H2zM2 10h20M6 15h3',
@@ -23,11 +26,11 @@
   register:'M5 4h14v11H5z M2 20l3-5h14l3 5z M9 8h6 M9 11h2'
  };
  const icon=key=>'<svg class="tmc-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"><path d="'+symbol[key]+'"/></svg>';
- const states={paid:'Paid',pending:'Awaiting payment',awaiting_transfer:'Awaiting transfer',partial:'Partially refunded',refund_pending:'Refund pending',refunded:'Refunded',void:'Voided'};
  const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
- const money=n=>dollars.format(n/100);
+ const money=n=>dollars.format((Number(n)||0)/100);
+ const signedMoney=n=>(Number(n)>0?'+':'')+money(n);
  function parseMoney(value){
-  const match=/^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(value.trim());
+  const match=/^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(String(value??'').trim());
   if(!match)throw Error('Enter a dollar amount with up to two decimal places.');
   return Number(match[1])*100+Number((match[2]||'').padEnd(2,'0'));
  }
@@ -37,13 +40,16 @@
  const get=(path,opts)=>api('/api/pos/'+path,{timeoutMs:30000,...opts});
  const post=(path,data)=>apiJson('/api/pos/'+path,'POST',data,{timeoutMs:30000});
  const canManage=()=>canDo('fundraisers');
- const matchingMode=row=>info.cardMode===(row.sandbox?'sandbox':'live');
+ const matchingMode=row=>info?.status?.cardMode===(row.sandbox?'sandbox':'live')||info?.cardMode===(row.sandbox?'sandbox':'live');
  const isSquareCard=row=>row.method==='card'&&row.provider==='square';
  const isLegacyCard=row=>row.method==='card'&&row.provider!=='square';
  const verifyLabel=row=>{
   if(isLegacyCard(row))return 'Archived card record';
-  if(row.verification&&verificationLabels[row.verification])return verificationLabels[row.verification]+(row.reconciled_at?' · Statement reconciled':'');
-  if(row.status==='paid'&&row.method==='cash')return 'Manual confirmation';
+  if(row.verification&&verificationLabels[row.verification]){
+   const label=row.verification==='provider_verified'&&row.method!=='card'?'Bank-verified':verificationLabels[row.verification];
+   return label+(row.reconciled_at?' · Reconciled':'');
+  }
+  if(row.status==='paid'&&row.method==='cash')return 'Confirmed manually';
   return '';
  };
  const detectMobile=()=>{
@@ -74,39 +80,35 @@
   let stateToken=meta||'';
   if(data){try{stateToken=String(JSON.parse(data)?.state||'');}catch{}}
   const saleId=/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\./.exec(stateToken)?.[1]||null;
-  // Strip callback parameters immediately so reloads never replay a return URL.
   history.replaceState?.(null,'',location.pathname);
   return {saleId,callback:payload};
  }
- let epoch=0,page='',busy=false,timer=null,info,fund,cart,sale,filters,editKey,attempt;
+ let epoch=0,page='',tab='overview',busy=false,timer=null,info,fin,fund,cart,sale,bankTx,lastBankRows=[],filters,editKey,attempt;
  const storageKey=()=>'tmc-register-id-'+state.personId;
  function remember(key){
-  // Store only an opaque lookup key in this tab, never a receipt or card details.
   try{if(key)sessionStorage.setItem(storageKey(),key);else sessionStorage.removeItem(storageKey());}catch{}
  }
  function remembered(){try{return sessionStorage.getItem(storageKey());}catch{return null;}}
  function close(){
-  epoch++;clearTimeout(timer);page='';busy=false;
-  info=fund=cart=sale=filters=editKey=attempt=null;
+  epoch++;clearTimeout(timer);page='';tab='overview';busy=false;
+  info=fin=fund=cart=sale=bankTx=filters=editKey=attempt=null;lastBankRows=[];
   panel.replaceChildren();
  }
  async function run(job){
   if(busy)return;
   const current=epoch;
-  busy=true;panel.setAttribute('aria-busy','true');
-  const error=$('posError');
-  if(error)error.textContent='';
-  try{await job();}
-  catch(err){
-   if(current===epoch&&$('posError')){
-    $('posError').textContent=err.message;
-    $('posError').focus();
+  await runAction(
+   active=>{busy=active;if(active)panel.setAttribute('aria-busy','true');else panel.removeAttribute('aria-busy');if(active&&$('posError'))$('posError').textContent='';},
+   message=>{
+    const error=$('posError');
+    if(!error)return;
+    error.textContent=message;error.focus();
     const body=panel.querySelector('.pos-body');
     if(body?.querySelector('[data-pos-loading]'))body.innerHTML=button('reload','Retry');
-   }
-  }finally{
-   if(current===epoch){busy=false;panel.removeAttribute('aria-busy');}
-  }
+   },
+   job,
+   ()=>current===epoch
+  );
  }
  function layout(title,html,tools=''){
   const register=page==='pos';
@@ -117,23 +119,28 @@
   $('posTitle').focus({preventScroll:true});
   window.scrollTo?.({top:0,behavior:'instant'});
  }
- const registerTools=()=>canManage()?button('manage',icon('manage'),'small-btn','aria-label="Manage fundraisers" title="Manage fundraisers"'):'';
+ const registerTools=()=>canManage()?button('manage',icon('manage'),'small-btn','aria-label="Open Financials" title="Open Financials"'):'';
  function open(target){
   if(!authenticated()||(!canManage()&&(target!=='pos'||!canDo('register'))))return;
   if(page===target&&busy)return;
   const incoming=target==='pos'?readSquareCallback():null;
-  close();page=target;
-  showPortalPage(panel,target);
-  layout(target==='pos'?'Register':'Fundraisers','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
+  close();
+  page=target==='pos'?'pos':'financials';
+  tab=target==='fundraisers'?'fundraisers':'overview';
+  showPortalPage(panel,target==='pos'?'pos':target);
+  layout(target==='pos'?'Register':target==='fundraisers'?'Fundraisers':'Financials','<p role="status" data-pos-loading>Loading…</p>',target==='pos'?registerTools():'');
   run(async()=>{
    const current=epoch;
-   const data=await get(target==='pos'?'register':'fundraisers');
+   if(page!=='pos'){
+    const data=await get('financials');
+    if(current!==epoch)return;
+    applyFinancials(data);
+    filters={source:data.bank.includedCount?'bank':'register',fundraiser:'',from:data.period.from,to:data.period.to,kind:'',sandbox:data.status.preview,page:0};
+    return renderWorkspace();
+   }
+   const data=await get('register');
    if(current!==epoch)return;
    info=data;
-   if(page==='fundraisers'){
-    filters={fundraiser:'',from:'',to:'',sandbox:info.preview,page:0};
-    return overview();
-   }
    fund=info.funds[0];
    if(incoming?.saleId){
     const verified=await post('sales/'+incoming.saleId+'/square-callback',{callback:incoming.callback});
@@ -159,6 +166,18 @@
    if(info.pending)showSale(info.pending);else fresh();
   });
  }
+ function applyFinancials(data){
+  fin=data;
+  info={funds:data.funds,operators:data.operators,cardMode:data.status.cardMode,gmailMode:data.status.gmailMode,
+   plaidMode:data.status.plaidMode,gofundmeEnabled:data.status.gofundmeEnabled,preview:data.status.preview,
+   donationSync:data.register.donationSync,reviews:data.reviews};
+ }
+ async function reloadFinancials(current,params=''){
+  const data=await get('financials'+params);
+  if(current!==epoch)return;
+  applyFinancials(data);
+  return renderWorkspace();
+ }
  function fresh(recoverId){
   clearTimeout(timer);remember(recoverId);attempt=sale=null;
   cart={id:recoverId||crypto.randomUUID(),kind:'donation',custom:0,counts:{},method:null,tendered:0,donor:{}};
@@ -170,7 +189,7 @@
  function register(){
   const manage=registerTools();
   if(!fund){
-   layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent transactions')+'</div></div>',manage);
+   layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
   }
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
@@ -180,18 +199,18 @@
   layout('Register',`${info.preview?sandboxLabel:''}
    <div class="pos-register">
     <div class="pos-stack">
-     ${info.funds.length>1?'<label>Fundraiser (optional)<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?'None (general payment)':f.name)}</option>`).join('')+'</select></label>':''}
+     ${info.funds.length>1?'<label>Fundraiser<select id="posFund">'+info.funds.map(f=>`<option value="${f.id}"${selected(f===fund)}>${e(f.id===generalId?'General (no fundraiser)':f.name)}</option>`).join('')+'</select></label>':''}
      <div class="pos-segments" role="group" aria-label="Payment type">${['donation','purchase'].map(k=>button(k,k==='donation'?'Donation':'Purchase','small-btn','aria-pressed="'+(k===cart.kind)+'"')).join('')}</div>
      ${products&&cart.kind==='purchase'?'<details class="pos-products" open><summary>Products</summary>'+products+'</details>':''}
-     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label></div></details>':''}
      <div class="pos-total"><output id="posTotal" aria-live="polite"></output><span id="posBreakdown"></span></div>
      <div class="pos-presets">${fund.presets.map(n=>button('preset',money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
+     ${cart.kind==='donation'?'<details class="pos-products"><summary>Donor details (optional)</summary><div class="pos-stack">'+[['first','First name','text',100],['last','Last name','text',100],['email','Email','email',254],['phone','Phone number','tel',50],['date','Donation date','date',10],['restriction','Accepted restriction (if any)','text',120]].map(([key,label,type,max])=>'<label>'+label+'<input data-donor="'+key+'" type="'+type+'" maxlength="'+max+'" value="'+e(cart.donor[key]||'')+'"></label>').join('')+'<label class="pos-check"><input type="checkbox" data-donor="contact"'+(cart.donor.contact?' checked':'')+'> May contact donor</label>'+(info.acknowledgments?'<label class="pos-check"><input type="checkbox" data-donor="acknowledge"'+(cart.donor.acknowledge?' checked':'')+'> Email tax acknowledgment (no goods/services received)</label>':'')+'</div></details>':''}
     </div>
     <div class="pos-stack">
      <div class="pos-keys" role="group" aria-label="Enter amount in cents">${['1','2','3','4','5','6','7','8','9','Clear','0','⌫'].map(k=>button('key',k,'small-btn',k==='⌫'?'aria-label="Backspace"':'')).join('')}</div>
      <div class="pos-pay">${fund.methods.map(k=>button('method',icon(k)+names[k]+(k==='card'&&info.cardMode==='sandbox'?' · Test':''),'primary','data-method="'+k+'"')).join('')}</div>
-     ${fund.methods.length?'':'<p>No available payment methods. Ask a manager to check configuration.</p>'}
-     ${button('recent','Recent transactions')}
+     ${fund.methods.length?'':'<p>No payment methods enabled. Ask a manager to update settings.</p>'}
+     ${button('recent','Recent payments')}
     </div>
    </div>`,manage);
   updateTotal();
@@ -199,7 +218,7 @@
  function updateTotal(){
   const amount=total(),count=items().reduce((n,p)=>n+p.quantity,0);
   $('posTotal').textContent=money(amount);
-  $('posBreakdown').textContent=count?count+' item'+(count===1?'':'s')+' + '+money(cart.custom)+' custom':'Enter cents or choose a preset';
+  $('posBreakdown').textContent=count?count+' item'+(count===1?'':'s')+' + '+money(cart.custom)+' custom':'Tap a preset or enter cents';
   for(const control of panel.querySelectorAll('[data-method]'))control.disabled=!amount||amount>99999999||(control.dataset.method==='card'&&amount<100);
   for(const control of panel.querySelectorAll('[data-index]')){
    const i=control.dataset.index,qty=cart.counts[i]||0;
@@ -219,7 +238,6 @@
   for(const input of panel.querySelectorAll('[data-donor]'))if(!input.checkValidity()){input.closest('details').open=true;input.reportValidity();return;}
   cart.method=method;
   const current=epoch,amount=total(),instructions=fund.instructions[method];
-  // Live Zelle and Cash App create an awaiting_transfer checkout immediately with a unique reference.
   if(!info.preview&&(method==='zelle'||method==='cashapp'))return submitPayment({awaitTransfer:true});
   const sample=info.preview&&instructions?await post('practice-qr',{method,amount}):null;
   if(current!==epoch)return;
@@ -232,11 +250,11 @@
       <div class="pos-presets">${suggestions.map(n=>button('cash',n===amount?'Exact':money(n),'small-btn','data-amount="'+n+'"')).join('')}</div>
       <output id="posChange" aria-live="polite"></output>`:
     instructions?`${qr?`<img class="pos-qr" alt="${names[method]} practice QR code" src="${e(qr)}">`:''}
-     ${sample?`<p class="pos-instructions">Scan for a practice ID or use <strong>${e(sample.reference)}</strong>.</p>`:''}
+     ${sample?`<p class="pos-instructions">Practice ID: <strong>${e(sample.reference)}</strong></p>`:''}
      <label>Practice confirmation ID<input id="posReference" autocomplete="off" required maxlength="80" minlength="3"></label>`:
-    info.cardMode==='sandbox'?'<p>Create a Square Sandbox payment to test verification, fees, and refunds.</p>':'<p>Continue to open Square Tap to Pay on your phone.</p>'}
-    <button class="primary" id="posConfirm" type="submit">${method==='card'?(info.cardMode==='sandbox'?'Start test payment':'Continue to Square'):sample?'Record practice payment':'Confirm cash received'}</button>
-    ${button('back',icon('back')+'Edit amount')}
+    info.cardMode==='sandbox'?'<p>Runs a Square Sandbox test payment.</p>':'<p>Opens Square Tap to Pay with this exact amount.</p>'}
+    <button class="primary" id="posConfirm" type="submit">${method==='card'?(info.cardMode==='sandbox'?'Start test payment':'Open Square Tap to Pay'):sample?'Record practice payment':'Confirm cash received'}</button>
+    ${button('back',icon('back')+'Back')}
    </form>`);
   if(method==='cash')change();
  }
@@ -248,7 +266,7 @@
  }
  async function submitPayment(extra={}){
   if(!attempt){
-   if(!navigator.onLine)throw Error('Reconnect to record this sale. Keep this tab open.');
+   if(!navigator.onLine)throw Error('Reconnect to record this payment. Keep this tab open.');
    attempt={
     id:cart.id,cardMode:info.cardMode,fundraiser:fund.id,version:fund.version,kind:cart.kind,items:items(),custom:cart.custom,
     amount:total(),method:cart.method,confirmed:!extra.awaitTransfer,awaitTransfer:extra.awaitTransfer===true,
@@ -274,7 +292,7 @@
     if(extra.awaitTransfer){register();}else{await payment(cart.method);}
     if(current!==epoch)return;
     if(error.status!==400&&$('posPay'))$('posPay').insertAdjacentHTML('beforeend',button('reload','Reload register'));
-   }else layout('Payment unconfirmed','<p>Keep this checkout open. Retry the same sale to check its status. Do not collect payment twice.</p>'+button('retry','Check this sale','primary'));
+   }else layout('Payment unconfirmed','<p>Keep this checkout open and check again before collecting payment twice.</p>'+button('retry','Check status','primary'));
    throw error;
   }
  }
@@ -307,23 +325,18 @@
   const ok=await copyText(sale.payment_ref);
   if(btn&&ok){
    const prev=btn.dataset.prevLabel||btn.textContent;
-   btn.dataset.prevLabel=prev;
-   btn.textContent='Copied';
+   btn.dataset.prevLabel=prev;btn.textContent='Copied';
    clearTimeout(copyTimers.get(btn));
    copyTimers.set(btn,setTimeout(()=>{if(btn.isConnected)btn.textContent=prev;delete btn.dataset.prevLabel;},1500));
   }
  }
- function refBox(row){
-  return row.payment_ref?`<div class="pos-ref"><span>Ref: <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:'';
- }
- function manualVerifyForm({title,id,label,name,min,max,submit}){
-  return `<details><summary>${title}</summary>
-   <form id="${id}" class="pos-stack">
-    <label>${label}<input name="${name}" autocomplete="off" required minlength="${min}" maxlength="${max}"></label>
-    <button type="submit" class="small-btn">${submit}</button>
-   </form>
-  </details>`;
- }
+ const refBox=row=>row.payment_ref?`<div class="pos-ref"><span>Reference <code>${e(row.payment_ref)}</code></span>${button('copy-ref','Copy')}</div>`:'';
+ const manualVerifyForm=({title,id,label,name,min,max,submit})=>`<details><summary>${title}</summary>
+  <form id="${id}" class="pos-stack">
+   <label>${label}<input name="${name}" autocomplete="off" required minlength="${min}" maxlength="${max}"></label>
+   <button type="submit" class="small-btn">${submit}</button>
+  </form>
+ </details>`;
  function schedulePoll(row){
   clearTimeout(timer);
   if(row.status==='awaiting_transfer'&&row.gmailMode==='configured')timer=setTimeout(()=>run(pollSale),4500);
@@ -337,36 +350,29 @@
   let actions='';
   if(pending&&isSquareCard(row)){
    const platform=detectMobile();
-   const iosHref=safeAppUrl(row.handoff?.iosUrl,'ios');
-   const androidHref=safeAppUrl(row.handoff?.androidUrl,'android');
-   const appHref=platform==='ios'?iosHref:platform==='android'?androidHref:null;
+   const appHref=platform==='ios'?safeAppUrl(row.handoff?.iosUrl,'ios'):platform==='android'?safeAppUrl(row.handoff?.androidUrl,'android'):null;
    if(row.sandbox){
-    actions=`<p role="status">Square Sandbox mode: run a test card payment through Square’s API.</p>
+    actions=`<p role="status">Square Sandbox test payment.</p>
      ${button('simulate','Complete test payment','primary')}
-     ${button('check','Check payment')}
+     ${button('check','Check status')}
      ${button('cancel','Cancel payment')}`;
    }else{
-    actions=`<p role="status">${row.processing?'Payment is processing in Square. Do not collect again.':row.declined?'Payment was not completed. Open Square to try again or cancel.':row.errorCode&&/cancel/i.test(row.errorCode)?'Square checkout was canceled. Open Square to try again or cancel this sale.':appHref?'Tap below to open Square Tap to Pay with this exact amount.':'Open this checkout on an iPhone or Android phone with Square POS for Tap to Pay.'}</p>
+    actions=`<p role="status">${row.processing?'Processing in Square. Do not collect again.':row.declined?'Payment did not go through. Try again or cancel.':row.errorCode&&/cancel/i.test(row.errorCode)?'Square checkout canceled. Try again or cancel.':appHref?'Tap below to open Square Tap to Pay.':'Open this checkout on a phone with Square Tap to Pay.'}</p>
      ${appHref?`<a class="primary" href="${e(appHref)}">Open Square Tap to Pay</a>`:''}
      ${refBox(row)}
      ${button('check','Check Square status')}
-     ${manualVerifyForm({title:'Verify by Square ID',id:'posSquareHint',label:'Square payment or order ID',
-      name:'hintId',min:8,max:192,submit:'Verify with Square'})}
+     ${manualVerifyForm({title:'Verify by Square ID',id:'posSquareHint',label:'Square payment or order ID',name:'hintId',min:8,max:192,submit:'Verify with Square'})}
      ${button('cancel','Cancel payment')}`;
    }
   }else if(awaiting){
    const t=row.transfer||{},payUrl=safeAppUrl(t.url,'https');
-   const note=row.gmailMode==='configured'
-    ?'Checking for incoming payment notification automatically. Include the reference in the memo/note.'
-    :'Have the payer include the reference in the memo/note, then confirm manually once received.';
-   actions=`${t.qr?`<img class="pos-qr" alt="${names[row.method]} payment QR code" src="${e(t.qr)}">`:''}
+   actions=`${t.qr?`<img class="pos-qr" alt="${names[row.method]} QR code" src="${e(t.qr)}">`:''}
     ${payUrl&&row.method==='cashapp'?`<a class="small-btn" href="${e(payUrl)}" target="_blank" rel="noopener noreferrer">Open Cash App (${money(row.amount)})</a>`:''}
     ${refBox(row)}
     ${t.text?`<p class="pos-instructions">${e(t.text)}</p>`:''}
-    <p role="status">${note}</p>
+    <p role="status">${row.gmailMode==='configured'?'Watching for this payment automatically. Ask the payer to include the reference in the note.':'Ask the payer to include the reference in the note, then confirm below once received.'}</p>
     ${button('check',row.gmailMode==='configured'?'Check now':'Refresh status','primary')}
-    ${manualVerifyForm({title:'Confirm manually',id:'posConfirmTransfer',label:names[row.method]+' confirmation ID',
-     name:'reference',min:3,max:80,submit:'Confirm '+names[row.method]+' received'})}
+    ${manualVerifyForm({title:'Confirm manually',id:'posConfirmTransfer',label:names[row.method]+' confirmation ID',name:'reference',min:3,max:80,submit:'Confirm '+names[row.method]+' received'})}
     ${button('cancel','Cancel checkout')}`;
   }else{
    if(row.status==='paid'&&row.method==='cash'&&row.tendered!=null)actions+='<strong class="pos-change">Change due '+money(row.tendered-row.amount)+'</strong>';
@@ -384,8 +390,7 @@
   const latest=await get('sales/'+sale.id);
   if(current!==epoch)return;
   if(latest.status!=='awaiting_transfer')return showSale(latest);
-  sale=latest;
-  schedulePoll(latest);
+  sale=latest;schedulePoll(latest);
  }
  async function checkSale(action,hintId){
   const current=epoch;
@@ -400,98 +405,303 @@
    throw error;
   }
   if(current!==epoch)return;
-  if(action==='check'&&result.status==='awaiting_transfer'){
-   sale=result;
-   schedulePoll(result);
-   return;
-  }
+  if(action==='check'&&result.status==='awaiting_transfer'){sale=result;schedulePoll(result);return;}
   showSale(result);
  }
 
- function overview(){
-  const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.id===generalId?'Register settings':f.name)}</strong>
-   <small>${f.id===generalId?'Default payment settings: ':f.active?'Open · ':'Closed · '}${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
-   ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
-  const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
-  const syncFailed=info.donationSync?.failed||0,syncPending=info.donationSync?.pending||0;
-  const statusNotes=[
-   `Square POS: ${info.cardMode==='disabled'?'Not configured':info.cardMode}`,
-   `Transfer emails: ${info.gmailMode==='disabled'?'Not configured':'Active (Cash App & Fulton Bank Zelle)'}`
-  ].join(' · ');
-  layout('Fundraisers',`<div class="pos-stack">
-   ${info.preview?sandboxLabel:''}
-   <small>${e(statusNotes)}</small>
-   ${syncPending||syncFailed?`<div class="pos-sync-alert"><small>Donation log sync: ${syncPending} pending${syncFailed?' · '+syncFailed+' failed':''}</small>${syncFailed?button('retry-sync','Retry sync'):''}</div>`:''}
-   <section class="pos-fund-list">
-    <div class="pos-line"><h3>Register and fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
-    <div>${funds||'<p>No register settings or fundraisers available.</p>'}</div>
-   </section>
-   ${info.preview?'':`<details id="posEventsBlock"${info.unmatchedEvents?' open':''}>
-    <summary>Reconciliation${info.unmatchedEvents?' ('+info.unmatchedEvents+' transfer email'+(info.unmatchedEvents===1?'':'s')+')':''}</summary>
-    <div class="pos-stack">
-     <div class="pos-line">
-      ${info.gmailMode==='configured'?button('scan-emails','Check emails now'):''}
-      ${info.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
-      ${button('load-events','Refresh list')}
-     </div>
-     <div id="posEvents"></div>
+ // --- Unified Financials & Fundraisers Workspace ---
+
+ function workspaceTabs(){
+  const count=fin.review.totalCount;
+  const tabs=[
+   ['overview','Overview'],
+   ['transactions','Transactions'],
+   ['review','Review'+(count?` <span class="fin-badge">${count}</span>`:'')],
+   ['fundraisers','Fundraisers']
+  ];
+  return `<div class="pos-segments fin-tabs" role="tablist" aria-label="Financial views">${tabs.map(([id,label])=>
+   `<button type="button" role="tab" data-pos="tab" data-tab="${id}" class="small-btn" aria-selected="${tab===id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</div>`;
+ }
+ function accountChooser(accounts,pinned){
+  if(!accounts.length)return '<small>No checking accounts loaded yet. Click Sync bank to refresh.</small>';
+  return `<div class="pos-stack">${accounts.map(a=>`<div class="pos-line fin-account-row">
+    <div>
+     <strong>${e(a.label)}${a.mask?' · ••••'+e(a.mask):''}</strong>
+     <small>${e(a.subtype||'checking')}${a.is_business_hint?' · <span class="fin-hint">Suggested: Business</span>':''}${a.included&&a.available_cents!==null?' · Available '+money(a.available_cents):''}</small>
     </div>
-   </details>`}
+    ${pinned?'<small>Managed by server</small>':button('toggle-account',a.included?'Included':'Include',a.included?'small-btn fin-included':'primary',`data-account="${e(a.account_id)}" data-included="${!a.included}"`)}
+   </div>`).join('')}</div>`;
+ }
+ function financialReviews(reviews=[]){
+  if(!reviews.length)return '';
+  const count=reviews.reduce((total,r)=>total+(r.unavailable?1:r.report?.count||0),0);
+  const entries=reviews.map(({source,checked_at,unavailable,report})=>{
+   const stamp=checked_at?' · '+dateTimeString(checked_at):'';
+   if(unavailable)return '<p>'+e(source)+' unavailable. '+(report?.configError?e(report.configError):'Check the connection and column headers.')+'</p>';
+   const periods=Object.keys(report.periods).sort().reverse();
+   const totals=periods.map(period=>'<details><summary>'+e(period)+'</summary>'+
+    Object.entries(report.periods[period]).map(([label,value])=>'<div class="pos-line"><span>'+e(label)+'</span><strong>'+money(value)+'</strong></div>').join('')+'</details>').join('');
+   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through fiscal year ending '+e(item.end)+' · '+money(item.gross)+
+    (item.excess?'. Check NJ registration now. Register-only 30-day estimate · '+e(item.excess):'. Review NJ registration eligibility before exceeding $10,000.')+'</p>').join('');
+   const issues=report.issues.map(note=>'<li>'+e(note)+'</li>').join('');
+   return '<section><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small>'+
+    thresholds+(source!=='Register'?'<p>'+report.linked+' matching register records</p>':'')+
+    (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+
+     (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+totals+'</section>';
+  });
+  return '<details><summary>Monthly & annual summaries'+(count?' · '+count+' to check':'')+'</summary>'+
+   '<p>Eastern payment dates. Bank deposits and register payments may overlap; review each source separately.</p>'+entries.join('')+'</details>';
+ }
+ function bankRowHtml(t){
+  const cls=t.amount>0?'fin-in':'fin-out';
+  return `<button type="button" class="pos-line fin-tx-row" data-pos="bank-detail" data-id="${e(t.id)}">
+   <span><strong>${e(t.label)}</strong><small>${e(t.tx_date)} · ${e(t.category)}${t.fundraiser_name?' · '+e(t.fundraiser_name):''}${t.pending?' · Pending':''}</small></span>
+   <span class="fin-tx-meta"><span class="fin-source">Bank</span><small class="sale-state fin-state-${t.review_state}">${bankStates[t.review_state]||e(t.review_state)}</small></span>
+   <strong class="${cls}">${signedMoney(t.amount)}</strong>
+  </button>`;
+ }
+ function regRowHtml(row){
+  return `<button type="button" class="pos-line fin-tx-row" data-pos="detail" data-id="${row.id}">
+   <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]||e(row.method)} · ${row.kind}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
+   <span class="fin-tx-meta"><span class="fin-source fin-source-reg">Register</span><small class="sale-state sale-${row.status}">${states[row.status]||e(row.status)}</small></span>
+   <strong>${money(row.amount)}</strong>
+  </button>`;
+ }
+ function renderOverview(){
+  const b=fin.bank,r=fin.register,st=fin.status;
+  const reviewCount=fin.review.totalCount;
+  const syncFailed=r.donationSync?.failed||0,syncPending=r.donationSync?.pending||0;
+  const statusLine=[
+   `Square: ${st.cardMode==='disabled'?'Not connected':st.cardMode}`,
+   `Gmail: ${st.gmailMode==='disabled'?'Not connected':st.gofundmeEnabled?'Cash App, Zelle & GoFundMe':'Cash App & Zelle'}`,
+   `Fulton Bank: ${st.plaidMode==='disabled'?'Not connected':'Connected'}`
+  ].join(' · ');
+  const acctPrompt=b.needsAccountSelection
+   ?`<section class="fin-callout"><h3>Choose TMC’s bank account</h3><p>Fulton Bank returned ${b.accounts.length} checking accounts. Select which account(s) belong to The Moral Coalition before showing balances or transactions.</p>${accountChooser(b.accounts,b.pinnedAccount)}</section>`:'';
+  const bankCard=b.includedCount
+   ?`<div class="fin-cards">
+     <div class="fin-card fin-card-primary"><small>Bank balance (available)</small><strong>${b.totalAvailable===null?'—':money(b.totalAvailable)}</strong><small>${b.totalCurrent!==null?'Current '+money(b.totalCurrent):''}${b.lastSyncedAt?' · Updated '+e(dateTimeString(b.lastSyncedAt)):''}</small></div>
+     <div class="fin-card"><small>Bank money in (30 days)</small><strong class="fin-in">${money(b.summary.income)}</strong><small>Posted deposits${b.summary.transfers?' · excl. '+b.summary.transfers+' transfer'+(b.summary.transfers===1?'':'s'):''}</small></div>
+     <div class="fin-card"><small>Bank money out (30 days)</small><strong class="fin-out">${money(b.summary.expenses)}</strong><small>Posted expenses & fees</small></div>
+    </div>`
+   :b.configured?'':`<div class="fin-card"><small>Bank balance</small><strong>Not connected</strong><small>Connect Fulton Bank (Plaid) to view live balances and expenses.</small></div>`;
+  const reviewBanner=reviewCount
+   ?`<div class="pos-sync-alert"><span><strong>${reviewCount}</strong> item${reviewCount===1?'':'s'} need review</span>${button('goto-review','Review now','primary')}</div>`:'';
+  const recent=[
+   ...b.recentTransactions.map(t=>({sort:t.tx_date+'T12:00:00Z',html:bankRowHtml(t)})),
+   ...r.recentSales.map(s=>({sort:s.created_at,html:regRowHtml(s)}))
+  ].sort((a,b)=>String(b.sort).localeCompare(String(a.sort))).slice(0,6);
+  return `<div class="pos-stack">
+   ${st.preview?sandboxLabel:''}
+   ${acctPrompt}
+   ${bankCard}
+   ${reviewBanner}
    <section class="pos-report-block">
-   <div class="pos-line"><h3>Transactions</h3>
-    ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
-    ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
-   <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
-    <label>Fundraiser<select name="fundraiser"><option value="">All transactions</option>
-    ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.id===generalId?'General payments':f.name)+'</option>').join('')}</select></label>
-    <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
-    <label>Through (Eastern)<input type="date" name="to" value="${filters.to}"></label>
-    ${info.preview?'':`<label>Payments<select name="mode"><option value="live">Real</option><option value="test"${selected(filters.sandbox)}>Practice</option></select></label>`}
-    <button class="primary" type="submit">Apply</button>
-   </form>
-   <div id="posReport" aria-live="polite"></div>
+    <div class="pos-line"><div><h3>Register & donations</h3><small>Tracked separately from bank balance — never added together</small></div>${button('goto-reg-tx','View all')}</div>
+    <div class="pos-stats">
+     <div><small>Collected (30d)</small><strong>${money(r.summary.gross)}</strong></div>
+     <div><small>Fees</small><strong>${r.summary.unsettled?'Pending':money(r.summary.fees)}</strong></div>
+     <div><small>Refunds</small><strong>${money(r.summary.refunds)}</strong></div>
+     <div><small>Net</small><strong>${r.summary.unsettled?'Pending':money(r.summary.net)}</strong></div>
+    </div>
+    ${syncPending||syncFailed?`<div class="pos-sync-alert"><small>Donation sheet sync: ${syncPending} pending${syncFailed?' · '+syncFailed+' failed':''}</small>${syncFailed?button('retry-sync','Retry sync'):''}</div>`:''}
    </section>
-  </div>`,button('register',icon('register')+'Open register','primary'));
-  const jobs=[report()];
-  if(!info.preview&&info.unmatchedEvents)jobs.push(loadEvents());
-  return Promise.all(jobs);
+   <section class="pos-report-block">
+    <div class="pos-line"><h3>Recent activity</h3>${button('goto-tx','All transactions')}</div>
+    <div class="pos-history">${recent.map(x=>x.html).join('')||'<p class="portal-empty-state">No activity recorded yet.</p>'}</div>
+   </section>
+   <details class="fin-more"><summary>More tools & reports</summary>
+    <div class="pos-stack">
+     <small>${e(statusLine)}</small>
+     <div class="fin-actions">
+      ${st.plaidMode==='configured'?button('sync-plaid','Sync bank'):''}
+      ${st.gmailMode==='configured'?button('scan-emails','Check emails'):''}
+      ${st.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
+      ${button('export','Export register CSV')}
+      <a class="small-btn" href="/donations" data-portal-action="donations">Open donation spreadsheet</a>
+     </div>
+     ${b.configured&&b.accounts.length?`<div><h4>Fulton Bank accounts</h4>${accountChooser(b.accounts,b.pinnedAccount)}</div>`:''}
+     ${financialReviews(fin.reviews)}
+    </div>
+   </details>
+  </div>`;
  }
- async function refreshOverview(current){
-  if(current!==epoch)return;
-  const latest=await get('fundraisers');
-  if(current!==epoch)return;
-  info=latest;
-  return overview();
+ function renderTransactions(){
+  const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.kind||filters.sandbox&&!fin.status.preview);
+  return `<div class="pos-stack">
+   ${fin.status.preview?sandboxLabel:''}
+   <section class="pos-report-block">
+    <div class="pos-line fin-tx-toolbar">
+     <div class="pos-segments fin-source-switch" role="group" aria-label="Transaction source">
+      ${button('tx-source','Bank','small-btn',`data-source="bank" aria-pressed="${filters.source==='bank'}"`)}
+      ${button('tx-source','Register','small-btn',`data-source="register" aria-pressed="${filters.source==='register'}"`)}
+     </div>
+     <div class="fin-toolbar-btns">
+      ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
+      ${filters.source==='register'?button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"'):''}
+     </div>
+    </div>
+    <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
+     <label>Fundraiser<select name="fundraiser"><option value="">All fundraisers</option>
+     ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.id===generalId?'General (no fundraiser)':f.name)+'</option>').join('')}</select></label>
+     <label>From<input type="date" name="from" value="${filters.from}"></label>
+     <label>Through<input type="date" name="to" value="${filters.to}"></label>
+     ${filters.source==='bank'
+      ?`<label>Type<select name="kind"><option value="">All</option>${Object.entries(kindLabels).map(([k,v])=>`<option value="${k}"${selected(filters.kind===k)}>${v}</option>`).join('')}</select></label>`
+      :(fin.status.preview?'':`<label>Records<select name="mode"><option value="live">Real</option><option value="test"${selected(filters.sandbox)}>Practice</option></select></label>`)}
+     <button class="primary" type="submit">Apply</button>
+    </form>
+    <div id="posReport" aria-live="polite"></div>
+   </section>
+  </div>`;
  }
- function eventActions(ev,openSales){
-  if(!['unmatched','conflict'].includes(ev.match_state))return '';
-  const choices=ev.amount?openSales.filter(s=>s.method===ev.method&&s.amount===ev.amount):[];
-  return `${choices.length?`<form class="pos-stack" data-match-event="${e(ev.id)}">
-      <label>Match open checkout<select name="saleId" required>${choices.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
-      <label>Note<input name="reason" maxlength="300" value="Matched from transfer notification" required></label>
-      <button type="submit" class="small-btn">Match payment</button>
-     </form>`:''}
-     <form class="pos-stack" data-dismiss-event="${e(ev.id)}">
-      <label>Reconciliation note<input name="reason" maxlength="300" placeholder="e.g. Logged outside register" required></label>
-      <button type="submit" class="small-btn">Mark reconciled</button>
-     </form>`;
+ function renderFundraiserOptions(selectedId){
+  return `<option value="">Unassigned</option>`+info.funds.map(f=>`<option value="${f.id}"${selected(f.id===selectedId)}>${e(f.id===generalId?'General (no fundraiser)':f.name)}</option>`).join('');
  }
- async function loadEvents(){
-  const target=$('posEvents');
-  if(!target)return;
-  target.textContent='Loading transfer notifications…';
-  const current=epoch;
-  const data=await get('transfer-events');
-  if(current!==epoch||!$('posEvents'))return;
-  if(!data.events.length){$('posEvents').innerHTML='<small>No transfer notifications recorded yet.</small>';return;}
-  $('posEvents').innerHTML=data.events.map(ev=>{
+ function renderReview(){
+  const {bankItems,emailItems,pendingActions,openSales}=fin.review;
+  const syncFailed=fin.register.donationSync?.failed||0;
+  if(!bankItems.length&&!emailItems.length&&!pendingActions.length&&!syncFailed){
+   return '<div class="pos-report-block"><p class="portal-empty-state">All caught up — nothing needs review.</p></div>';
+  }
+  const bankHtml=bankItems.map(t=>{
+   const matches=t.amount>0&&['zelle','bank','cashapp'].includes(t.method)
+    ?openSales.filter(s=>s.amount===t.amount&&(t.method==='bank'||s.method===t.method)):[];
    return `<div class="pos-event-card">
-    <div class="pos-line"><strong>${names[ev.method]||e(ev.method)}${ev.amount?': '+money(ev.amount):''}</strong><small>${eventStates[ev.match_state]||e(ev.match_state)}</small></div>
-    <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
-    <small>${e(ev.match_reason)}${ev.resolution_note?' · '+e(ev.resolution_note):''}</small>
-    ${eventActions(ev,data.openSales)}
+    <div class="pos-line"><strong>${e(t.label)}</strong><strong class="fin-in">${signedMoney(t.amount)}</strong></div>
+    <small>${e(t.tx_date)} · ${e(t.account_label)}${t.account_mask?' ••••'+e(t.account_mask):''}${t.payment_ref?' · Ref: '+e(t.payment_ref):''}</small>
+    ${matches.length?`<form class="pos-stack" data-bank-link="${e(t.id)}">
+     <label>Match register payment<select name="saleId" required>${matches.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${states[s.status]||s.status}${s.payment_ref?' · '+e(s.payment_ref):''}</option>`).join('')}</select></label>
+     <button type="submit" class="primary small-btn">Link deposit</button>
+    </form>`:''}
+    <form class="fin-review-row" data-bank-review="${e(t.id)}">
+     <select name="fundraiser" aria-label="Fundraiser">${renderFundraiserOptions(t.fundraiser)}</select>
+     <input name="note" maxlength="300" placeholder="Optional note">
+     <button type="submit" class="small-btn">Mark reviewed</button>
+    </form>
    </div>`;
   }).join('');
+  const emailHtml=emailItems.map(ev=>{
+   const matches=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.status==='awaiting_transfer'&&s.method===ev.method&&s.amount===ev.amount):[];
+   return `<div class="pos-event-card">
+    <div class="pos-line"><strong>${names[ev.method]||e(ev.method)} email${ev.amount?': '+money(ev.amount):''}</strong><small>${ev.match_state==='conflict'?'Needs check':'Unmatched'}</small></div>
+    <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
+    <small>${e(ev.match_reason)}</small>
+    ${matches.length?`<form class="pos-stack" data-match-event="${e(ev.id)}">
+     <label>Match open checkout<select name="saleId" required>${matches.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${e(s.payment_ref||'')}</option>`).join('')}</select></label>
+     <input name="reason" maxlength="300" value="Matched from payment notification" required aria-label="Match note">
+     <button type="submit" class="primary small-btn">Match payment</button>
+    </form>`:''}
+    <form class="fin-review-row" data-dismiss-event="${e(ev.id)}">
+     <input name="reason" maxlength="300" placeholder="Note (e.g. Logged outside register)" required aria-label="Review note">
+     <button type="submit" class="small-btn">Mark reviewed</button>
+    </form>
+   </div>`;
+  }).join('');
+  const pendingHtml=pendingActions.map(s=>`<button type="button" class="pos-line fin-tx-row" data-pos="detail" data-id="${s.id}">
+   <span><strong>${e(s.title)}</strong><small>${names[s.method]||e(s.method)} · ${e(dateTimeString(s.created_at))}</small></span>
+   <small class="sale-state sale-${s.status}">${states[s.status]||e(s.status)}</small>
+   <strong>${money(s.amount)}</strong>
+  </button>`).join('');
+  return `<div class="pos-stack">
+   <div class="fin-actions">
+    ${fin.status.plaidMode==='configured'?button('sync-plaid','Sync bank'):''}
+    ${fin.status.gmailMode==='configured'?button('scan-emails','Check emails'):''}
+    ${fin.status.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
+   </div>
+   ${syncFailed?`<div class="pos-sync-alert"><span><strong>${syncFailed}</strong> donation sheet update${syncFailed===1?'':'s'} failed</span>${button('retry-sync','Retry sync','primary')}</div>`:''}
+   ${bankItems.length?`<section class="pos-report-block"><h3>Bank deposits (${bankItems.length})</h3><div class="pos-stack">${bankHtml}</div></section>`:''}
+   ${emailItems.length?`<section class="pos-report-block"><h3>Payment emails (${emailItems.length})</h3><div class="pos-stack">${emailHtml}</div></section>`:''}
+   ${pendingActions.length?`<section class="pos-report-block"><h3>Open checkouts & refunds (${pendingActions.length})</h3><div class="pos-history">${pendingHtml}</div></section>`:''}
+  </div>`;
+ }
+ function renderFundraisers(){
+  const stats=new Map((fin.fundraiserStats||[]).map(s=>[s.id,s]));
+  const customFunds=info.funds.filter(f=>f.id!==generalId);
+  const general=info.funds.find(f=>f.id===generalId);
+  const card=f=>{
+   const st=stats.get(f.id)||{raised:0,expenses:0,fees:0,net:0,count:0};
+   return `<article class="fin-fund-card">
+    <div class="pos-line">
+     <div><h3>${e(f.name)}</h3><small>${f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
+     ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="Edit" data-id="'+f.id+'"')}
+    </div>
+    <div class="pos-stats fin-fund-stats">
+     <div><small>Raised</small><strong>${money(st.raised)}</strong></div>
+     <div><small>Expenses</small><strong>${money(st.expenses)}</strong></div>
+     <div><small>Net</small><strong>${money(st.net)}</strong></div>
+     <div><small>Payments</small><strong>${st.count}</strong></div>
+    </div>
+    <div class="fin-actions">${button('fund-tx','Transactions','small-btn',`data-id="${f.id}"`)}${f.active?button('register','Take payment','small-btn'):''}</div>
+   </article>`;
+  };
+  return `<div class="pos-stack">
+   ${fin.status.preview?sandboxLabel:''}
+   <div class="pos-line"><h3>Active & past fundraisers</h3>${button('edit',icon('plus')+'New fundraiser','primary')}</div>
+   ${customFunds.length?`<div class="fin-fund-grid">${customFunds.map(card).join('')}</div>`:'<div class="pos-report-block"><p class="portal-empty-state">No fundraisers yet. Create one to track raised money, expenses, and net proceeds.</p></div>'}
+   ${general?`<section class="pos-report-block"><div class="pos-line"><div><strong>Default register settings</strong><small>Used for general payments not tied to a fundraiser · ${general.config.methods.map(k=>names[k]).join(', ')}</small></div>${button('edit',icon('edit'),'small-btn','aria-label="Edit register settings" title="Edit register settings" data-id="'+general.id+'"')}</div></section>`:''}
+  </div>`;
+ }
+ function renderWorkspace(){
+  const title=tab==='fundraisers'?'Fundraisers':'Financials';
+  const body=tab==='transactions'?renderTransactions():tab==='review'?renderReview():tab==='fundraisers'?renderFundraisers():renderOverview();
+  layout(title,`${workspaceTabs()}${body}`,button('register',icon('register')+'Open register','primary'));
+  if(tab==='transactions')return loadTransactions();
+ }
+ async function loadTransactions(){
+  const target=$('posReport');
+  if(!target)return;
+  const current=epoch;
+  if(filters.source==='bank'){
+   if(!fin.bank.includedCount){
+    target.innerHTML='<p class="portal-empty-state">'+(fin.bank.configured?'Choose TMC’s bank account on Overview to view bank transactions.':'Connect Fulton Bank (Plaid) to view bank transactions.')+'</p>';
+    return;
+   }
+   target.textContent='Loading bank transactions…';
+   const q=new URLSearchParams({from:filters.from||'',to:filters.to||'',fundraiser:filters.fundraiser||'',kind:filters.kind||'',page:filters.page||0});
+   const data=await get('bank-transactions?'+q);
+   if(current!==epoch||!$('posReport'))return;
+   lastBankRows=data.rows||[];
+   $('posReport').innerHTML=`<div class="pos-stats">
+     <div><small>Money in</small><strong class="fin-in">${money(data.summary.income)}</strong></div>
+     <div><small>Money out</small><strong class="fin-out">${money(data.summary.expenses)}</strong></div>
+     <div><small>Net change</small><strong>${signedMoney(data.summary.net)}</strong></div>
+     <div><small>Transfers</small><strong>${data.summary.transfers}</strong></div>
+    </div>
+    <div class="pos-history">${data.rows.map(bankRowHtml).join('')||'<p class="portal-empty-state">No bank transactions match these filters.</p>'}</div>
+    <div class="pos-line">${filters.page?button('previous','Previous'):''}${data.more?button('next','Next'):''}</div>`;
+   return;
+  }
+  return report();
+ }
+ async function showBankDetail(txId){
+  const current=epoch;
+  const all=[...(fin.bank.recentTransactions||[]),...(fin.review.bankItems||[]),...lastBankRows];
+  let row=all.find(x=>x.id===txId);
+  if(!row){
+   const data=await get('bank-transactions?page=0');
+   if(current!==epoch)return;
+   row=data.rows.find(x=>x.id===txId);
+  }
+  if(!row)throw Error('Transaction not found. Refresh and try again.');
+  bankTx=row;
+  const matches=row.amount>0&&!row.matched_sale&&['zelle','bank','cashapp'].includes(row.method)
+   ?(fin.review.openSales||[]).filter(s=>s.amount===row.amount&&(row.method==='bank'||s.method===row.method)):[];
+  layout('Bank transaction',`<div class="pos-stack pos-narrow">
+   <div class="pos-total"><span>${e(row.label)} · ${e(row.tx_date)}</span><strong class="${row.amount>0?'fin-in':'fin-out'}">${signedMoney(row.amount)}</strong></div>
+   <small>${e(row.account_label)}${row.account_mask?' ••••'+e(row.account_mask):''} · ${e(row.category)} · ${bankStates[row.review_state]||e(row.review_state)}${row.pending?' · Pending':''}${row.payment_ref?' · Ref: '+e(row.payment_ref):''}</small>
+   ${row.matched_sale?`<div class="pos-sync-alert"><small>Linked to a register payment</small>${button('detail','View payment','small-btn',`data-id="${e(row.matched_sale)}"`)}</div>`:''}
+   ${matches.length?`<form class="pos-stack" data-bank-link="${e(row.id)}">
+    <label>Link to register payment<select name="saleId" required>${matches.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${states[s.status]||s.status}</option>`).join('')}</select></label>
+    <button type="submit" class="primary">Link deposit</button>
+   </form>`:''}
+   <form id="posBankEdit" class="pos-stack">
+    <label>Type<select name="kind">${Object.entries(kindLabels).map(([k,v])=>`<option value="${k}"${selected(row.kind===k)}>${v}</option>`).join('')}</select></label>
+    <label>Fundraiser<select name="fundraiser">${renderFundraiserOptions(row.fundraiser)}</select></label>
+    <label>Note<input name="note" maxlength="300" value="${e(row.review_note||'')}"></label>
+    <div class="pos-line">${button('bank-ignore','Ignore')}<button type="submit" class="primary">Save & mark reviewed</button></div>
+   </form>
+  </div>`,button('overview','Back'));
  }
  function productRow(product){
   return `<div class="pos-product">
@@ -509,24 +719,24 @@
   }};
   const operators=info.operators.map(person=>`<label class="pos-check"><input type="checkbox" name="operator" value="${person.id}"${checked(data.operators.includes(person.id))}> ${e(person.name)} (#${person.id})</label>`).join('');
   layout(general?'Register settings':record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
-   <label>${general?'Register name':'Fundraiser name'}<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
+   <label>${general?'Name':'Fundraiser name'}<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
    ${general?'<input type="hidden" name="active" value="true">':'<label class="pos-check"><input type="checkbox" name="active"'+checked(record?.active??true)+'> Open for payments</label>'}
-   <label>Preset dollars, separated by commas<input name="presets" value="${data.presets.map(n=>n/100).join(', ')}" placeholder="5, 10, 20, 50"></label>
+   <label>Quick-amount buttons ($)<input name="presets" value="${data.presets.map(n=>n/100).join(', ')}" placeholder="5, 10, 20, 50"></label>
+   <fieldset class="pos-stack"><legend>Payment methods</legend>
+    ${Object.entries(paymentMethods).map(([k,name])=>`<label class="pos-check"><input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}${k==='card'&&info.cardMode==='disabled'?' <small>(Square not connected)</small>':''}</label>`).join('')}
+   </fieldset>
    <details${data.products.length?' open':''}><summary>Products (${data.products.length})</summary>
     <div id="posProducts">${data.products.map(productRow).join('')}</div>${button('add-product','Add product')}</details>
-   <fieldset class="pos-stack"><legend>Payment methods</legend>
-    ${info.preview?'<small>Practice checkouts use sample QR codes. Saved payment links stay inactive here.</small>':''}
-    ${Object.entries(names).map(([k,name])=>`<div><label class="pos-check">
-     <input type="checkbox" name="method" value="${k}"${checked(data.methods.includes(k))}${general&&k==='cash'?' disabled':''}> ${name}</label>
-     ${k==='card'?'<small>Square POS (Tap to Pay): '+(info.cardMode==='disabled'?'Not configured. Hidden at checkout.':info.cardMode)+'</small>':''}
-     ${['cashapp','zelle'].includes(k)?`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
-       <label>${name} payment instructions (optional)<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
-       <label>Payment link for QR code (optional)<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`:''}</div>`).join('')}
-   </fieldset>
-   <details ${general?'hidden':''}><summary>Register access</summary>
-    <p>Managers always have access.</p>
-    <label class="pos-check"><input type="checkbox" name="restrict"${checked(data.operators.length)}> Limit this fundraiser to selected operators</label>
-    <div id="posOperators"${data.operators.length?'':' hidden'}>${operators||'<p>No register operators have been assigned.</p>'}</div>
+   <details><summary>Payment links & QR codes</summary>
+    <div class="pos-stack">
+     ${['zelle','cashapp'].map(k=>`<div class="pos-stack" id="instructions-${k}"${data.methods.includes(k)?'':' hidden'}>
+      <label>${names[k]} instructions<textarea maxlength="300" name="${k}Text">${e(data.instructions[k]?.text)}</textarea></label>
+      <label>${names[k]} link for QR code<input name="${k}Url" type="url" maxlength="350" placeholder="https://" value="${e(data.instructions[k]?.url)}"></label></div>`).join('')}
+    </div>
+   </details>
+   <details ${general?'hidden':''}><summary>Limit register access</summary>
+    <label class="pos-check"><input type="checkbox" name="restrict"${checked(data.operators.length)}> Only selected operators</label>
+    <div id="posOperators"${data.operators.length?'':' hidden'}>${operators||'<p>No register operators assigned.</p>'}</div>
    </details>
    <div class="pos-line">${button('overview','Cancel')}<button type="submit" class="primary">${general?'Save settings':'Save fundraiser'}</button></div>
   </form>`);
@@ -536,45 +746,41 @@
   const prices=data.getAll('price');
   const presets=data.get('presets').trim();
   const operators=data.has('restrict')?data.getAll('operator'):[];
-  if(data.has('restrict')&&!operators.length)throw Error('Choose at least one operator or turn off the access limit.');
+  if(data.has('restrict')&&!operators.length)throw Error('Choose at least one operator or turn off the limit.');
   const payload={id:editKey,version:info.funds.find(f=>f.id===editKey)?.version||0,name:data.get('name'),active:data.has('active'),operators,
    presets:presets?presets.split(',').map(parseMoney):[],methods:editKey===generalId?['cash',...data.getAll('method')]:data.getAll('method'),
    products:data.getAll('product').map((name,index)=>({name,price:parseMoney(prices[index]),soldOut:$('posProducts').children[index].querySelector('[name="soldOut"]').checked})),instructions:{}};
   for(const k of ['zelle','cashapp'])payload.instructions[k]={text:data.get(k+'Text'),url:data.get(k+'Url')};
-  const result=await post('fundraisers',payload);
+  await post('fundraisers',payload);
   if(current!==epoch)return;
-  info.funds=[result.fund,...info.funds.filter(f=>f.id!==editKey)];
-  return overview();
+  tab='fundraisers';
+  return reloadFinancials(current);
  }
  function breakdown(t){
-  return `<div class="pos-stats">${[['Gross',money(t.gross)],['Fees',t.unsettled?'Pending':money(t.fees)],['Refunds',money(t.refunds)],['Net',t.unsettled?'Pending':money(t.net)]]
+  return `<div class="pos-stats">${[['Collected',money(t.gross)],['Fees',t.unsettled?'Pending':money(t.fees)],['Refunds',money(t.refunds)],['Net',t.unsettled?'Pending':money(t.net)]]
    .map(([label,value])=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>').join('')}</div>`;
  }
  async function report(){
   const current=epoch;
   $('posReport').textContent='Loading payments…';
-  const data=await get('report?'+new URLSearchParams(filters));
-  if(current!==epoch)return;
+  const q=new URLSearchParams({fundraiser:filters.fundraiser||'',from:filters.from||'',to:filters.to||'',sandbox:String(Boolean(filters.sandbox)),page:filters.page||0});
+  const data=await get('report?'+q);
+  if(current!==epoch||!$('posReport'))return;
   const sum={gross:0,fees:0,refunds:0,net:0,unsettled:0,pending:0,count:0};
   for(const t of data.totals)for(const key in sum)sum[key]+=Number(t[key]);
-  const scope=[info.funds.find(f=>f.id===filters.fundraiser)?.name,filters.from&&'From '+filters.from,filters.to&&'Through '+filters.to].filter(Boolean);
   $('posReport').innerHTML=`${filters.sandbox?sandboxLabel:''}
-   ${scope.length?'<small class="report-scope">'+e(scope.join(' · '))+'</small>':''}
    ${breakdown(sum)}
-   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash reconciliation</summary><div class="pos-stack"><small>Includes recorded cash sales and refunds on the selected dates. Adjust for other cash movements.</small><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:'<small>Select general payments or a fundraiser and both dates to reconcile cash.</small>'}
-   ${sum.unsettled?'<p>Fees pending on '+sum.unsettled+' payments. Net proceeds will appear after reconciliation.</p>':''}
-   ${sum.pending?'<p>'+sum.pending+' payment or refund actions pending.</p>':''}
-   <details><summary>Breakdown by payment method: ${sum.count} collected</summary>
+   ${filters.fundraiser&&filters.from&&filters.to?`<details><summary>Cash drawer count</summary><div class="pos-stack"><label>Starting cash ($)<input id="posStartingCash" inputmode="decimal" value="0.00"></label><label>Counted cash ($)<input id="posCountedCash" inputmode="decimal"></label><output id="posCashResult" aria-live="polite" data-cash="${Number(data.cash)}"></output></div></details>`:''}
+   <details><summary>By payment method (${sum.count})</summary>
     ${data.totals.map(t=>'<h4>'+names[t.method]+': '+t.count+'</h4>'+breakdown(t)).join('')}
    </details>
-   <div class="pos-history">${data.rows.map(row=>`<button type="button" class="pos-line" data-pos="detail" data-id="${row.id}">
-     <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${e(row.operator_name)}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
-     <span>${names[row.method]} · ${row.kind}<small class="sale-state sale-${row.status}">${states[row.status]}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No payments match these filters.</p>'}</div>
+   <div class="pos-history">${data.rows.map(regRowHtml).join('')||'<p class="portal-empty-state">No payments match these filters.</p>'}</div>
    <div class="pos-line">${filters.page?button('previous','Previous'):''}${data.more?button('next','Next'):''}</div>`;
  }
  async function exportLedger(){
   const current=epoch;
-  const file=await get('ledger.csv?'+new URLSearchParams(filters),{csv:true});
+  const q=new URLSearchParams({fundraiser:filters.fundraiser||'',from:filters.from||'',to:filters.to||'',sandbox:String(Boolean(filters.sandbox))});
+  const file=await get('ledger.csv?'+q,{csv:true});
   if(current!==epoch)return;
   downloadBlob(file,filters.sandbox?'tmc-practice.csv':'tmc-ledger.csv');
  }
@@ -591,41 +797,45 @@
   if(row.status==='paid'&&(row.method!=='card'||!row.items.length))adjustments.push(['correct',row.method==='card'?'Correct category':'Correct category or fee']);
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
+   ${row.restriction?'<p>Donor restriction · '+e(row.restriction)+'</p>':''}
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
-    ${row.payment_ref?'Checkout ref: '+e(row.payment_ref)+'<br>':''}
-    Reference: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>
+    ${row.payment_ref?'Reference: '+e(row.payment_ref)+'<br>':''}
+    Processor ID: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>
    ${['void','pending','awaiting_transfer'].includes(row.status)?'':button('receipt','Share or save receipt')}
-   ${legacyCard?'<p><small>Archived card record from a retired provider. Preserved read-only for historical accuracy.</small></p>':''}
-   ${squareCard&&row.status!=='void'?(available?button('sync','Reconcile with Square'):'<p>Connect the matching Square environment to reconcile or refund this payment.</p>'):''}
+   ${legacyCard?'<p><small>Archived card record from a retired provider (read-only).</small></p>':''}
+   ${squareCard&&row.status!=='void'?(available?button('sync','Reconcile with Square'):'<p>Connect matching Square mode to reconcile or refund.</p>'):''}
    ${available&&row.retryRefund?button('retry-refund','Retry same refund'):''}
-   ${!row.reconciled_at&&row.verification==='email_detected'&&!['void','pending','awaiting_transfer'].includes(row.status)?button('statement-verify','Mark statement reconciled'):''}
+   ${!row.sandbox&&!row.reconciled_at&&['zelle','cashapp'].includes(row.method)&&!['void','pending','awaiting_transfer'].includes(row.status)?button('statement-verify','Mark reconciled with bank'):''}
    ${adjustments.map(([key,title])=>`<details><summary>${title}</summary>
     <form class="pos-stack" data-adjust="${key}">
     ${key==='correct'?`<label>Category<select name="kind"><option value="purchase">Purchase</option>
      ${row.items.length?'':'<option value="donation"'+selected(row.kind==='donation')+'>Donation</option>'}</select></label>
      ${row.method==='card'?'':`<label>Actual fee ($)<input inputmode="decimal" name="fee" value="${amt(row.fee)}" required></label>`}`:
-    key==='refund'&&manual?`<label class="pos-check"><input type="checkbox" required name="confirmed"> I have returned the money.</label>
+    key==='refund'&&manual?`<label class="pos-check"><input type="checkbox" required name="confirmed"> Money has been returned.</label>
      ${row.method==='cash'?'':'<label>Refund reference<input name="reference" maxlength="80" required></label>'}`:
-    key==='void'&&(manual||row.status==='awaiting_transfer')?'<p>Use only to cancel an unpaid checkout or reverse an incorrect entry. This does not return money.</p>':'<p>This requests the action from Square.</p>'}
+    key==='void'&&(manual||row.status==='awaiting_transfer')?'<p>Reverses this entry without returning money.</p>':'<p>Sends this request to Square.</p>'}
     <label>Reason<input required name="reason" maxlength="300"></label>
     <button type="submit" class="danger">Confirm ${key==='correct'?'correction':key}</button>
     </form></details>`).join('')}
-    <h3>Activity</h3>
+   <details><summary>Activity history (${row.history.length})</summary>
     ${row.history.map(entry=>`<div><strong>${e(entry.action)}</strong> · ${e(entry.actor)}<small>${e(dateTimeString(entry.recorded_at))}</small>${e(entry.detail)}</div>`).join('')}
-  </div>`,button('overview','Back to list'));
+   </details>
+  </div>`,button('overview','Back'));
  }
  async function adjust(action,data){
   const current=epoch;
   await post('adjust',{id:sale.id,revision:sale.revision,action,reason:data.get('reason'),kind:data.get('kind'),
    fee:data.has('fee')?parseMoney(data.get('fee')):undefined,confirmed:data.has('confirmed'),reference:data.get('reference')});
-  if(current===epoch)return detail(sale.id);
+  if(current!==epoch)return;
+  return detail(sale.id);
  }
  async function recent(){
   const current=epoch;
   const {rows}=await get('recent');
   if(current!==epoch)return;
-  layout('Recent transactions',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent transactions.</p>'}</div>${button('back','Back to register')}</div>`);
+  layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
  }
+
  panel.addEventListener('submit',event=>{
   event.preventDefault();
   const form=event.target,data=new FormData(form);
@@ -640,16 +850,29 @@
     return;
    }
    if(form.dataset.adjust)return adjust(form.dataset.adjust,data);
+   if(form.dataset.bankLink){
+    await post('bank-transactions/'+encodeURIComponent(form.dataset.bankLink),{action:'link',saleId:data.get('saleId')});
+    return reloadFinancials(current);
+   }
+   if(form.dataset.bankReview){
+    await post('bank-transactions/'+encodeURIComponent(form.dataset.bankReview),{action:'update',fundraiser:data.get('fundraiser')||null,note:data.get('note')||''});
+    return reloadFinancials(current);
+   }
+   if(form.id==='posBankEdit'){
+    await post('bank-transactions/'+encodeURIComponent(bankTx.id),{action:'update',kind:data.get('kind'),fundraiser:data.get('fundraiser')||null,note:data.get('note')||''});
+    return reloadFinancials(current);
+   }
    const {matchEvent,dismissEvent}=form.dataset;
    if(matchEvent||dismissEvent){
     const body={reason:data.get('reason')};
     if(matchEvent)body.saleId=data.get('saleId');
     await post('transfer-events/'+(matchEvent||dismissEvent)+(matchEvent?'/match':'/dismiss'),body);
-    return refreshOverview(current);
+    return reloadFinancials(current);
    }
    if(form.id==='posFilters'){
-    filters={fundraiser:data.get('fundraiser'),from:data.get('from'),to:data.get('to'),sandbox:info.preview||data.get('mode')==='test',page:0};
-    return report();
+    filters={...filters,fundraiser:data.get('fundraiser'),from:data.get('from'),to:data.get('to'),
+     kind:data.get('kind')||'',sandbox:fin.status.preview||data.get('mode')==='test',page:0};
+    return loadTransactions();
    }
   });
  });
@@ -658,10 +881,18 @@
   if(target.name==='method'&&$('instructions-'+target.value))$('instructions-'+target.value).hidden=!target.checked;
   if(target.name==='restrict')$('posOperators').hidden=!target.checked;
  });
- panel.addEventListener('toggle',({target})=>{
-  if(target.id==='posEventsBlock'&&target.open&&$('posEvents')&&!$('posEvents').children.length&&!busy)run(()=>loadEvents());
- },true);
- panel.addEventListener('input',({target})=>{if(target.dataset.donor)cart.donor[target.dataset.donor]=target.type==='checkbox'?target.checked:target.value;if(target.id==='posTendered')change();if(['posStartingCash','posCountedCash'].includes(target.id)){const out=$('posCashResult');try{const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);const counted=parseMoney($('posCountedCash').value);out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);}catch{out.textContent='Enter both cash amounts.';}}});
+ panel.addEventListener('input',({target})=>{
+  if(target.dataset.donor)cart.donor[target.dataset.donor]=target.type==='checkbox'?target.checked:target.value;
+  if(target.id==='posTendered')change();
+  if(['posStartingCash','posCountedCash'].includes(target.id)){
+   const out=$('posCashResult');
+   try{
+    const expected=parseMoney($('posStartingCash').value)+Number(out.dataset.cash);
+    const counted=parseMoney($('posCountedCash').value);
+    out.textContent='Expected: '+money(expected)+', Difference: '+money(counted-expected);
+   }catch{out.textContent='Enter both cash amounts.';}
+  }
+ });
  panel.addEventListener('keydown',event=>{
   if(!busy&&$('posTotal')&&!event.target.matches('input,select,textarea')&&/^(\d|Backspace|Delete)$/.test(event.key)){
    event.preventDefault();enter(event.key==='Backspace'?'⌫':event.key==='Delete'?'Clear':event.key);
@@ -672,13 +903,19 @@
   if(!control||control.disabled)return;
   const {pos:action,index,amount,id,method}=control.dataset;
   if(action==='exit'){navigatePortal('home');return;}
-  if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'fundraisers':'pos');return;}
-  if(action==='reload'){open(page);return;}
+  if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'financials':'pos');return;}
+  if(action==='reload'){open(page==='pos'?'pos':tab==='fundraisers'?'fundraisers':'financials');return;}
   run(async()=>{
    const current=epoch;
    switch(action){
+    case 'tab':tab=control.dataset.tab;return renderWorkspace();
+    case 'goto-review':tab='review';return renderWorkspace();
+    case 'goto-tx':tab='transactions';filters.fundraiser='';filters.page=0;return renderWorkspace();
+    case 'goto-reg-tx':tab='transactions';filters.source='register';filters.fundraiser='';filters.page=0;return renderWorkspace();
+    case 'fund-tx':tab='transactions';filters.source='register';filters.fundraiser=id;filters.page=0;return renderWorkspace();
+    case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace();
     case 'recent':return recent();
-    case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent transactions')}</div>`);return;}
+    case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent payments')}</div>`);return;}
     case 'new':return fresh();
     case 'back':sale=null;return register();
     case 'key':return enter(control.textContent);
@@ -699,32 +936,37 @@
     case 'add-product':
      $('posProducts').insertAdjacentHTML('beforeend',productRow());
      $('posProducts').lastElementChild.querySelector('input').focus();return;
-    case 'overview':return overview();
-    case 'previous':case 'next':filters.page+=action==='next'?1:-1;return report();
+    case 'overview':return renderWorkspace();
+    case 'previous':case 'next':filters.page+=action==='next'?1:-1;return loadTransactions();
     case 'filters':
      $('posFilters').hidden=!$('posFilters').hidden;
      control.setAttribute('aria-expanded',String(!$('posFilters').hidden));return;
     case 'export':return exportLedger();
     case 'detail':return detail(id);
+    case 'bank-detail':return showBankDetail(id);
+    case 'bank-ignore':
+     await post('bank-transactions/'+encodeURIComponent(bankTx.id),{action:'ignore',note:'Ignored'});
+     return reloadFinancials(current);
+    case 'toggle-account':{
+     const acct=control.dataset.account,include=control.dataset.included==='true';
+     await post('plaid/accounts/'+encodeURIComponent(acct),{included:include});
+     if(include)await post('plaid/sync',{}).catch(()=>{});
+     return reloadFinancials(current);
+    }
     case 'sync':case 'statement-verify':{
      const verify=action==='statement-verify',saleId=sale.id;
-     await post('sales/'+saleId+(verify?'/statement-verify':'/check'),verify?{reason:'Verified against statement'}:{});
+     await post('sales/'+saleId+(verify?'/statement-verify':'/check'),verify?{reason:'Verified against bank statement'}:{});
      if(current===epoch)return detail(saleId);
      return;
     }
     case 'retry-refund':return adjust('refund',new Map([['reason','Resume refund']]));
-    case 'load-events':return loadEvents();
-    case 'scan-emails':
-     await post('transfer-events/scan',{});
-     if(current===epoch)return loadEvents();return;
-    case 'reconcile-square':case 'retry-sync':
-     await post(action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
-     return refreshOverview(current);
+    case 'scan-emails':case 'sync-plaid':case 'reconcile-square':case 'retry-sync':
+     await post(action==='sync-plaid'?'plaid/sync':action==='scan-emails'?'transfer-events/scan':action==='retry-sync'?'donation-sync/retry':'reconcile-square',{});
+     return reloadFinancials(current);
    }
   });
  });
  window.TMCPos={open,close};
- // A cached session can finish route restoration before this deferred script loads.
  const initial=location.pathname.replace(/\/$/,'').slice(1);
- if(overviewLoaded&&$('app').dataset.page==='home'&&['pos','fundraisers'].includes(initial))open(initial);
+ if(overviewLoaded&&$('app').dataset.page==='home'&&['pos','financials','fundraisers'].includes(initial))open(initial);
 })();

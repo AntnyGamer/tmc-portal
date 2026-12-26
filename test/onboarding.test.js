@@ -4,7 +4,7 @@ process.env.SESSION_KEY='onboarding-isolated-cookie-signing-key';
 process.env.DATABASE_URL='postgres://unused:unused@localhost/mock';
 const crypto=require('node:crypto');
 const pg=require('pg');
-const {patchPgPool,withPgApp}=require('./helpers/server-harness');
+const {patchPgPool,withPgApp,withEnv}=require('./helpers/server-harness');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 let database;
@@ -113,27 +113,19 @@ test('admins invite, members self-activate, and inactive accounts lose access wi
 });
 
 test('push enrollment keeps the five-device limit and rechecks revoked sessions',async t=>{
- const {db,base}=await withPgApp(t,app);
+ const {db,base,request:jsonReq}=await withPgApp(t,app);
  database=db;
  const originalQuery=pg.Pool.prototype.query,originalConnect=pg.Pool.prototype.connect;
  const keys=generateKeys();
- const previousKeys=[process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY];
- process.env.VAPID_PUBLIC_KEY=keys.publicKey;
- process.env.VAPID_PRIVATE_KEY=keys.privateKey;
- t.after(()=>{
-  pg.Pool.prototype.query=originalQuery;pg.Pool.prototype.connect=originalConnect;
-  for(const [name,value] of [['VAPID_PUBLIC_KEY',previousKeys[0]],['VAPID_PRIVATE_KEY',previousKeys[1]]]){
-   if(value===undefined)delete process.env[name];
-   else process.env[name]=value;
-  }
- });
+ withEnv(t,{VAPID_PUBLIC_KEY:keys.publicKey,VAPID_PRIVATE_KEY:keys.privateKey});
+ t.after(()=>{pg.Pool.prototype.query=originalQuery;pg.Pool.prototype.connect=originalConnect;});
  await initializeDatabase();
  await database.query("INSERT INTO people(name,rank,roles,password_hash) VALUES('Device Member','Secretary',ARRAY['Secretary'],$1)",
   [await encodePassword('DEVICE_MEMBER_PASSWORD')]);
- const request=(url,body,cookie)=>fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+ const request=(url,body,cookie)=>jsonReq(url,'POST',body,cookie);
  const login=await request('/api/member',{entry_type:'leadership',name:'Device Member',password:'DEVICE_MEMBER_PASSWORD'});
  assert.equal(login.status,200);
- const cookie=login.headers.get('set-cookie').split(';')[0];
+ const cookie=login.cookie;
  const endpoint=id=>'https://fcm.googleapis.com/fcm/send/test-device-'+id;
  const subscriptionKeys={p256dh:generateKeys().publicKey,auth:crypto.randomBytes(16).toString('base64url')};
  const enroll=id=>request('/api/push/subscription',{endpoint:endpoint(id),tasksEnabled:true,announcementsEnabled:false,hubEnabled:false,keys:subscriptionKeys},cookie);

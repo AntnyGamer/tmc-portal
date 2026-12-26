@@ -381,18 +381,12 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.doesNotMatch(feed.body,/Private by choice|Private meeting address/);
   assert.doesNotMatch(feed.body,/Private staff meeting|Private automatic event|meet\.example|packed lunch|VALARM/);
   const uid=feed.body.match(/UID:([^\r]+)/)[1];
-  const previousOrigin=process.env.PUBLIC_BASE_URL;
-  try {
-   for(const origin of ['https://preview.example.org','https://portal.themoralcoalition.org']){
-    process.env.PUBLIC_BASE_URL=origin;
-    const subscription=await call('/tmc-events.ics');
-    assert.equal(subscription.status,200);
-    assert.ok(subscription.body.includes('UID:'+uid));
-    assert.ok(subscription.body.includes('URL:'+origin+'/#event-'+id));
-   }
-  } finally {
-   if(previousOrigin===undefined)delete process.env.PUBLIC_BASE_URL;
-   else process.env.PUBLIC_BASE_URL=previousOrigin;
+  for(const origin of ['https://preview.example.org','https://portal.themoralcoalition.org']){
+   withEnv(t,{PUBLIC_BASE_URL:origin});
+   const subscription=await call('/tmc-events.ics');
+   assert.equal(subscription.status,200);
+   assert.ok(subscription.body.includes('UID:'+uid));
+   assert.ok(subscription.body.includes('URL:'+origin+'/#event-'+id));
   }
   const google=await hub('calendar/event/'+id+'?format=google','member');
   assert.equal(google.status,303);

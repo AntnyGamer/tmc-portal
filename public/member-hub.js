@@ -290,7 +290,10 @@
    const icon='<svg class="assignment-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
    return dashboardRow('task',task.title,task.id,recurring?label+' · Recurring':label,'',overdue,icon);
   }).join('');
-  cardList($('hubAssignments'),html,overviewLoaded?'You have no open assignments.':'Loading assignments…');
+  const issues=(dashboard?.attention||[]).map(issue=>issue.event?
+   dashboardRow('events',issue.message,issue.event,'Manage staffing'):
+   '<p class="muted">'+esc(issue.message)+'</p>').join('');
+  cardList($('hubAssignments'),html+issues,overviewLoaded?'You have no open assignments.':'Loading assignments…');
   nextAssignment=next?.task??null;
   renderDashboardPriority();
   if (!dashboard) return;
@@ -479,6 +482,7 @@
    input('deadline','Signup deadline (optional)',deadlineValue,'type="datetime-local"');
   const options=zoneOptions(timeZone,item?.starts_at || item?.deadline)+
    input('capacity','Maximum participants (optional)',item?.capacity??'','type="number" min="1" max="10000"')+
+   (event?input('staff_required','Minimum staff (optional)',item?.staff_required??'','type="number" min="1" max="10000"'):'')+
    occurrenceControl('occurrence',event?'Repeated start time':'Repeated deadline time',startOccurrence,event?startValue:deadlineValue,timeZone)+
    (event?occurrenceControl('end_occurrence','Repeated end time',endOccurrence,endValue,timeZone):
     '<div class="hub-opportunity-options">'+check('approval_required','Review volunteer signups before confirming',item?.approval_required)+
@@ -885,7 +889,7 @@
    $('hubAssignmentTitle').textContent=task.title;
    const due=task.due_at||task.due_date;
    $('hubAssignmentContent').innerHTML=`<div class="hub-entry hub-highlight"><p class="muted">${esc(task.owner)} · ${esc(task.status)}</p>
-    <p class="hub-copy">${esc(task.notes)}</p>${due?'<p>Due '+esc(task.due_at?dateTimeString(due):dateString(due))+'</p>':''}</div>
+    <p class="hub-copy">${esc(task.notes)}</p>${taskDocument(task)}${due?'<p>Due '+esc(task.due_at?dateTimeString(due):dateString(due))+'</p>':''}</div>
     <div class="hub-tools">${due&&same(task.person_id,state.personId)?calendarLinks('task',id):''}
     ${task.status!=='completed'?button('task-workspace','Go to assignment',id,task.status):''}</div>`;
   } catch(error) { if (version===sessionVersion && token===taskRevision) $('hubAssignmentContent').textContent=error.message; }
@@ -1078,6 +1082,7 @@
      '<div class="hub-roster-applicant-copy"><strong>'+esc(item.name)+'</strong><span class="hub-roster-applicant-email">'+
      (guest?'Guest'+(item.email?': '+esc(item.email):''):'Member')+'</span></div></div><div class="hub-roster-meta">'+
      '<span class="hub-event-badge">'+esc(label||item.status)+'</span>'+(attendance?'<span class="muted">'+attendance+'</span>':'')+
+     (!guest&&settings.staffRequired&&item.status==='going'?'<button type="button" class="small-btn" data-attendee="'+esc(person)+'" data-staff="1" aria-pressed="'+Boolean(item.staff)+'" aria-label="Staff for '+esc(item.name)+'">'+(item.staff?'Remove from staff':'Confirm staff')+'</button>':'')+
      (canMark?'<button type="button" class="small-btn" data-attendee="'+esc(person)+'" data-guest="'+guest+'" aria-pressed="'+Boolean(item.attended_at)+
       '" aria-label="Attendance for '+esc(item.name)+'">'+(item.attended_at?'Remove attendance':'Mark attended')+'</button>':'')+'</div></li>';
    }).join('')+'</ul>':empty(query?'No attendees match this search.':'No responses or guest registrations yet.');
@@ -1109,10 +1114,10 @@
    const target=guest==='true'?endpoint+'/guests/'+attendee:'events/'+id+'/participants/'+attendee;
    const restore=temporarilyDisable([control]);
    try{
-    await request(target,'PATCH',{attended});
+    await request(target,'PATCH',control.dataset.staff?{staff:attended}:{attended});
     if(current()&&await load(offset,query)&&current()){
      list.querySelector('[data-attendee="'+CSS.escape(attendee)+'"]')?.focus();
-     message.textContent=attended?'Attendance recorded.':'Attendance removed.';
+     message.textContent=control.dataset.staff?'Staffing updated.':attended?'Attendance recorded.':'Attendance removed.';
     }
    }catch(error){if(current())message.textContent=error.message;}
    finally{restore();}
@@ -1751,7 +1756,7 @@
   if (own) return goToAssignment(target.id,target,jump);
   if (target.kind==='resource') return openResource(target.id);
   if (target.kind==='integration') return open('diagnostics');
-  if (target.kind==='automation') return;
+  if (target.kind==='automation') return target.reason==='weekly'?navigatePortal('home'):undefined;
   if (validId(target.id)) return open(target.kind==='event'?'events':'opportunities',target.id);
  }
 
@@ -2370,6 +2375,7 @@
      }
     }
     body.capacity=body.capacity?Number(body.capacity):null;
+    if('staff_required' in body)body.staff_required=body.staff_required?Number(body.staff_required):null;
     if(id)body.revision=Number(body.revision);
     for (const name of ['approval_required','make_assignment']) body[name]=checked(name);
     if(section==='events'){

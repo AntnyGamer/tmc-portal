@@ -8,7 +8,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
-const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
+const {emailAddress,emailAttemptDigest,emailBackoffSeconds,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
 const {escapeHtml,lines,renderEmail}=require('../notifications/email-template');
 
 const schema=`
@@ -212,7 +212,7 @@ async function deliverCampaignRecipient(db,env,send,articleReady=publishedArticl
  const unsubscribe=origin+'/newsletter/unsubscribe/'+recipient.id;
  const payload={to:recipient.email,...message(recipient,unsubscribe,env),
   tags:[{name:'tmc_campaign_delivery',value:recipient.id}],idempotencyKey:'tmc-campaign-'+recipient.id,returnId:true};
- const digest=createHash('sha256').update(JSON.stringify([env.EMAIL_FROM,env.RESEND_API_KEY,payload])).digest('hex');
+ const digest=emailAttemptDigest(payload,env,{senderFirst:true});
  if(recipient.attempted_payload&&recipient.attempted_payload!==digest){await settle('attention');return true;}
  const [email]=await eligible(db,recipient.audience,{email:recipient.email,limit:1});
  if(!email){await settle(recipient.attempts?'attention':'skipped');return true;}
@@ -235,7 +235,7 @@ async function deliverCampaignRecipient(db,env,send,articleReady=publishedArticl
    return true;
   }
   const paused=[401,403,429].includes(status);
-  const seconds=Math.max([401,403].includes(status)?600:paused?60:30,error.retryAfter??0,Math.min(3600,30*3**recipient.attempts));
+  const seconds=emailBackoffSeconds(recipient.attempts,error.retryAfter,{base:30,factor:3,max:3600,floor:[401,403].includes(status)?600:paused?60:30});
   await db.query(`UPDATE newsletter_delivery SET claim=NULL,claim_until=NULL,provider_status=$3,
    retry_at=NOW()+$4::integer*INTERVAL '1 second' WHERE id=$1 AND claim=$2`,[recipient.id,claim,status,seconds]);
   return !paused;

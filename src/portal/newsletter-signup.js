@@ -3,8 +3,8 @@
 const {createHash,createHmac,randomUUID,timingSafeEqual}=require('node:crypto');
 const {productionMain}=require('./deployment-env');
 const {withTransaction}=require('../data/transaction');
-const {emailAddress,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
-const {renderEmail}=require('../notifications/email-template');
+const {emailAddress,emailBackoffSeconds,publicPortalOrigin,sendEmail}=require('../notifications/email-delivery');
+const {renderEmail,renderPortalPage}=require('../notifications/email-template');
 const {analyticsReceipt,allowAnalyticsReceipt}=require('./membership-intake');
 
 const api='/api/newsletter/website-signup';
@@ -56,9 +56,7 @@ async function verifySignup(pool,key,token){
 }
 
 function page(title,content,script=''){
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-  '<title>'+title+' · The Moral Coalition</title><link rel="stylesheet" href="/verify-email.css">'+script+'</head>'+
-  '<body><main><h1>'+title+'</h1>'+content+'<a href="https://www.themoralcoalition.org/">Visit The Moral Coalition</a></main></body></html>';
+ return renderPortalPage({title,robots:'',head:script,body:content+'<a href="https://www.themoralcoalition.org/">Visit The Moral Coalition</a>'});
 }
 function registerNewsletterSignup(app,{pool,key,throttle,urlencoded,env=process.env}){
  app.post(api,async(req,res)=>{
@@ -115,7 +113,7 @@ async function sendVerification(db,key,env,send){
   }
   await db.query('UPDATE newsletter_verification SET sent_at=NOW(),claimed_until=NULL WHERE id=$1',[item.id]);
  }catch(error){
-  const seconds=Math.max(error.retryAfter??0,60*2**item.attempts);
+  const seconds=emailBackoffSeconds(item.attempts,error.retryAfter,{base:60});
   await db.query(`UPDATE newsletter_verification SET claimed_until=NULL,retry_at=NOW()+$2::integer*INTERVAL '1 second',
     attempts=CASE WHEN $3 THEN 5 ELSE attempts END WHERE id=$1`,
    [item.id,seconds,[400,401,403,422].includes(error.providerStatus)]);

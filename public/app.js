@@ -24,7 +24,7 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',fundraisers:'Fundraisers',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
 const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
@@ -36,10 +36,10 @@ function el(tag,props={},...children){
 }
 
 const moreGroups=[
- ['Activities',['pos','tasks','events','opportunities']],
+ ['Activities',['tasks','events','opportunities','pos']],
  ['Community',['announcements','library','engagement','recruitment','socials']],
  ['Membership',['onboarding','rules','profile','offers'],'membershipGroup'],
- ['Management',['roster','applications','fundraisers','donations','website'],'managementGroup'],
+ ['Management',['roster','applications','financials','donations','website'],'managementGroup'],
  ['Account & support',['account','notifications','settings','support','diagnostics','signout']]
 ];
 for(const [label,keys,group] of moreGroups){
@@ -88,16 +88,16 @@ for(const link of $('portalMore').querySelectorAll('a[data-page-link]')){
 }
 let portalNavigationRevision=0,restoringInitialRoute=false;
 function navigatePortal(page,panel=null,hash='',replace=false){
- const link=portalLinks.get(page);
+ const link=portalLinks.get(page)||(page==='fundraisers'?portalLinks.get('financials'):null);
  if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
- if(changed&&['pos','fundraisers'].includes(app.dataset.page)&&!['pos','fundraisers'].includes(page))window.TMCPos?.close();
+ if(changed&&['pos','financials','fundraisers'].includes(app.dataset.page)&&!['pos','financials','fundraisers'].includes(page))window.TMCPos?.close();
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
-  url.pathname=link.pathname;url.hash=hash;
+  url.pathname=page==='fundraisers'?'/fundraisers':link.pathname;url.hash=hash;
   if(page!=='website')url.searchParams.delete('article');
   if(url.href!==location.href){
    const sameEntry=hash===location.hash;
@@ -119,7 +119,8 @@ function navigatePortal(page,panel=null,hash='',replace=false){
   const moreLink=mobileLinks.has(page)?null:mobileLinks.get('more');
   for(const item of app.querySelectorAll('[data-page-link]')){
    const active=item.dataset.pageLink===page||item===moreLink||
-    (page==='resources'&&item.dataset.pageLink==='library'&&item.classList.contains('portal-nav-item'));
+    (page==='resources'&&item.dataset.pageLink==='library'&&item.classList.contains('portal-nav-item'))||
+    (page==='fundraisers'&&item.dataset.pageLink==='financials'&&item.classList.contains('portal-nav-item'));
    if(active){
     item.setAttribute('aria-current',item.dataset.pageLink===page||item===moreLink?'page':'location');
     const group=item.closest('.portal-nav-group');
@@ -173,9 +174,9 @@ function updatePortalIdentity(){
  $('accountMenuButton').setAttribute('aria-label','Account menu for '+nameInitials(name));
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
- for(const item of $('app').querySelectorAll('[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
+ for(const item of $('app').querySelectorAll('[data-page-link="financials"]'))item.hidden=!canDo('fundraisers');
  const currentPage=$('app').dataset.page;
- if(['pos','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
+ if(['pos','financials','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage==='fundraisers'?'financials':currentPage).hidden)navigatePortal('home',null,'',true);
  const personal=state.gateType==='other'&&!state.admin&&!canDo('assignments');
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
@@ -217,6 +218,11 @@ function restorePortalRoute(){
   window.TMCHub.openHash();window.TMCContent?.openLinkedAnnouncement();return;
  }
  const path=location.pathname.replace(/\/$/,'')||'/';
+ if(path==='/fundraisers'){
+  const financials=portalLinks.get('financials');
+  if(!financials||financials.hidden){navigatePortal('home',null,'',true);return;}
+  window.TMCPos?.open('fundraisers');return;
+ }
  const link=[...portalLinks.values()].find(item=>item.pathname===path);
  if(!link||link.hidden){navigatePortal('home',null,'',true);return;}
  if(link.dataset.pageLink==='website'){window.TMCWebsite?.open(location.hash);return;}
@@ -243,7 +249,7 @@ function handleDocumentClick(event){
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
-  else if((action==='pos'||action==='fundraisers')&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
+  else if(['pos','financials'].includes(action)&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }
@@ -284,7 +290,7 @@ function resetSignInStatus(){failedSignIns=0;$('signInServiceStatus').classList.
 function signInControls(){
  return [$('memberForm').querySelector('button[type="submit"]'),...['identityBack','showActivation','memberPassword','signInAccountNumber','signInFullName','clearSignInSearch'].map($)];
 }
-let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,lockRequest=null,sessionCheck=null,emailPromptShownFor=null;
+let sessionVersion=0,overviewRevision=0,overviewLoaded=false,lockPending=false,emailPromptShownFor=null;
 let emailPendingState=null,emailResendTimer=null,emailStatusRevision=0;
 const DEFAULT_DISPLAY=Object.freeze({appearance:'light',timeFormat:'12h',dateFormat:'short',timeZone:'auto',landingPage:'home'});
 const shortDateFormatter=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
@@ -355,12 +361,13 @@ function makeGuard(check){
  return ()=>version===sessionVersion&&check();
 }
 // Start work synchronously so browser permission prompts retain the user gesture.
-async function runAction(setBusy,onError,work){
+async function runAction(setBusy,onError,work,guard=()=>true){
  const version=sessionVersion;
+ const active=()=>version===sessionVersion&&guard();
  setBusy(true);
  try{await work(version);}
- catch(error){if(version===sessionVersion)onError(error.message);}
- finally{if(version===sessionVersion)setBusy(false);}
+ catch(error){if(active())onError(error.message);}
+ finally{if(active())setBusy(false);}
 }
 function renderDl(className,fields,{rowClass='',format=escapeHtml}={}){
  const attr=rowClass?' class="'+rowClass+'"':'';
@@ -700,18 +707,17 @@ function lockStatus(message,retry=false){
 }
 function broadcastSession(type){sessionChannel?.postMessage({type});}
 async function lockPortal(){
- if(lockRequest)return lockRequest;
+ if(inFlight.lock)return inFlight.lock;
  lockPending=true;screen('locked');lockStatus('Signing out…');broadcastSession('locking');
- lockRequest=(async()=>{
+ return trackInFlight(inFlight,'lock',(async()=>{
   try{
    await api('/api/lock',{method:'POST'});
    lockPending=false;lockStatus('');broadcastSession('locked');
   }catch{
    lockStatus('Couldn’t finish signing out. Try again when you’re connected.',true);
    broadcastSession('lock-failed');
-  }finally{lockRequest=null;}
- })();
- return lockRequest;
+  }
+ })());
 }
 function apiJson(path,method,body,options){
  return api(path,{method,...(body===undefined?{}:{body:JSON.stringify(body)}),...options});
@@ -946,7 +952,11 @@ function notificationMessage(item){
   case 'reassigned':return who+' reassigned '+title+' to you.';
   case 'unassigned':return who+' reassigned '+title+' to someone else.';
   case 'deadline':return who+' changed the deadline for '+title+'.';
-  case 'reminder':return 'Reminder: '+title+' is due within 24 hours.';
+  case 'reminder':return 'Reminder: '+title+' is due soon.';
+  case 'automatic':return 'New assignment: '+title+'.';
+  case 'missed':return 'The previous cycle of '+title+' was incomplete. Review the new cycle or request help.';
+  case 'overdue':return title+' is overdue. Update your progress or request help.';
+  case 'escalated':return title+' is at least a week overdue for '+who+'. Please follow up.';
   case 'blocked':return who+' reported '+title+' as blocked.';
   case 'unblocked':return who+' unblocked '+title+'.';
   case 'need_help':return who+' needs help with '+title+'.';
@@ -1070,9 +1080,9 @@ function taskRow(t,p,isOverdue){
  const deadline=!repeating&&(t.due_at||t.due_date)?`<time class="due${late?' overdue':''}" datetime="${escapeHtml(t.due_at||t.due_date)}">Due ${t.due_at?dateTimeString(t.due_at):dateString(t.due_date)}</time>`:'';
  const calendar=owns&&(t.due_at||t.due_date)?`<button class="inline-button icon-control" type="button" data-hub="task" data-item="${taskId}" aria-haspopup="dialog" aria-controls="hubAssignmentDialog" aria-label="Calendar options for ${taskTitle}" title="Calendar options">${controlIcon('calendar')}</button>`:'';
  const lateLabel=late?'<span class="overdue-label">Overdue</span>':'';
- const schedule=repeat||deadline;
+ const schedule=repeat||deadline+(t.repeat_months?' · '+({1:'Monthly',3:'Quarterly',12:'Annually'})[t.repeat_months]:'');
  const dueRow=schedule?`<div class="task-deadline">${schedule}${calendar}</div>`:'';
- return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${dueRow}${history}${help}</div><div class="task-actions">${edit}${unblockAction}${progressAction}${doneAction}</div></li>`;
+ return `<li class="task${same(t.id,highlightedTaskId)?' hub-highlight':''}" id="assignment-${taskId}" tabindex="-1"><div class="task-copy"><strong>${taskTitle}</strong>${lateLabel}${responseLabel}${responseNote}${blocked}${taskDocument(t)}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${taskProgress(t)}${dueRow}${history}${help}</div><div class="task-actions">${edit}${unblockAction}${progressAction}${doneAction}</div></li>`;
 }
 function setPersonAssignmentsCollapsed(id,collapsed){
  id=String(id);
@@ -1273,10 +1283,10 @@ function renderArchive(){
   const peopleById=new Map(state.people.map(person=>[String(person.id),person]));
   $('archivedTasks').innerHTML=completed.length?completed.map(t=>{
    const p=peopleById.get(String(t.person_id)),busy=taskActions.has(String(t.id));
-   const restore=canDo('assignments')?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Restore</button>`:'';
+   const restore=canDo('assignments')&&!t.retained&&!t.obligation?`<button class="inline-button" type="button" data-action="restore" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Restore</button>`:'';
    const undo=undoableTasks.has(String(t.id))?`<button class="inline-button" type="button" data-action="undo" data-id="${escapeHtml(t.id)}" data-task-write${busy?' disabled':''}>Undo</button>`:'';
    const highlighted=same(t.id,archive.focusedId)?' hub-highlight':'';
-   return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
+   return `<div class="archived${highlighted}" id="completed-assignment-${escapeHtml(t.id)}" tabindex="-1"><strong>${escapeHtml(t.title)}</strong>${taskDocument(t)}${t.notes?`<p>${escapeHtml(t.notes)}</p>`:''}${t.goal_count?`<p>${formatNumber(t.progress_count||0)} of ${formatNumber(t.goal_count)}</p>`:''}<div class="archive-meta"><span>${escapeHtml(p?.name||t.owner||'Unknown')}${t.completed_at?' · '+dateString(t.completed_at):''}</span><div class="archive-actions">${undo}${restore}</div></div></div>`;
   }).join(''):'<p class="archive-empty portal-empty-state">No completed tasks.</p>';
   if(restoreFocus){
    const row=$(focusedRow);
@@ -1529,15 +1539,13 @@ $('issueActivation').addEventListener('click',async()=>{
  const button=$('issueActivation');
  if(!canDo('members')||!authenticated()||!$('personDialog').open||!id||button.disabled)return;
  const current=personEditorGuard(id);
- button.disabled=true;
- try{
+ await runAction(busy=>{if(current())button.disabled=busy;},error=>{if(current())showError('personError',{message:error});},async()=>{
   const result=await api('/api/people/'+encodeURIComponent(id)+'/activation',{method:'POST'});
   if(!current())return;
   $('activationIssuedCode').textContent=result.code;
   $('activationIssued').classList.remove('hidden');
   $('personError').textContent='';
- }catch(error){if(current())showError('personError',error);}
- finally{if(current())button.disabled=false;}
+ });
 });
 $('copyActivation').addEventListener('click',async()=>{
  const code=$('activationIssuedCode').textContent,version=sessionVersion,revision=personEditorRevision;
@@ -1554,7 +1562,17 @@ $('personActiveToggle').addEventListener('click',async()=>{
  await mutatePerson(id,button,()=>apiJson('/api/people/'+encodeURIComponent(id)+'/active','PATCH',{active}),
   active?'Account reactivated.':'Account deactivated; existing sessions revoked.');
 });
-function repeatOptions(){const repeating=$('taskRepeat').value!=='';$('taskDate').disabled=repeating;$('taskTime').disabled=repeating;$('taskDateGroup').classList.toggle('hidden',repeating);}
+function taskDocument(t){
+ return t.document_url&&/^https:\/\/(drive|docs)\.google\.com\//.test(t.document_url)?
+  '<a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(t.document_url)+'">Supporting document</a>':'';
+}
+function repeatOptions(){
+ const repeating=$('taskRepeat').value!=='',monthly=$('taskMonths').value!=='';
+ $('taskDate').disabled=$('taskMonths').disabled=repeating;
+ $('taskTime').disabled=repeating||monthly;
+ $('taskGoal').disabled=$('taskRepeat').disabled=monthly;
+ $('taskDateGroup').classList.toggle('hidden',repeating);
+}
 let taskEditorRevision=0;
 function setTaskEditorBusy(busy){
  setControlsDisabled([$('taskForm').querySelector('button[type="submit"]'),'deleteTask'],busy);
@@ -1562,10 +1580,11 @@ function setTaskEditorBusy(busy){
 function openTask(t=null,personId=null){
  if(!state.people.length){notice('Add a person first.');return;}
  taskEditorRevision++;setTaskEditorBusy(false);$('taskForm').reset();
- $('taskExtras').open=Boolean(t?.due_date||t?.due_at||t?.notes||t?.goal_count||t?.repeat_days);
+ $('taskExtras').open=Boolean(t?.due_date||t?.due_at||t?.document_url||t?.notes||t?.goal_count||t?.repeat_days);
  $('taskError').textContent='';$('taskId').value=t?.id||'';
  $('taskHeading').textContent=t?'Edit assignment':'Add assignment';
  fillTaskPeople();$('taskPerson').value=t?.person_id??personId??'';
+ $('taskMonths').value=t?.repeat_months??'';$('taskDocument').value=t?.document_url??'';
  $('taskTitle').value=t?.title||'';$('taskNotes').value=t?.notes||'';
  $('taskStatus').value=t?.status==='completed'?'current':t?.status||state.view;
  const deadline=t?.due_at?localDateParts(t.due_at):{date:t?.due_date||'',time:''};
@@ -1757,16 +1776,13 @@ $('donationGrid').addEventListener('click',event=>{
 });
 $('donationEdit').addEventListener('submit',async event=>{
  event.preventDefault();if(!donations.cell||donations.saving||donations.loading||!authenticated())return;
- const version=sessionVersion,revision=donations.revision,page=donations.page,cell=donations.cell;
- donations.saving=true;updateDonationControls();$('donationMessage').textContent='Saving…';
- try{
-  const result=await apiJson('/api/donation-sheet','PATCH',{sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start});
-  if(version===sessionVersion&&revision===donations.revision){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
- }catch(error){
-  if(version===sessionVersion&&revision===donations.revision)$('donationMessage').textContent=error.message+' Refresh before trying again.';
- }finally{
-  if(version===sessionVersion&&revision===donations.revision){donations.saving=false;updateDonationControls();}
- }
+ const revision=donations.revision,page=donations.page,cell=donations.cell;
+ const current=makeGuard(()=>revision===donations.revision);
+ await runAction(busy=>{if(current()){donations.saving=busy;updateDonationControls();if(busy)$('donationMessage').textContent='Saving…';}},
+  error=>{if(current())$('donationMessage').textContent=error+' Refresh before trying again.';},async()=>{
+   const result=await apiJson('/api/donation-sheet','PATCH',{sheetId:page.sheetId,address:cell.address,value:$('donationValue').value,revision:cell.revision,start:page.start});
+   if(current()){renderDonationPage({...result.page,change:result.change});donations.cell=null;$('donationEdit').classList.add('hidden');}
+  });
 
 });
 // Member resources are loaded only when opened; Drive never receives member login cookies.
@@ -3207,17 +3223,20 @@ $('changePasswordForm').addEventListener('submit',async event=>{
  const message=$('changePasswordMessage');
  if(newPassword!==$('confirmPassword').value){message.textContent='New passwords do not match.';return;}
  if(newPassword===currentPassword||newPassword.length<8||newPassword.length>128){message.textContent='Choose a different new password of 8 to 128 characters.';return;}
- const version=sessionVersion;
- button.disabled=opener.disabled=true;button.textContent='Changing password...';message.textContent='';
- setChangePasswordDisabled(true);
- try{
-  const result=await apiJson('/api/account/password','POST',{currentPassword,newPassword});
-  if(version!==sessionVersion||!result.ok)return;
-  screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
- }catch(error){if(version===sessionVersion&&$('changePasswordDialog').open)message.textContent=error.message;}
- finally{if(version===sessionVersion){button.disabled=opener.disabled=false;button.textContent='Change password';
-  setChangePasswordDisabled(false);
- }}
+ await runAction(
+  busy=>{
+   button.disabled=opener.disabled=busy;
+   button.textContent=busy?'Changing password...':'Change password';
+   setChangePasswordDisabled(busy);
+   if(busy)message.textContent='';
+  },
+  error=>{if($('changePasswordDialog').open)message.textContent=error;},
+  async version=>{
+   const result=await apiJson('/api/account/password','POST',{currentPassword,newPassword});
+   if(version!==sessionVersion||!result.ok)return;
+   screen('locked');broadcastSession('locked');lockStatus('Password changed. Sign in with your new password.');
+  }
+ );
 });
 $('deactivateAccount').addEventListener('click',()=>{
  if(!authenticated())return;
@@ -3233,16 +3252,14 @@ $('deactivateCancel').addEventListener('click',()=>{
 $('deactivateForm').addEventListener('submit',async event=>{
  event.preventDefault();
  if(!authenticated()||$('deactivateSubmit').disabled)return;
- const button=$('deactivateSubmit'),version=sessionVersion;
- button.disabled=true;$('deactivateMessage').textContent='';
- try{
+ const button=$('deactivateSubmit');
+ await runAction(busy=>{button.disabled=busy;if(busy)$('deactivateMessage').textContent='';},error=>{$('deactivateMessage').textContent=error;},async version=>{
   const result=await apiJson('/api/account/deactivate','POST',{password:$('deactivatePassword').value,confirm:$('deactivateConfirmation').value});
   if(version!==sessionVersion||!result.ok)return;
   screen('locked');
   broadcastSession('locked');
   notice('Your account is deactivated. Ask an administrator to reactivate it.');
- }catch(error){if(version===sessionVersion)$('deactivateMessage').textContent=error.message;}
- finally{button.disabled=false;}
+ });
 });
 function showPendingEmail(preferences){
  clearTimeout(emailResendTimer);emailResendTimer=null;
@@ -3808,6 +3825,7 @@ $('deletePerson').addEventListener('click',async()=>{
  if(confirmation.trim()!==name){showError('personError','Name does not match. No person was deleted.');return;}
  await mutatePerson(id,button,()=>api('/api/people/'+encodeURIComponent(id),{method:'DELETE'}),'Person removed.');
 });
+$('taskMonths').addEventListener('change',repeatOptions);
 $('taskRepeat').addEventListener('input',repeatOptions);
 $('taskExtras').addEventListener('invalid',()=>$('taskExtras').open=true,true);
 async function mutateTaskEditor(work,deleted=false){
@@ -3829,8 +3847,8 @@ $('taskForm').addEventListener('submit',async e=>{
  if(b.disabled||!authenticated()||!canDo('assignments')||!$('taskDialog').open||!$('taskPerson').reportValidity())return;
  await mutateTaskEditor(async()=>{
   let dueAt=null;const date=$('taskDate').value,time=$('taskTime').value;
-  if(!$('taskRepeat').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
-  await apiJson(id?`/api/tasks/${id}`:'/api/tasks',id?'PATCH':'POST',{person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,goal_count:$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber});
+  if(!$('taskRepeat').value&&!$('taskMonths').value&&time){if(!date){$('taskExtras').open=true;$('taskDate').focus();throw Error('Choose a date for the deadline.');}const local=new Date(date+'T'+time);const parts=localDateParts(local);if(!Number.isFinite(local.getTime())||parts.date!==date||parts.time!==time){$('taskExtras').open=true;$('taskTime').focus();throw Error('Choose a valid local date and time.');}dueAt=local.toISOString();}
+  await apiJson(id?`/api/tasks/${id}`:'/api/tasks',id?'PATCH':'POST',{person_id:$('taskPerson').value,title:$('taskTitle').value,status:$('taskStatus').value,due_date:$('taskRepeat').value||dueAt?null:date||null,due_at:dueAt,notes:$('taskNotes').value,document_url:$('taskDocument').value.trim()||null,repeat_months:Number($('taskMonths').value)||null,goal_count:$('taskMonths').value||$('taskGoal').value===''?null:$('taskGoal').valueAsNumber,repeat_days:$('taskRepeat').value===''?null:$('taskRepeat').valueAsNumber});
  });
 });
 $('progressForm').addEventListener('submit',async e=>{
@@ -3918,6 +3936,7 @@ $('leaders').addEventListener('click',async e=>{const b=e.target.closest('button
  }
  if(action==='complete'){
   if(!same(t.person_id,state.personId))return;
+  if(t.obligation&&!window.confirm('Confirm that “'+t.title+'” is complete and any required filing or approval has occurred outside the portal.'))return;
   await runTaskAction(t.id,
    ()=>api(`/api/tasks/${t.id}/complete`,{method:'POST'}),
    ()=>notice('Task completed.',t.id)
@@ -4126,9 +4145,9 @@ if(sessionChannel)sessionChannel.onmessage=({data})=>{
  lockStatus(data.type==='locking'?'Signing out in another tab…':data.type==='lock-failed'?'Couldn’t finish signing out. Try again when you’re connected.':'',data.type==='lock-failed');
 };
 async function checkVisibleSession(){
- if(!authenticated()||lockPending||sessionCheck||document.visibilityState==='hidden')return;
+ if(!authenticated()||lockPending||inFlight.sessionCheck||document.visibilityState==='hidden')return;
  const version=sessionVersion;
- sessionCheck=(async()=>{
+ return trackInFlight(inFlight,'sessionCheck',(async()=>{
   try{
    await refreshSession();
    if(!authenticated())return;
@@ -4138,9 +4157,8 @@ async function checkVisibleSession(){
    if(version!==sessionVersion||!authenticated())return;
    if(error.status===401)screen('locked');
    else notice('Couldn’t refresh the portal. Retrying automatically.');
-  }finally{sessionCheck=null;}
- })();
- return sessionCheck;
+  }
+ })());
 }
 window.addEventListener('pagehide',()=>{reportPortalVisit();clearPrivateData();state.stage='loading';screen('loading');});
 window.addEventListener('pageshow',event=>{if(event.persisted)restorePortal();});
@@ -4149,9 +4167,7 @@ $('retryPortal').addEventListener('click',restorePortal);
 $('retryOverview').addEventListener('click',async()=>{
  const button=$('retryOverview');
  if(!authenticated()||button.disabled)return;
- button.disabled=true;
- try{await reload();}catch(error){if(authenticated())notice(error.message);}
- finally{button.disabled=false;}
+ await runAction(busy=>{button.disabled=busy;},error=>{if(authenticated())notice(error);},()=>reload());
 });
 async function restorePortal(){
  if(lockPending)return;

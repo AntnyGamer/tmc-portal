@@ -1,29 +1,15 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {PGlite}=require('@electric-sql/pglite');
+const {PGlite,withEnv,mockResend}=require('./helpers/server-harness');
 const {sendPendingEmails,sendEmail,publicPortalOrigin}=require('../src/notifications/email-delivery');
 
 test('email queue joins numeric IDs and delivers one notification',async t=>{
  const pg=await PGlite.create();
  t.after(()=>pg.close());
- const priorKey=process.env.RESEND_API_KEY;
- const priorSender=process.env.EMAIL_FROM;
- const originalFetch=global.fetch;
- process.env.RESEND_API_KEY='fake-test-key';
- process.env.EMAIL_FROM='TMC Portal <notifications@example.org>';
+ withEnv(t,{RESEND_API_KEY:'fake-test-key',EMAIL_FROM:'TMC Portal <notifications@example.org>'});
  const calls=[];
- global.fetch=async(url,options)=>{
-  calls.push({url,body:JSON.parse(options.body)});
-  return {ok:true};
- };
- t.after(()=>{
-  global.fetch=originalFetch;
-  if(priorKey===undefined)delete process.env.RESEND_API_KEY;
-  else process.env.RESEND_API_KEY=priorKey;
-  if(priorSender===undefined)delete process.env.EMAIL_FROM;
-  else process.env.EMAIL_FROM=priorSender;
- });
+ mockResend(t,async(url,options)=>{calls.push({url,body:JSON.parse(options.body)});return {ok:true};});
  await pg.exec(`
   ${require('../src/portal/builtin-automations').schema}
   CREATE TABLE people(
@@ -43,6 +29,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
    email_sent_at TIMESTAMPTZ,email_claimed_at TIMESTAMPTZ,email_next_retry_at TIMESTAMPTZ,
    email_attempts INTEGER NOT NULL DEFAULT 0
   );
+  CREATE VIEW current_task_recipients AS SELECT * FROM notification_recipients;
   CREATE TABLE portal_announcements(
    id BIGSERIAL PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 1,archived BOOLEAN NOT NULL DEFAULT FALSE,
    audience TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,creator_name TEXT NOT NULL,
@@ -173,12 +160,7 @@ test('email queue joins numeric IDs and delivers one notification',async t=>{
 });
 
 test('email delivery releases unused provider response bodies on success and rejection',async t=>{
- const oldKey=process.env.RESEND_API_KEY,oldFrom=process.env.EMAIL_FROM;
- t.after(()=>{
-  if(oldKey===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=oldKey;
-  if(oldFrom===undefined)delete process.env.EMAIL_FROM;else process.env.EMAIL_FROM=oldFrom;
- });
- process.env.RESEND_API_KEY='test-key';process.env.EMAIL_FROM='test@example.org';
+ withEnv(t,{RESEND_API_KEY:'test-key',EMAIL_FROM:'test@example.org'});
  let cancelled=0,accepted=true;
  t.mock.method(global,'fetch',async()=>({ok:accepted,body:{cancel:async()=>{cancelled++;}}}));
  const message={to:'recipient@example.org',subject:'Test',text:'Test',idempotencyKey:'test'};
@@ -190,9 +172,7 @@ test('email delivery releases unused provider response bodies on success and rej
 });
 
 test('portal email links default to the custom domain and honor configured overrides',t=>{
- const old=process.env.PUBLIC_BASE_URL;
- t.after(()=>{if(old===undefined)delete process.env.PUBLIC_BASE_URL;else process.env.PUBLIC_BASE_URL=old;});
- delete process.env.PUBLIC_BASE_URL;
+ withEnv(t,{PUBLIC_BASE_URL:undefined});
  assert.equal(publicPortalOrigin(),'https://portal.themoralcoalition.org');
  process.env.PUBLIC_BASE_URL='https://portal.example.org';
  assert.equal(publicPortalOrigin(),'https://portal.example.org');

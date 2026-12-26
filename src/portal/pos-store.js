@@ -1,9 +1,11 @@
 'use strict';
 const {createHash,randomBytes}=require('node:crypto');
 const {httpError}=require('../http-error');
+const {acknowledgmentsEnabled}=require('./finance');
 const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
-const {isPreview}=require('./deployment-env');
+const {liveDeployment}=require('./deployment-env');
+const practice=()=>!liveDeployment();
 const {makeQR}=require('./qr');
 const WINDOW_BEFORE_MS=2*60_000;
 const WINDOW_AFTER_MS=24*60*60_000;
@@ -61,7 +63,7 @@ const schema=`
  CREATE TABLE IF NOT EXISTS pos_payment_events (
   id BIGSERIAL PRIMARY KEY,
   gmail_message_id TEXT NOT NULL UNIQUE,
-  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','unknown')),
+  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','gofundme','unknown')),
   amount INTEGER CHECK(amount BETWEEN 1 AND 99999999),
   provider_tx_id TEXT,
   payment_ref TEXT,
@@ -82,6 +84,51 @@ const schema=`
  CREATE UNIQUE INDEX IF NOT EXISTS pos_event_sale
   ON pos_payment_events(matched_sale) WHERE matched_sale IS NOT NULL;
  CREATE INDEX IF NOT EXISTS pos_event_state ON pos_payment_events(match_state,received_at DESC);
+ ALTER TABLE pos_payment_events DROP CONSTRAINT IF EXISTS pos_payment_events_method_check;
+ ALTER TABLE pos_payment_events ADD CONSTRAINT pos_payment_events_method_check
+  CHECK(method IN ('zelle','cashapp','gofundme','unknown'));
+ CREATE TABLE IF NOT EXISTS pos_plaid_state (
+  item_key TEXT PRIMARY KEY,
+  cursor TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE TABLE IF NOT EXISTS pos_plaid_accounts (
+  account_id TEXT PRIMARY KEY,
+  item_key TEXT NOT NULL,
+  label VARCHAR(80) NOT NULL,
+  subtype VARCHAR(40),
+  mask VARCHAR(8),
+  currency VARCHAR(8),
+  available_cents BIGINT,
+  current_cents BIGINT,
+  included BOOLEAN NOT NULL DEFAULT false,
+  is_business_hint BOOLEAN NOT NULL DEFAULT false,
+  balance_updated_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE TABLE IF NOT EXISTS pos_bank_transactions (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES pos_plaid_accounts(account_id),
+  tx_date DATE NOT NULL,
+  amount INTEGER NOT NULL CHECK(amount <> 0),
+  pending BOOLEAN NOT NULL DEFAULT false,
+  kind TEXT NOT NULL CHECK(kind IN ('income','expense','transfer')),
+  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','gofundme','square','bank')),
+  category VARCHAR(40) NOT NULL,
+  label VARCHAR(120) NOT NULL,
+  payment_ref TEXT,
+  matched_sale UUID REFERENCES pos_sales,
+  fundraiser UUID REFERENCES pos_fundraisers,
+  review_state TEXT NOT NULL CHECK(review_state IN ('matched','needs_review','reviewed','ignored')),
+  review_note VARCHAR(300),
+  raw_sha256 TEXT NOT NULL,
+  resolved_by TEXT,
+  resolved_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_date ON pos_bank_transactions(tx_date DESC,id);
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_review ON pos_bank_transactions(review_state,tx_date DESC);
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_fundraiser ON pos_bank_transactions(fundraiser) WHERE fundraiser IS NOT NULL;
  CREATE TABLE IF NOT EXISTS pos_donation_sync (
   sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
   retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -219,7 +266,7 @@ function catalog(fund,square){
   if(!methods.includes(key))continue;
   const {text,url}=instructions[key]||{text:'',url:''};
   transfer[key]={text};
-  if(url&&!isPreview()){
+  if(url&&!practice()){
    transfer[key].qr=paymentQR(new URL(url).href);
    transfer[key].hasLink=true;
   }
@@ -228,7 +275,7 @@ function catalog(fund,square){
 }
 function transferDisplay(fund,sale){
  const cfg=fund?.config?.instructions?.[sale.method];
- if(!cfg||isPreview())return null;
+ if(!cfg||practice())return null;
  const url=transferPaymentUrl(sale.method,cfg.url,sale.amount);
  return {
   text:cfg.text||'',
@@ -260,7 +307,7 @@ async function checkout(db,user,body,square){
  const tendered=method==='cash'?cents(body.tendered,amount):null;
  const card=method==='card';
  const transfer=!card&&method!=='cash';
- const deferTransfer=transfer&&!isPreview()&&body.awaitTransfer===true;
+ const deferTransfer=transfer&&!practice()&&body.awaitTransfer===true;
  check(card||deferTransfer||body.confirmed===true,'Confirm receipt of payment first.');
  const reference=transfer&&!deferTransfer?transferId(body.reference):null;
  check(Array.isArray(body.items)&&body.items.length<=30&&(!body.items.length||kind==='purchase'),'Products must be recorded as a purchase.');
@@ -274,6 +321,14 @@ async function checkout(db,user,body,square){
   donor={first:field(raw.first??'',100,false),last:field(raw.last??'',100,false),email:field(raw.email??'',254,false),phone:field(raw.phone??'',50,false),date:field(raw.date??'',10,false),contact:raw.contact===true};
   check(!donor.email||emailAddress(donor.email),'Enter a valid donor email.');
   check(!donor.date||/^\d{4}-\d{2}-\d{2}$/.test(donor.date)&&Number.isFinite(Date.parse(donor.date))&&new Date(donor.date).toISOString().slice(0,10)===donor.date,'Enter a valid donation date.');
+  const restriction=field(raw.restriction??'',120,false);
+  if(restriction)donor.restriction=restriction;
+  if(raw.acknowledge===true){
+   check(acknowledgmentsEnabled(process.env)&&(!card||square.live),'Donation email is unavailable for this checkout.');
+   check(donor.email&&donor.contact,'Confirm the donor’s email address and permission to contact them.');
+   check(!donor.date||donor.date<=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()),'Check the donation date before requesting an acknowledgment.');
+   donor.acknowledge=true;
+  }
   if(!Object.values(donor).some(Boolean))donor=null;
  }
  const digest=createHash('sha256').update(JSON.stringify([user.personId,fundraiser,version,method,kind,amount,custom,lines,tendered,reference,deferTransfer,...(donor?[donor]:[])])).digest('hex');
@@ -301,7 +356,7 @@ async function checkout(db,user,body,square){
   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $15='paid' THEN now() END,$17,$18,$19,$20)
   ON CONFLICT DO NOTHING RETURNING *`,
   [key,digest,fundraiser,fund.name,user.personId,user.personName,kind,JSON.stringify(items),method,amount,tendered,reference,
-   card?square.locationId:null,card?!square.live:isPreview(),status,card?null:0,donor?JSON.stringify(donor):null,
+   card?square.locationId:null,card?!square.live:practice(),status,card?null:0,donor?JSON.stringify(donor):null,
    provider,paymentRef,verification]);
  if(!sale){
   const {rows:[retry]}=await db.query('SELECT * FROM pos_sales WHERE id=$1',[key]);
