@@ -272,13 +272,14 @@ test('member hub supports authenticated member and organizer workflows',async t 
   assert.ok(history.some(item=>item.kind==='event'&&item.title===event.title));
   assert.equal((await hub('profile','member')).body.history.length,0);
  });
- await t.test('past events are ordered newest first while upcoming events remain chronological',async()=>{
+ await t.test('past events are ordered newest first while upcoming events remain chronological',async t=>{
   const ids=[];
+  t.after(()=>database.query('DELETE FROM hub_activities WHERE id=ANY($1::bigint[])',[ids]));
   for(const offset of [48,24]){
    const starts=new Date(Date.now()-offset*3600000).toISOString().slice(0,16);
    const ends=new Date(Date.now()-(offset-1)*3600000).toISOString().slice(0,16);
    const made=await hub('events','events','POST',{...event,title:'Past ordering '+offset,starts,ends});
-   assert.ok([200,201].includes(made.status));
+   assert.equal(made.status,201,JSON.stringify(made.body));
    ids.push(made.body.item.id);
   }
   const past=await hub('events?past=1&archived=1','events');
