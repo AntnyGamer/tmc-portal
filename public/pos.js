@@ -292,7 +292,7 @@
  function overview(){
   const funds=info.funds.map(f=>`<div class="pos-line"><div><strong>${e(f.name)}</strong>
    <small>${f.active?'Open':'Closed'} · ${f.config.methods.map(k=>names[k]).join(', ')}</small></div>
-   ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="Edit fundraiser" data-id="'+f.id+'"')}</div>`).join('');
+   ${button('edit',icon('edit'),'small-btn','aria-label="Edit '+e(f.name)+'" title="'+(f.id===generalId?'Register settings':'Edit fundraiser')+'" data-id="'+f.id+'"')}</div>`).join('');
   const filtering=!!(filters.fundraiser||filters.from||filters.to||filters.sandbox&&!info.preview);
   layout('Fundraisers',`<div class="pos-stack">
    ${info.preview?sandboxLabel:''}
@@ -305,7 +305,7 @@
     ${button('filters',icon('filter'),'small-btn','aria-expanded="'+filtering+'" aria-controls="posFilters" aria-label="Filter transactions" title="Filter transactions"')}
     ${button('export',icon('export'),'small-btn','aria-label="Download ledger CSV" title="Download ledger CSV"')}</div>
    <form class="pos-filters" id="posFilters"${filtering?'':' hidden'}>
-    <label>Fundraiser<select name="fundraiser"><option value="">All transactions</option>
+    <label>Register / fundraiser<select name="fundraiser"><option value="">All transactions</option>
     ${info.funds.map(f=>'<option value="'+f.id+'"'+selected(f.id===filters.fundraiser)+'>'+e(f.name)+'</option>').join('')}</select></label>
     <label>From (Eastern)<input type="date" name="from" value="${filters.from}"></label>
     <label>Through (Eastern)<input type="date" name="to" value="${filters.to}"></label>
@@ -333,7 +333,7 @@
   }};
   const operators=info.operators.map(person=>`<label class="pos-check"><input type="checkbox" name="operator" value="${person.id}"${checked(data.operators.includes(person.id))}> ${e(person.name)} (#${person.id})</label>`).join('');
   layout(general?'General register settings':record?'Edit fundraiser':'New fundraiser',`<form id="posEdit" class="pos-stack">
-   <label>Fundraiser name<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
+   <label>${general?'Register name':'Fundraiser name'}<input name="name" ${general?'readonly':''} required maxlength="90" value="${e(record?.name)}"></label>
    ${general?'<input type="hidden" name="active" value="true">':'<label class="pos-check"><input type="checkbox" name="active"'+checked(record?.active??true)+'> Open for payments</label>'}
    <label>Preset dollars, separated by commas<input name="presets" value="${data.presets.map(n=>n/100).join(', ')}" placeholder="5, 10, 20, 50"></label>
    <details${data.products.length?' open':''}><summary>Products (${data.products.length})</summary>

@@ -30,7 +30,8 @@ const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','setting
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 for(const slot of $('portalMore').querySelectorAll('[data-nav-copy]')){
- const key=slot.dataset.navCopy,source=portalLinks.get(key)||$('portalSidebar').querySelector(key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]');
+ const key=slot.dataset.navCopy,source=portalLinks.get(key)||(['support','signout'].includes(key)?$('portalSidebar').querySelector(key==='support'?'a[href^="mailto:"]':'button[data-page-link="signout"]'):null);
+ if(!source){slot.remove();continue;}
  const link=source.cloneNode(true);
  link.removeAttribute('id');
  slot.replaceWith(link);
