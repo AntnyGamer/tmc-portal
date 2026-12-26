@@ -9,7 +9,20 @@ const {csvField}=require('./subscriber-management');
 const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
-const {createPlaidMonitor}=require('./pos-plaid');
+const {createPlaidMonitor,updateBankTransaction}=require('./pos-plaid');
+
+function checkDateParam(date){
+ if(!date)return null;
+ check(typeof date==='string'&&/^20\d\d-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&
+  new Date(date).toISOString().slice(0,10)===date,'Check the selected dates.');
+ return date;
+}
+function etToday(){
+ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+}
+function shiftDate(day,delta){
+ return new Date(Date.parse(day+'T00:00:00Z')+delta*86400_000).toISOString().slice(0,10);
+}
 
 function reportFilter(query){
  const conditions=['sandbox=$1'],values=[practice()||query.sandbox==='true'];
@@ -17,10 +30,8 @@ function reportFilter(query){
   values.push(id(query.fundraiser));conditions.push('fundraiser=$'+values.length);
  }
  for(const key of ['from','to']){
-  const date=query[key];
+  const date=checkDateParam(query[key]);
   if(!date)continue;
-  check(typeof date==='string'&&/^20\d\d-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&
-   new Date(date).toISOString().slice(0,10)===date,'Check the selected dates.');
   values.push(date);
   const day='$'+values.length+'::date'+(key==='to'?' + 1':'');
   conditions.push("created_at "+(key==='to'?'<':'>=')+" (("+day+")::timestamp AT TIME ZONE 'America/New_York')");
@@ -296,6 +307,183 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   check(plaid,'Plaid bank sync is not configured.',503);
   try{res.json(await plaid.sync({force:true}));}
   catch{check(false,'Could not sync Fulton Bank transactions via Plaid. Check the Plaid configuration.',503);}
+ });
+ app.post('/api/pos/plaid/accounts/:accountId',...manage,async(req,res)=>{
+  check(plaid,'Plaid bank sync is not configured.',503);
+  const account=await plaid.setAccountIncluded(req.params.accountId,req.body?.included);
+  res.json({account});
+ });
+ function bankFilter(query){
+  const conds=['a.included=true'],values=[];
+  const from=checkDateParam(query.from),to=checkDateParam(query.to);
+  check(!from||!to||from<=to,'End date must be on or after start date.');
+  if(from){values.push(from);conds.push('t.tx_date>=$'+values.length+'::date');}
+  if(to){values.push(to);conds.push('t.tx_date<=$'+values.length+'::date');}
+  if(query.fundraiser){values.push(id(query.fundraiser));conds.push('t.fundraiser=$'+values.length);}
+  if(query.accountId){values.push(String(query.accountId));conds.push('t.account_id=$'+values.length);}
+  if(['income','expense','transfer'].includes(query.kind)){values.push(query.kind);conds.push('t.kind=$'+values.length);}
+  return {where:conds.join(' AND '),values};
+ }
+ app.get('/api/pos/bank-transactions',...manage,async(req,res)=>{
+  const {where,values}=bankFilter(req.query);
+  const page=Number(req.query.page??0);
+  check(Number.isSafeInteger(page)&&page>=0&&page<1000000);
+  const [summaryRes,rowsRes]=await Promise.all([
+   pool.query(`SELECT
+     COALESCE(sum(t.amount) FILTER(WHERE NOT t.pending AND t.kind='income'),0)::text AS income,
+     COALESCE(-sum(t.amount) FILTER(WHERE NOT t.pending AND t.kind='expense'),0)::text AS expenses,
+     count(*) FILTER(WHERE NOT t.pending AND t.kind='transfer')::int AS transfers,
+     count(*) FILTER(WHERE t.pending)::int AS pending
+    FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id
+    WHERE ${where} AND t.review_state<>'ignored'`,values),
+   pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
+     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.matched_sale,t.fundraiser,
+     f.name AS fundraiser_name,t.review_state,t.review_note,t.resolved_by,t.resolved_at
+    FROM pos_bank_transactions t
+    JOIN pos_plaid_accounts a ON a.account_id=t.account_id
+    LEFT JOIN pos_fundraisers f ON f.id=t.fundraiser
+    WHERE ${where} AND t.review_state<>'ignored'
+    ORDER BY t.tx_date DESC,t.pending DESC,t.id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40])
+  ]);
+  const s=summaryRes.rows[0]||{income:'0',expenses:'0',transfers:0,pending:0};
+  const income=Number(s.income),expenses=Number(s.expenses);
+  res.json({summary:{income,expenses,net:income-expenses,transfers:s.transfers,pending:s.pending},rows:rowsRes.rows.slice(0,40),more:rowsRes.rows.length>40});
+ });
+ app.post('/api/pos/bank-transactions/:txId',...manage,async(req,res)=>{
+  const updated=await write(req,db=>updateBankTransaction(db,req.user,req.params.txId,req.body??{}));
+  res.json({transaction:updated});
+ });
+ app.get('/api/pos/financials',...manage,async(req,res)=>{
+  const today=etToday();
+  const from=checkDateParam(req.query.from)||shiftDate(today,-29);
+  const to=checkDateParam(req.query.to)||today;
+  check(from<=to,'End date must be on or after start date.');
+  const isPractice=practice();
+  const [
+   fundsRes,operatorsRes,accountsRes,bankSumRes,bankRecentRes,
+   regSumRes,regRecentRes,fundRegRes,fundExpRes,syncRes,
+   reviewBankRes,reviewEmailRes,openSalesRes,pendingSalesRes,reviewsRes
+  ]=await Promise.all([
+   pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]),
+   pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
+    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`),
+   pool.query(`SELECT account_id,label,subtype,mask,currency,available_cents::text AS available_cents,
+    current_cents::text AS current_cents,included,is_business_hint,balance_updated_at FROM pos_plaid_accounts
+    ORDER BY is_business_hint DESC,included DESC,label,account_id`),
+   pool.query(`SELECT
+     COALESCE(sum(t.amount) FILTER(WHERE NOT t.pending AND t.kind='income'),0)::text AS income,
+     COALESCE(-sum(t.amount) FILTER(WHERE NOT t.pending AND t.kind='expense'),0)::text AS expenses,
+     count(*) FILTER(WHERE NOT t.pending AND t.kind='transfer')::int AS transfers,
+     count(*) FILTER(WHERE t.review_state='needs_review' AND NOT t.pending)::int AS review_count
+    FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
+    WHERE t.review_state<>'ignored' AND t.tx_date>=$1::date AND t.tx_date<=$2::date`,[from,to]),
+   pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
+     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.matched_sale,t.fundraiser,
+     f.name AS fundraiser_name,t.review_state,t.review_note
+    FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
+    LEFT JOIN pos_fundraisers f ON f.id=t.fundraiser
+    WHERE t.review_state<>'ignored' ORDER BY t.tx_date DESC,t.pending DESC,t.id LIMIT 6`),
+   pool.query(`SELECT COALESCE(sum(gross),0)::text AS gross,
+     COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
+     COALESCE(sum(refunded),0)::text AS refunds,
+     COALESCE(sum(net),0)::text AS net,
+     count(*) FILTER(WHERE gross>0)::int AS count,
+     count(*) FILTER(WHERE gross>0 AND fee IS NULL)::int AS unsettled,
+     count(*) FILTER(WHERE status IN ('pending','awaiting_transfer','refund_pending'))::int AS pending
+    FROM pos_ledger WHERE sandbox=$1 AND created_at>=($2::date::timestamp AT TIME ZONE 'America/New_York')
+     AND created_at<(($3::date+1)::timestamp AT TIME ZONE 'America/New_York')`,[isPractice,from,to]),
+   pool.query(`SELECT id,created_at,paid_at,fundraiser,title,operator_name,kind,method,provider,verification,
+     status,amount,refunded,reconciled_at,sandbox FROM pos_ledger
+    WHERE sandbox=$1 ORDER BY created_at DESC,id LIMIT 6`,[isPractice]),
+   pool.query(`SELECT fundraiser,count(*) FILTER(WHERE gross>0)::int AS count,
+     COALESCE(sum(gross),0)::text AS gross,
+     COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
+     COALESCE(sum(refunded),0)::text AS refunds
+    FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
+   pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount),0)::text AS expenses
+    FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
+    WHERE t.fundraiser IS NOT NULL AND t.kind='expense' AND NOT t.pending AND t.review_state<>'ignored'
+    GROUP BY t.fundraiser`),
+   pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
+     count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
+    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
+   pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
+     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note
+    FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
+    WHERE t.review_state='needs_review' AND NOT t.pending
+    ORDER BY t.tx_date DESC,t.id LIMIT 50`),
+   // Deduplicate: hide plaid:* events when pos_bank_transactions already represents the deposit.
+   pool.query(`SELECT e.id::text,e.method,e.amount,e.provider_tx_id,e.payment_ref,e.destination,e.received_at,
+     e.auth_ok,e.match_state,e.match_reason
+    FROM pos_payment_events e
+    WHERE e.match_state IN ('unmatched','conflict')
+      AND NOT (e.gmail_message_id LIKE 'plaid:%' AND EXISTS(
+        SELECT 1 FROM pos_bank_transactions t WHERE t.id=substr(e.gmail_message_id,7)))
+    ORDER BY e.received_at DESC LIMIT 50`),
+   pool.query(`SELECT id,title,method,amount,payment_ref,status,reconciled_at,created_at FROM pos_sales
+    WHERE sandbox=false AND status IN ('awaiting_transfer','paid','partial','refunded')
+      AND (status='awaiting_transfer' OR reconciled_at IS NULL)
+    ORDER BY (status='awaiting_transfer') DESC,created_at DESC LIMIT 80`),
+   pool.query(`SELECT id,title,method,amount,status,payment_ref,created_at FROM pos_sales
+    WHERE sandbox=$1 AND status IN ('pending','awaiting_transfer','refund_pending')
+    ORDER BY created_at DESC LIMIT 30`,[isPractice]),
+   isPractice?{rows:[]}:pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
+     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
+    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])
+  ]);
+  const accounts=accountsRes.rows.map(a=>({
+   ...a,
+   available_cents:a.available_cents===null?null:Number(a.available_cents),
+   current_cents:a.current_cents===null?null:Number(a.current_cents)
+  }));
+  const included=accounts.filter(a=>a.included);
+  const availValues=included.map(a=>a.available_cents).filter(v=>v!==null);
+  const currValues=included.map(a=>a.current_cents).filter(v=>v!==null);
+  const lastSyncedAt=accounts.map(a=>a.balance_updated_at).filter(Boolean).sort().at(-1)||null;
+  const bSum=bankSumRes.rows[0]||{income:'0',expenses:'0',transfers:0,review_count:0};
+  const bIncome=Number(bSum.income),bExpenses=Number(bSum.expenses);
+  const rSum=regSumRes.rows[0]||{gross:'0',fees:'0',refunds:'0',net:'0',count:0,unsettled:0,pending:0};
+  const regByFund=new Map(fundRegRes.rows.map(r=>[r.fundraiser,r]));
+  const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,Number(r.expenses)]));
+  const fundraiserStats=fundsRes.rows.map(f=>{
+   const r=regByFund.get(f.id)||{count:0,gross:'0',fees:'0',refunds:'0'};
+   const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),expenses=expByFund.get(f.id)||0;
+   const raised=gross-refunds;
+   return {id:f.id,count:r.count,gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
+  });
+  const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+(syncRes.rows[0]?.failed||0);
+  res.json({
+   period:{from,to},
+   funds:fundsRes.rows,
+   operators:operatorsRes.rows,
+   fundraiserStats,
+   bank:{
+    configured:Boolean(plaid),
+    pinnedAccount:Boolean(plaid?.pinnedAccount),
+    accounts,
+    includedCount:included.length,
+    needsAccountSelection:Boolean(plaid)&&accounts.length>0&&!included.length,
+    totalAvailable:availValues.length?availValues.reduce((s,v)=>s+v,0):null,
+    totalCurrent:currValues.length?currValues.reduce((s,v)=>s+v,0):null,
+    lastSyncedAt,
+    summary:{income:bIncome,expenses:bExpenses,net:bIncome-bExpenses,transfers:bSum.transfers},
+    recentTransactions:bankRecentRes.rows
+   },
+   register:{
+    summary:{gross:Number(rSum.gross),fees:Number(rSum.fees),refunds:Number(rSum.refunds),net:Number(rSum.net),count:rSum.count,unsettled:rSum.unsettled,pending:rSum.pending},
+    donationSync:syncRes.rows[0]||{pending:0,failed:0},
+    recentSales:regRecentRes.rows
+   },
+   review:{
+    bankItems:reviewBankRes.rows,
+    emailItems:reviewEmailRes.rows,
+    pendingActions:pendingSalesRes.rows,
+    openSales:openSalesRes.rows,
+    totalCount:totalReview
+   },
+   status:{cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice},
+   reviews:reviewsRes.rows
+  });
  });
  app.post('/api/pos/transfer-events/scan',...manage,async(req,res)=>{
   check(gmail,'Gmail transfer email monitor is not configured.',503);

@@ -24,7 +24,7 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',fundraisers:'Fundraisers',more:'More'};
+const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
 const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
@@ -39,7 +39,7 @@ const moreGroups=[
  ['Activities',['pos','tasks','events','opportunities']],
  ['Community',['announcements','library','engagement','recruitment','socials']],
  ['Membership',['onboarding','rules','profile','offers'],'membershipGroup'],
- ['Management',['roster','applications','fundraisers','donations','website'],'managementGroup'],
+ ['Management',['roster','applications','financials','fundraisers','donations','website'],'managementGroup'],
  ['Account & support',['account','notifications','settings','support','diagnostics','signout']]
 ];
 for(const [label,keys,group] of moreGroups){
@@ -93,7 +93,7 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const app=$('app'),changed=app.dataset.page!==page;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
- if(changed&&['pos','fundraisers'].includes(app.dataset.page)&&!['pos','fundraisers'].includes(page))window.TMCPos?.close();
+ if(changed&&['pos','financials','fundraisers'].includes(app.dataset.page)&&!['pos','financials','fundraisers'].includes(page))window.TMCPos?.close();
  app.dataset.page=page;
  if(authenticated()&&state.personId!==null){
   const url=new URL(location.href);
@@ -173,9 +173,9 @@ function updatePortalIdentity(){
  $('accountMenuButton').setAttribute('aria-label','Account menu for '+nameInitials(name));
  $('portalPersonRole').textContent=state.admin?'Administrator':state.gateType==='leadership'?'Leadership':'Member / volunteer';
  for(const item of $('app').querySelectorAll('[data-page-link="pos"]'))item.hidden=!canDo('register')&&!canDo('fundraisers');
- for(const item of $('app').querySelectorAll('[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
+ for(const item of $('app').querySelectorAll('[data-page-link="financials"],[data-page-link="fundraisers"]'))item.hidden=!canDo('fundraisers');
  const currentPage=$('app').dataset.page;
- if(['pos','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
+ if(['pos','financials','fundraisers'].includes(currentPage)&&portalLinks.get(currentPage).hidden)navigatePortal('home',null,'',true);
  const personal=state.gateType==='other'&&!state.admin&&!canDo('assignments');
  for(const item of $('app').querySelectorAll('[data-personal-only]'))item.hidden=!personal;
  for(const item of $('app').querySelectorAll('[data-leadership-only]'))item.hidden=personal;
@@ -243,7 +243,7 @@ function handleDocumentClick(event){
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
-  else if((action==='pos'||action==='fundraisers')&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
+  else if(['pos','financials','fundraisers'].includes(action)&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
   else if(action==='donations')openDonations();
   else if(action==='signout')$('exitButton').click();
  }

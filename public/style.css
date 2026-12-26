@@ -598,7 +598,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 
 #app{--portal-bg:#f8f7fa;--portal-surface:#fff;--portal-text:#201e2c;--portal-muted:#5e586f;--portal-line:#dedce6;--portal-accent:var(--brand-purple);--portal-soft:#edebf5;--sidebar-width:clamp(224px,18vw,264px);--gutter:clamp(22px,2.4vw,40px);--section-pad:clamp(16px,1.6vw,24px);background:var(--portal-bg);color:var(--portal-text);min-height:100dvh;padding-left:var(--sidebar-width)}
 :root[data-theme="dark"] #app{--portal-bg:#17141e;--portal-surface:#24202d;--portal-text:#f0ecf5;--portal-muted:#b6aebe;--portal-line:#40364b;--portal-accent:#cfc1f7;--portal-soft:#37304a}
-#app [hidden],#registerAccessField[hidden]{display:none!important}
+svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .portal-sidebar{position:fixed;inset:0 auto 0 0;width:var(--sidebar-width);display:flex;flex-direction:column;z-index:30;background:#241b3b;color:#fcfaff;padding:0 14px 14px;overflow:hidden}
 .portal-sidebar-brand{display:grid;place-items:center;flex:none;height:108px}
 .portal-sidebar-brand .portal-wordmark{display:block;width:158px;height:auto;transform:translateX(-4px);filter:brightness(0) invert(1)}
@@ -2015,13 +2015,50 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app[data-page=pos] #posPanel .pos-pay button{padding-inline:6px;font-size:16px;font-weight:650}
 #app[data-page=pos] #posPanel .pos-pay button:disabled{background:var(--portal-bg);color:var(--portal-muted);border:1px solid var(--portal-line);opacity:1}
 #app[data-page=fundraisers] #posPanel .pos-heading{border:none;padding:0;margin-bottom:18px}
-#app[data-page=fundraisers] #posTitle{font-size:25px;letter-spacing:-.035em;font-weight:800}
-#app[data-page=fundraisers] #posPanel :is(.pos-report-block,.pos-fund-list)>.pos-line{padding:0 0 12px;border-bottom:1px solid var(--portal-line);margin-bottom:7px}
+#app[data-page=fundraisers] #posTitle,#app[data-page=financials] #posTitle{font-size:25px;letter-spacing:-.035em;font-weight:800}
+#app[data-page=financials] #posPanel .pos-heading{border:none;padding:0;margin-bottom:14px}
+#app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-narrow{border:1px solid var(--portal-line);border-radius:13px;background:var(--portal-surface);box-shadow:0 2px 4px #210e4205;padding:var(--section-pad);min-width:0}
+#app:is([data-page=financials],[data-page=fundraisers]) #posPanel :is(.pos-report-block,.pos-fund-list)>.pos-line{padding:0 0 12px;border-bottom:1px solid var(--portal-line);margin-bottom:7px}
+#app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters{margin-top:14px;gap:12px;grid-template-columns:1.3fr 1fr 1fr 1fr auto}
+#app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters :is(input,select,button){font-size:14px;min-height:42px;width:100%}
+#app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters label{font-size:13px}
+.fin-tabs{grid-template-columns:repeat(4,minmax(0,1fr));padding:4px;gap:4px;background:var(--portal-surface);border:1px solid var(--portal-line);border-radius:12px;margin-bottom:16px}
+.fin-tabs button{border:0;background:transparent;border-radius:8px;color:var(--portal-muted);font-size:14px;font-weight:600;min-height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.fin-tabs button[aria-selected=true]{background:var(--portal-soft);color:var(--portal-accent);font-weight:700}
+.fin-badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--brand-purple);color:#fff;font-size:12px;font-weight:700;line-height:1}
+.fin-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fin-card,.fin-fund-card,.fin-callout{border:1px solid var(--portal-line);border-radius:13px;background:var(--portal-surface);box-shadow:0 2px 4px #210e4205;padding:var(--section-pad);display:grid;gap:6px;min-width:0}
+.fin-card strong{font-size:clamp(22px,2.4vw,28px);letter-spacing:-.035em;font-variant-numeric:tabular-nums;line-height:1.15}
+.fin-card-primary{border-color:var(--portal-accent);background:var(--portal-soft)}
+.fin-callout{border-color:var(--portal-accent);background:var(--portal-soft)}
+.fin-callout p{font-size:14px;color:var(--portal-muted)}
+.fin-hint{color:var(--portal-accent);font-weight:600}
+.fin-included{background:var(--status-pos-bg);color:var(--status-pos);border-color:transparent}
+.fin-in{color:var(--status-pos)}
+.fin-out{color:var(--portal-text)}
+.fin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fin-source-switch{grid-template-columns:repeat(2,minmax(0,1fr));padding:3px;gap:3px;background:var(--portal-bg);border:1px solid var(--portal-line);border-radius:9px}
+.fin-source-switch button{border:0;background:transparent;border-radius:6px;color:var(--portal-muted);min-height:36px;font-size:13px;font-weight:600;padding-inline:14px}
+.fin-source-switch button[aria-pressed=true]{background:var(--portal-surface);color:var(--portal-accent);box-shadow:0 1px 2px #00000014}
+.fin-toolbar-btns{display:flex;gap:8px;align-items:center}
+.fin-tx-row{align-items:center}
+.fin-tx-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.fin-source{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--portal-muted)}
+.fin-source-reg{color:var(--portal-accent)}
+.fin-state-matched,.fin-state-reviewed{background:var(--status-pos-bg);color:var(--status-pos)}
+.fin-state-needs_review{background:#fff1c8;color:#784607}
+.fin-state-ignored{background:var(--portal-bg);color:var(--portal-muted)}
+.fin-review-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fin-review-row>:is(select,input){flex:1 1 140px;min-height:40px}
+.fin-fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.fin-fund-card{gap:10px}
+.fin-fund-stats{margin:0!important;padding:12px!important}
+#posPanel .fin-fund-stats>div:last-child strong{color:var(--portal-text)}
+#posPanel .fin-fund-stats>div:nth-child(3) strong{color:var(--portal-accent)}
+.fin-more{border:1px solid var(--portal-line)!important;border-radius:13px;background:var(--portal-surface);padding:0 var(--section-pad) 10px!important}
+.fin-more[open]>summary{border-bottom:1px solid var(--portal-line);margin-bottom:12px}
 #posPanel [data-pos=filters][aria-expanded=true]{background:var(--portal-soft);border-color:var(--portal-accent);color:var(--portal-accent)}
 #posPanel .report-scope{margin-top:14px}
-#app[data-page=fundraisers] #posPanel .pos-filters{margin-top:16px;gap:12px;grid-template-columns:1.3fr 1fr 1fr 1fr auto}
-#app[data-page=fundraisers] #posPanel .pos-filters :is(input,select,button){font-size:14px;min-height:42px;width:100%}
-#app[data-page=fundraisers] #posPanel .pos-filters label{font-size:13px}
 #posPanel .pos-stats{background:var(--portal-soft);border-radius:10px;margin:18px 0;padding:18px;gap:12px}
 #posPanel .pos-stats strong{font-size:21px;letter-spacing:-.03em}
 #posPanel .pos-stats>div:last-child strong{color:var(--portal-accent)}
@@ -2033,9 +2070,10 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #posPanel .pos-ref code{font-size:16px;font-weight:700;letter-spacing:.04em;user-select:all}
 #posPanel .pos-sync-alert{padding:10px 12px;border:1px solid var(--portal-line);border-radius:10px;background:var(--portal-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 #posPanel .pos-event-card{border:1px solid var(--portal-line);border-radius:10px;padding:12px;display:grid;gap:8px;background:var(--portal-bg)}
+:root[data-theme="dark"] #posPanel .fin-state-needs_review{background:#4f3a12;color:#ffd980}
 @media(max-width:1120px){
- #app[data-page=fundraisers] #posPanel .pos-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
- #app[data-page=fundraisers] #posPanel .pos-filters button{grid-column:1/-1}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters button{grid-column:1/-1}
 }
 @media(max-width:759px){
  #app[data-page=pos] #portalWorkspace{padding:0;max-width:560px}
@@ -2046,10 +2084,13 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app[data-page=pos] #posPanel .pos-total{padding:12px 6px}
  #app[data-page=pos] #posPanel .pos-total span{font-size:13px}
  #app[data-page=pos] #posPanel .pos-pay button{min-height:49px}
- #app[data-page=fundraisers] #posPanel .pos-heading{flex-wrap:wrap}
- #app[data-page=fundraisers] #posPanel .pos-filters :is(input,select){font-size:16px;padding-inline:6px}
- #app[data-page=fundraisers] #posPanel :is(.pos-report-block,.pos-fund-list)>.pos-line{flex-wrap:wrap}
- #app[data-page=fundraisers] #posTitle{font-size:21px}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-heading{flex-wrap:wrap}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters :is(input,select){font-size:16px;padding-inline:6px}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel :is(.pos-report-block,.pos-fund-list)>.pos-line{flex-wrap:wrap}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posTitle{font-size:21px}
+ .fin-cards{grid-template-columns:1fr}
+ .fin-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .fin-tx-meta{flex-direction:row;align-items:center}
  #posPanel .pos-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  #posPanel .pos-line h3{font-size:16px}
  #posPanel .pos-stats strong{font-size:18px}
@@ -2059,8 +2100,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 @media(max-width:380px){
  #app[data-page=pos] #posPanel .pos-pay button{font-size:14px;gap:5px}
  #app[data-page=pos] #posPanel .pos-body{padding-inline:12px}
- #app[data-page=fundraisers] #posPanel .pos-filters{grid-template-columns:1fr}
- #app[data-page=fundraisers] #posPanel .pos-line h3{min-width:110px}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-filters{grid-template-columns:1fr}
+ #app:is([data-page=financials],[data-page=fundraisers]) #posPanel .pos-line h3{min-width:110px}
 }
 
 .roster-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}

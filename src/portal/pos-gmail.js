@@ -12,7 +12,7 @@ const MAX_BODY_BYTES=200*1024;
 // - Fulton Bank Business Zelle sends from fultonbankzelle@customercenter.net (shared Fiserv/CashEdge domain: match exact address, not all of customercenter.net).
 const DEFAULT_CASHAPP_SENDERS=Object.freeze(['cash@square.com','noreply@notifications.cash.app']);
 const DEFAULT_ZELLE_SENDERS=Object.freeze(['fultonbankzelle@customercenter.net']);
-const DEFAULT_GOFUNDME_SENDERS=Object.freeze(['support@gofundme.com','no-reply@gofundme.com','noreply@gofundme.com']);
+const DEFAULT_GOFUNDME_SENDERS=Object.freeze(['support@gofundme.com','support@messages.gofundme.com','no-reply@gofundme.com','noreply@gofundme.com']);
 const DOMAIN_PATTERN=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const EMAIL_PATTERN=/^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 

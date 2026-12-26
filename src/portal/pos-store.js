@@ -92,6 +92,43 @@ const schema=`
   cursor TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
+ CREATE TABLE IF NOT EXISTS pos_plaid_accounts (
+  account_id TEXT PRIMARY KEY,
+  item_key TEXT NOT NULL,
+  label VARCHAR(80) NOT NULL,
+  subtype VARCHAR(40),
+  mask VARCHAR(8),
+  currency VARCHAR(8),
+  available_cents BIGINT,
+  current_cents BIGINT,
+  included BOOLEAN NOT NULL DEFAULT false,
+  is_business_hint BOOLEAN NOT NULL DEFAULT false,
+  balance_updated_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE TABLE IF NOT EXISTS pos_bank_transactions (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES pos_plaid_accounts(account_id),
+  tx_date DATE NOT NULL,
+  amount INTEGER NOT NULL CHECK(amount <> 0),
+  pending BOOLEAN NOT NULL DEFAULT false,
+  kind TEXT NOT NULL CHECK(kind IN ('income','expense','transfer')),
+  method TEXT NOT NULL CHECK(method IN ('zelle','cashapp','gofundme','square','bank')),
+  category VARCHAR(40) NOT NULL,
+  label VARCHAR(120) NOT NULL,
+  payment_ref TEXT,
+  matched_sale UUID REFERENCES pos_sales,
+  fundraiser UUID REFERENCES pos_fundraisers,
+  review_state TEXT NOT NULL CHECK(review_state IN ('matched','needs_review','reviewed','ignored')),
+  review_note VARCHAR(300),
+  raw_sha256 TEXT NOT NULL,
+  resolved_by TEXT,
+  resolved_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_date ON pos_bank_transactions(tx_date DESC,id);
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_review ON pos_bank_transactions(review_state,tx_date DESC);
+ CREATE INDEX IF NOT EXISTS pos_bank_tx_fundraiser ON pos_bank_transactions(fundraiser) WHERE fundraiser IS NOT NULL;
  CREATE TABLE IF NOT EXISTS pos_donation_sync (
   sale UUID PRIMARY KEY REFERENCES pos_sales, revision INTEGER NOT NULL DEFAULT 0,
   retry_at TIMESTAMPTZ NOT NULL DEFAULT now(),
