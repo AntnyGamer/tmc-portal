@@ -1006,7 +1006,7 @@
   if(!control||control.disabled)return;
   const {pos:action,index,amount,id,method}=control.dataset;
   if(action==='sync-plaid'){void syncBank();return;}
-  if(action==='exit'){navigatePortal('home');return;}
+  if(action==='exit'){if(history.length>1&&document.referrer&&new URL(document.referrer).origin===location.origin)history.back();else navigatePortal('home');return;}
   if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'financials':'pos');return;}
   if(action==='reload'){open(page==='pos'?'pos':tab==='fundraisers'?'fundraisers':'financials');return;}
   run(async()=>{
@@ -1017,7 +1017,7 @@
     case 'goto-tx':tab='transactions';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'goto-reg-tx':tab='transactions';filters.source='register';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'fund-tx':tab='transactions';filters.source=fin.bank.includedCount&&!fin.status.preview?'bank':'register';filters.fundraiser=id;filters.from=filters.to=filters.kind='';filters.page=0;return renderWorkspace();
-    case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace();
+    case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace(true);
     case 'recent':return recent();
     case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent payments')}</div>`);return;}
     case 'new':return fresh();
