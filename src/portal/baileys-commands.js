@@ -12,7 +12,6 @@ const schema=links.schema+`
  );
 `;
 const supportedNames=platformCommands('whatsapp');
-const privateGroupCommands=new Set(['profile','tasks']);
 const freshMs=120000,sendTimeoutMs=10000;
 function unwrapMessage(message){
  let content=message?.message;
@@ -75,7 +74,6 @@ async function command(db,accountKey,senderKey,hint,msg,signingKey,person,availa
  }
  if(!supportedNames.includes(name))return 'I don’t recognize that command. Send !help to see what’s available.';
  if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
- if(group&&privateGroupCommands.has(name))return 'For privacy, send !'+name+' to the bot in a private chat.';
  if(personalCommands.has(name)&&!senderKey)return 'Unable to verify your WhatsApp identity. Please connect your account privately.';
  if(group&&personalCommands.has(name)&&!person)return 'Connect your linked-device WhatsApp account in TMC Settings, then try this command again here: '+origin+'/settings?whatsapp=connect';
  const result=await sharedCommand(db,{name,person,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',dateText:group?undefined:dateTextForZone(person?.time_zone),availableNames,keepBrackets:true,publicOnly:group});
@@ -108,7 +106,7 @@ function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sen
      await db.query('DELETE FROM baileys_inbound WHERE digest=$1',[digest]);
      continue;
     }
-    const person=!privateGroupCommands.has(msg.name)&&(personalCommands.has(msg.name)||msg.name==='link')?await links.linkedPerson(db,accountKey,senderKey):null;
+    const person=personalCommands.has(msg.name)||msg.name==='link'?await links.linkedPerson(db,accountKey,senderKey):null;
     const names=await enabledCommands(db,'whatsapp');
     const text=await command(db,accountKey,senderKey,identity.hint,msg,signingKey,person,names);
     if(!text||!manager.isCurrent(sock)||Date.now()-msg.stamp>freshMs)continue;

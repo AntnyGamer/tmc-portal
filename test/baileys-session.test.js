@@ -155,13 +155,15 @@ test('group replies avoid a redundant database check but still require final gro
   assert.equal(sends,revoke?0:1);
  }
 
- let linkReads=0;const sent=[];
+ let linkReads=0,taskReads=0;const sent=[];
+ const person={id:'42',name:'Casey',roles:['Member'],portal_type:'other',other_label:'member',is_admin:false,credential_version:1};
  const db={query:async sql=>{
   if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
   if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
   if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
-  if(sql.includes('FROM baileys_links'))linkReads++;
-  throw Error('Unexpected private-group query: '+sql);
+  if(sql.includes('FROM baileys_links')){linkReads++;return {rows:[person]};}
+  if(sql.includes('FROM tasks WHERE person_id')){taskReads++;return {rows:[]};}
+  throw Error('Unexpected group command query: '+sql);
  }};
  const manager={isCurrent:()=>true,accountId:()=> '15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,isApprovedGroup:async()=>true};
  const sock={async sendMessage(_chat,{text}){sent.push(text);}};
@@ -169,8 +171,15 @@ test('group replies avoid a redundant database check but still require final gro
  for(const [index,name] of ['tasks','profile'].entries())await handler(sock,{type:'notify',messages:[{
   key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'private'+index},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!'+name}
  }]});
- assert.deepEqual(sent,['For privacy, send !tasks to the bot in a private chat.','For privacy, send !profile to the bot in a private chat.']);
- assert.equal(linkReads,0,'private profile and task commands must not even look up a linked member in groups');
+ assert.match(sent[0],/You’re all caught up|You're all caught up/);
+ assert.match(sent[1],/Your TMC profile/);
+ assert.match(sent[1],/Casey/);
+ assert.equal(linkReads,4,'each personal group command must resolve and revalidate only the sender’s linked account');
+ assert.equal(taskReads,1);
+ const before=linkReads;
+ await handler(sock,{type:'notify',messages:[{key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'unlink123'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!unlink'}}]});
+ assert.match(sent[2],/message this bot privately/);
+ assert.equal(linkReads,before,'group unlink must never inspect or mutate an account link');
 });
 
 test('disappearing messages unwrap cleanly and sendMessage timeout frees in-flight slot',async()=>{

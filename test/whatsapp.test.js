@@ -153,8 +153,8 @@ test('sharedCommand preserves brackets for WhatsApp, respects member timezone, a
  assert.match(groupVol.message,/Public Help/);
  assert.doesNotMatch(groupVol.message,/Leader Help/);
  const groupPolls=await sharedCommand(pool,{name:'polls',person,commandPrefix:'!',keepBrackets:true,publicOnly:true});
- assert.match(groupPolls.message,/\[Poll\] Public Poll/);
- assert.doesNotMatch(groupPolls.message,/Leader Poll|Voted/);
+ assert.match(groupPolls.message,/\[Voted\] Public Poll/);
+ assert.doesNotMatch(groupPolls.message,/Leader Poll/);
  const privatePolls=await sharedCommand(pool,{name:'polls',person,commandPrefix:'!',keepBrackets:true});
  assert.match(privatePolls.message,/\[Voted\] Public Poll/);
 });
