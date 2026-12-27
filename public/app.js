@@ -30,7 +30,7 @@ const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','setting
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const deadlinesLink=portalLinks.get('tasks').cloneNode(true);
-deadlinesLink.href='/deadlines';deadlinesLink.dataset.pageLink='deadlines';deadlinesLink.dataset.portalAction='deadlines';
+deadlinesLink.href='/deadlines';deadlinesLink.dataset.pageLink='deadlines';deadlinesLink.dataset.portalAction='deadlines';delete deadlinesLink.dataset.hub;
 deadlinesLink.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-schedule"/></svg><span>Deadlines</span>';
 portalLinks.get('tasks').after(deadlinesLink);portalLinks.set('deadlines',deadlinesLink);
 function el(tag,props={},...children){
