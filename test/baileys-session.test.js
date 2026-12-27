@@ -154,4 +154,129 @@ test('group replies avoid a redundant database check but still require final gro
   assert.equal(checks,3);
   assert.equal(sends,revoke?0:1);
  }
+
+ let linkReads=0,taskReads=0;const sent=[];
+ const person={id:'42',name:'Casey',roles:['Member'],portal_type:'other',other_label:'member',is_admin:false,credential_version:1};
+ const db={query:async sql=>{
+  if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
+  if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
+  if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
+  if(sql.includes('FROM baileys_links')){linkReads++;return {rows:[person]};}
+  if(sql.includes('FROM tasks WHERE person_id')){taskReads++;return {rows:[]};}
+  throw Error('Unexpected group command query: '+sql);
+ }};
+ const manager={isCurrent:()=>true,accountId:()=> '15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,isApprovedGroup:async()=>true};
+ const sock={async sendMessage(_chat,{text}){sent.push(text);}};
+ const handler=createBaileysCommandHandler({getPool:()=>db,signingKey:'synthetic',manager});
+ for(const [index,name] of ['tasks','profile'].entries())await handler(sock,{type:'notify',messages:[{
+  key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'private'+index},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!'+name}
+ }]});
+ assert.match(sent[0],/You’re all caught up|You're all caught up/);
+ assert.match(sent[1],/Your TMC profile/);
+ assert.match(sent[1],/Casey/);
+ assert.equal(linkReads,4,'each personal group command must resolve and revalidate only the sender’s linked account');
+ assert.equal(taskReads,1);
+ const before=linkReads;
+ await handler(sock,{type:'notify',messages:[{key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'unlink123'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!unlink'}}]});
+ assert.match(sent[2],/message this bot privately/);
+ assert.equal(linkReads,before,'group unlink must never inspect or mutate an account link');
+});
+
+test('disappearing messages unwrap cleanly and sendMessage timeout frees in-flight slot',async()=>{
+ const {createBaileysCommandHandler}=require('../src/portal/baileys-commands');
+ let sends=0;
+ const manager={isCurrent:()=>true,accountId:()=>'15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,isApprovedGroup:async()=>true,rememberSentMessage(){}};
+ const db={query:async sql=>{
+  if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
+  if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
+  if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
+  throw Error('Unexpected query: '+sql);
+ }};
+ const handler=createBaileysCommandHandler({getPool:()=>db,signingKey:'synthetic',manager,sendTimeout:30});
+ const sock={async sendMessage(_chat,{text}){sends++;assert.match(text,/portal link/);if(sends===1)return new Promise(()=>{});return {key:{id:'out1'},message:{conversation:text}};}};
+ const nowSec=Math.floor(Date.now()/1000);
+ await handler(sock,{type:'notify',messages:[{key:{fromMe:false,remoteJid:'123456789@lid',id:'ephem0001'},messageTimestamp:nowSec,message:{ephemeralMessage:{message:{extendedTextMessage:{text:'!portal'}}}}}]});
+ await handler(sock,{type:'notify',messages:[{key:{fromMe:false,remoteJid:'123456789@lid',id:'ephem0002'},messageTimestamp:nowSec,message:{ephemeralMessage:{message:{ephemeralMessage:{message:{conversation:'!portal'}}}}}}]});
+ assert.equal(sends,2);
+});
+
+test('groups.update patches cached labels incrementally, truncates above 500, and caches sent messages for retries',async t=>{
+ const groupMetadata={};
+ for(let i=0;i<502;i++)groupMetadata[String(100000+i)+'@g.us']={subject:'Group '+i};
+ const f=fixture(t,{groupMetadata});
+ await f.manager.enable(actor,'15551234567');const s=f.sockets[0];f.ready(s);
+ await until(async()=>(await f.status()).pairingCode);
+ s.ev.emit('creds.update',{me:{id:'15551234567@s.whatsapp.net'},account:{signature:'verified'},signalIdentities:[{}]});
+ s.ev.emit('connection.update',{connection:'open'});
+ const status=await until(async()=>{const r=await f.status();return r.groups.length===500&&r;});
+ assert.equal(status.groupsTruncated,true);
+
+ let fetches=0;
+ const origFetch=s.groupFetchAllParticipating.bind(s);
+ s.groupFetchAllParticipating=async()=>{fetches++;return origFetch();};
+ s.ev.emit('groups.update',[{id:'100000@g.us',subject:'Renamed Group'}]);
+ s.ev.emit('groups.update',[{id:'100000@g.us',subject:undefined,announce:true}]);
+ const after=await f.status();
+ assert.equal(fetches,0);
+ assert.equal(after.groups.find(g=>g.id==='100000@g.us').label,'Renamed Group (Admin-only group)');
+
+ const sent={key:{id:'sent123'},message:{conversation:'Hello'}};
+ f.manager.rememberSentMessage(s,sent);
+ assert.deepEqual(await s.options.getMessage({id:'sent123'}),{conversation:'Hello'});
+ await f.manager.disable(actor);
+ assert.equal(await s.options.getMessage({id:'sent123'}),undefined);
+});
+
+test('dedicated leaseClientFactory avoids pool.connect and cleans up on disable',async t=>{
+ let poolConnects=0,clientConnects=0,clientEnds=0,unlocked=0;
+ const config={enabled:false,account:null,approved:[]};
+ const baseQuery=async sql=>{
+  if(sql.includes('pg_try_advisory_lock'))return {rows:[{locked:true}]};
+  if(sql.includes('pg_advisory_unlock')){unlocked++;return {rows:[{}]};}
+  if(sql.includes('FROM people p JOIN portal_sessions'))return {rows:[{}]};
+  if(sql.startsWith('SELECT enabled,account,approved'))return {rows:[{...config}]};
+  if(sql.startsWith('UPDATE baileys_settings SET enabled=')){config.enabled=sql.includes('TRUE');return {rows:[{}]};}
+  if(sql.startsWith('SELECT encrypted'))return {rows:[]};
+  if(sql==='DELETE FROM baileys_auth')return {rows:[]};
+  throw Error('Unexpected query: '+sql);
+ };
+ const pool={query:baseQuery,connect:async()=>{poolConnects++;throw Error('pool.connect should not be called');}};
+ const lib={BufferJSON:{replacer:(_k,v)=>v,reviver:(_k,v)=>v},initAuthCreds:()=>({registered:false}),default(){
+  const ev=new EventEmitter();return {ev,connect(){},end(){}};
+ }};
+ const manager=createBaileysManager({
+  getPool:()=>pool,initDb:async()=>{},signingKey:'test-secret',loadBaileys:async()=>lib,
+  leaseClientFactory:()=>({connect:async()=>{clientConnects++;},query:baseQuery,on(){},removeListener(){},end:async()=>{clientEnds++;}})
+ });
+ t.after(()=>manager.stop());
+ await manager.enable(actor,'15551234567');
+ assert.equal(poolConnects,0);
+ assert.equal(clientConnects,1);
+ await manager.disable(actor);
+ assert.equal(unlocked,1);
+ assert.equal(clientEnds,1);
+});
+
+test('group and user JID validators match 32-digit IDs consistently',()=>{
+ const {isGroupId,parseUserJid}=require('../src/portal/baileys-session');
+ const longGroup='1'+'2'.repeat(31)+'@g.us';
+ const longUser='1'+'2'.repeat(31)+'@lid';
+ assert.equal(isGroupId(longGroup),true);
+ assert.equal(isGroupId('012345@g.us'),false);
+ assert.equal(parseUserJid(longUser)?.id,longUser);
+});
+
+test('getStatus reports connecting instead of needs_pairing while initial start() is running',async t=>{
+ let releaseInit;
+ const initDone=new Promise(resolve=>{releaseInit=resolve;});
+ const pool={query:async sql=>{
+  if(sql.startsWith('SELECT enabled,account,approved'))return {rows:[{enabled:true,account:'15551234567@s.whatsapp.net',approved:[]}]};
+  return {rows:[]};
+ },connect:async()=>{throw Error('stop after init');}};
+ const manager=createBaileysManager({getPool:()=>pool,initDb:()=>initDone,signingKey:'test-secret',loadBaileys:async()=>({BufferJSON:{replacer:(_k,v)=>v,reviver:(_k,v)=>v},initAuthCreds:()=>({}),default:()=>({ev:new EventEmitter(),connect(){},end(){}})})});
+ t.after(()=>manager.stop());
+ manager.start();
+ const during=await manager.getStatus();
+ assert.equal(during.status,'connecting');
+ releaseInit();
 });

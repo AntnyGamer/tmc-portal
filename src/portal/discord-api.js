@@ -37,7 +37,7 @@ async function syncCommands(config,commands,request=discordRequest(config)){
  if(!Array.isArray(existing))throw Error('Discord returned invalid command data.');
  const names=new Set(commands.map(command=>command.name));
  // Bulk registration is destructive for unrelated commands. Never overwrite an unknown command.
- if(existing.some(command=>command.type!==1||!names.has(command.name)))throw Error('Unmanaged guild commands exist; review them before bulk registration.');
+ if(existing.some(command=>command.type!==1||!names.has(command.name)))throw Object.assign(Error('Unmanaged guild commands exist; review them before bulk registration.'),{code:'unmanaged_commands'});
  const current=new Map(existing.map(command=>[command.name,command]));
  if(existing.length===commands.length&&commands.every(command=>{
   const old=current.get(command.name);

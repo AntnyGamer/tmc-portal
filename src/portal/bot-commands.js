@@ -7,7 +7,7 @@ const {problem}=require('./member-hub-common');
 const {OWNER_EMAIL}=require('../data/google-auth');
 
 const origin='https://portal.themoralcoalition.org';
-const personalCommands=new Set(['profile','events','tasks','volunteer']);
+const personalCommands=new Set(['profile','events','tasks','volunteer','polls']);
 const integrationSchema=`
  CREATE TABLE IF NOT EXISTS bot_integration_settings (
   platform TEXT PRIMARY KEY CHECK(platform IN ('discord','whatsapp')),
@@ -76,7 +76,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
 `;
  async function linkedPerson(db,scopeValue,senderKey){
   if(!senderKey)return null;
-  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
+  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.is_admin,p.ui_preferences->>'timeZone' AS time_zone,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
  }
  async function unlinkSender(db,scopeValue,senderKey){
   return withTransaction(db,async tx=>{
@@ -146,8 +146,9 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
 }
 const commandDescriptions={
  link:'Connect your TMC account',unlink:'Disconnect your TMC account',profile:'View your membership information',
- events:'Upcoming TMC events',tasks:'Your assigned tasks',stats:'Organization statistics',recruit:'Membership application',
- donate:'Support TMC',portal:'Open the TMC portal',verse:'Bible verse of the day',trivia:'Play daily trivia',leaderboard:'Trivia rankings',
+ events:'Upcoming TMC events',tasks:'Your assigned tasks',polls:'Open member polls',
+ stats:'Organization statistics',recruit:'Membership application',donate:'Support TMC',portal:'Open the TMC portal',
+ verse:'Bible verse of the day',trivia:'Play daily trivia',leaderboard:'Trivia rankings',
  volunteer:'Find volunteer opportunities',prayer:'Prayer of the day',history:'This day in history',help:'List available commands'
 };
 const commandSettingsSchema=`
@@ -224,25 +225,100 @@ const prayers=[
  'Father, teach us patience, forgiveness and compassion toward our neighbors. Amen.',
  'Lord, bless our community and help us work together for the common good. Amen.',
  'Heavenly Father, thank You for the gifts You have given us. Help us use them generously. Amen.',
- 'Lord, make us instruments of peace and help us treat every person with dignity. Amen.'
+ 'Lord, make us instruments of peace and help us treat every person with dignity. Amen.',
+ 'Lord, give us strength to finish the good work before us today with gratitude and care. Amen.',
+ 'Heavenly Father, guard our homes, families, and neighbors, and fill them with peace. Amen.',
+ 'Lord, help us listen well, speak truthfully, and act with gentleness toward everyone we meet. Amen.',
+ 'Father, guide our leaders to pursue justice, honesty, and the welfare of the people they serve. Amen.',
+ 'Lord, teach us to be quick to forgive and slow to judge those around us. Amen.',
+ 'Heavenly Father, provide for those facing financial hardship, illness, or loneliness today. Amen.',
+ 'Lord, keep us humble in success and steady when things are difficult. Amen.',
+ 'Father, bless the volunteers and donors who give their time and resources to help others. Amen.',
+ 'Lord, give clarity to anyone facing a hard decision today and lead them in the right path. Amen.',
+ 'Heavenly Father, renew our hope and remind us that small acts of kindness matter. Amen.',
+ 'Lord, help us use our time wisely and be present for the people who need us. Amen.',
+ 'Father, strengthen marriages and friendships, and help us encourage one another faithfully. Amen.',
+ 'Lord, protect the vulnerable and move our hearts to care for them in practical ways. Amen.',
+ 'Heavenly Father, thank You for a new day. May our work today honor You and bless our community. Amen.'
 ];
 
 const eastern=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 const easternDate=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',dateStyle:'medium',timeStyle:'short'});
 const utcDate=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',dateStyle:'medium'});
 const monthDay=new Intl.DateTimeFormat('en-US',{month:'long',day:'numeric',timeZone:'UTC'});
+const zoneFormatters=new Map();
 const localTime=now=>eastern.format(now);
 const dayOf=now=>localTime(now).slice(0,10);
 const dayIndex=now=>Math.floor(Date.parse(dayOf(now)+'T00:00:00Z')/86400000);
-function verse(now=new Date()){
- const [reference,words]=verses[dayIndex(now)%verses.length];
- return 'Verse of the day:\n"'+words+'"\n- '+reference+' (KJV)';
+function verseParts(now=new Date()){
+ const [reference,text]=verses[dayIndex(now)%verses.length];
+ return {reference,translation:'KJV',text};
 }
-const plain=(value,max=180)=>String(value??'').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@*_~|<>\x60\\\[\]()]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
+function verse(now=new Date()){
+ const {reference,text:words,translation}=verseParts(now);
+ return 'Verse of the day:\n"'+words+'"\n- '+reference+' ('+translation+')';
+}
+const prayerOfDay=(now=new Date())=>prayers[dayIndex(now)%prayers.length];
+const APPLY_URL='https://www.themoralcoalition.org/apply';
+const DONATE_URL='https://www.gofundme.com/f/support-the-moral-coalitions-mission';
+async function orgStats(db,now=new Date()){
+ const {rows:[row]}=await db.query(`SELECT
+  (SELECT count(*)::int FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member')) AS members,
+  (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND starts_at>$1) AS upcoming,
+  (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND COALESCE(ends_at,starts_at)<=$1) AS past`,[now]);
+ const daysSince=date=>Math.max(0,dayIndex(now)-Date.parse(date+'T00:00:00Z')/86400000);
+ return {
+  days_since_founding:daysSince('2026-01-01'),
+  days_as_501c3:daysSince('2026-12-16'),
+  active_members:row.members,
+  past_events:row.past,
+  upcoming_events:row.upcoming,
+  as_of:dayOf(now)
+ };
+}
+const plain=(value,max=180,{keepBrackets=false}={})=>String(value??'').replace(keepBrackets?/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@*_~|<>\x60\\]/gu:/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@*_~|<>\x60\\\[\]()]/gu,' ').replace(/\s+/g,' ').trim().slice(0,max);
 const dateTextDefault=value=>easternDate.format(new Date(value))+' ET';
+function dateTextForZone(timeZone){
+ if(typeof timeZone!=='string'||!timeZone||timeZone==='auto'||timeZone.length>80||!/^[A-Za-z_][A-Za-z0-9_+./-]*$/.test(timeZone))return dateTextDefault;
+ let formatter=zoneFormatters.get(timeZone);
+ if(!formatter){
+  try{formatter=new Intl.DateTimeFormat('en-US',{timeZone,month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});}
+  catch{return dateTextDefault;}
+  if(zoneFormatters.size>=64)zoneFormatters.delete(zoneFormatters.keys().next().value);
+  zoneFormatters.set(timeZone,formatter);
+ }
+ return value=>formatter.format(new Date(value));
+}
 const calendarDate=value=>utcDate.format(new Date(String(value).slice(0,10)+'T12:00:00Z'));
 const result=(message,links=[])=>({message,links});
 const link=(label,url)=>[{label,url}];
+const overflowNote=rows=>{const total=Number(rows[0]?.total||0);return total>rows.length?'\n…and '+(total-rows.length)+' more in the portal.':'';};
+const modeLabel=mode=>mode==='remote'?'Online':mode==='hybrid'?'Hybrid':'In person';
+const eventLocation=(row,clean,max=80)=>row.mode==='remote'?modeLabel(row.mode):[modeLabel(row.mode),clean(row.location,max)].filter(Boolean).join(' · ');
+const rsvpLabels={going:'Going',maybe:'Maybe',declined:'Declined'};
+const makeCleaner=keepBrackets=>(value,max=180)=>plain(value,max,{keepBrackets});
+async function listMemberTasks(db,person,{dateText=dateTextDefault,keepBrackets=false}={}){
+ const clean=makeCleaner(keepBrackets);
+ const {rows}=await db.query("SELECT id::text,title,due_at,due_date::text AS due_date,blocked_at IS NOT NULL AS blocked,goal_count,progress_count,count(*) OVER()::int AS total FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY blocked_at IS NOT NULL,due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
+ const message=rows.length?'Your current assignments:\n'+rows.map(row=>'• '+(row.blocked?'[Blocked] ':'')+clean(row.title)+(row.goal_count!=null?' ('+row.progress_count+'/'+row.goal_count+')':'')+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n')+overflowNote(rows):'You\'re all caught up with your assignments!';
+ return {message,links:link('View assignments',origin+'/assignments'),rows};
+}
+async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets=false,publicOnly=false}={}){
+ const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
+ const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (NOT $3::boolean OR a.published) AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,isAdmin,audienceAll,person.id]);
+ const message=rows.length?'Upcoming events:\n'+rows.map(row=>{
+  const where=eventLocation(row,clean);
+  const status=!audienceAll&&rsvpLabels[row.response]?' — '+rsvpLabels[row.response]:'';
+  return '• '+clean(row.title)+' — '+dateText(row.starts_at)+(where?' ('+where+')':'')+status;
+ }).join('\n')+overflowNote(rows):'No upcoming events right now. Check back soon!';
+ return {message,links:link('View events',origin+'/events'),rows};
+}
+async function listMemberPolls(db,person,{keepBrackets=false,publicOnly=false}={}){
+ const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
+ const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,isAdmin,person.id,audienceAll]);
+ const message=rows.length?'Open polls:\n'+rows.map(row=>'• '+(row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question)).join('\n')+overflowNote(rows):'No open polls right now.';
+ return {message,links:link('View polls',origin+'/polls-feedback'),rows};
+}
 const historyCache=new WeakMap();
 async function history(now,fetcher){
  const day=dayOf(now),[year,month,date]=day.split('-');
@@ -277,45 +353,51 @@ async function history(now,fetcher){
  return record.work;
 }
 
-async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+'/settings',commandPrefix='/',dateText=dateTextDefault,availableNames=Object.keys(commandDescriptions),fetcher=fetch}){
+async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+'/settings',commandPrefix='/',dateText=dateTextDefault,availableNames=Object.keys(commandDescriptions),fetcher=fetch,keepBrackets=false,publicOnly=false}){
+ const clean=makeCleaner(keepBrackets);
  switch(name){
  case 'link':return person
   ?result('You\'re already connected! Manage your account in Settings.',link('Portal settings',origin+'/settings'))
   :result('Connect your TMC account to see your assignments, upcoming events and more.',link('Connect account',linkUrl));
  case 'portal':return result('Here\'s your TMC portal link:',link('Open portal',origin));
- case 'recruit':return result('Know someone who would like to join TMC? Share our membership application!',link('Apply to join','https://www.themoralcoalition.org/apply'));
- case 'donate':return result('Support TMC\'s mission through our fundraiser!',link('Donate','https://www.gofundme.com/f/support-the-moral-coalitions-mission'));
+ case 'recruit':return result('Know someone who would like to join TMC? Share our membership application!',link('Apply to join',APPLY_URL));
+ case 'donate':return result('Support TMC\'s mission through our fundraiser!',link('Donate',DONATE_URL));
  case 'verse':return result(verse(now));
- case 'prayer':return result('Prayer of the day:\n'+prayers[dayIndex(now)%prayers.length]);
+ case 'prayer':return result('Prayer of the day:\n'+prayerOfDay(now));
  case 'history':return history(now,fetcher);
  case 'help':return result('TMC commands:\n'+Object.entries(commandDescriptions).filter(([key])=>availableNames.includes(key)).map(([key,description])=>commandPrefix+key+' — '+description).join('\n'));
  case 'stats':{
-  const {rows:[row]}=await db.query(`SELECT
-   (SELECT count(*)::int FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member')) AS members,
-   (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND starts_at>$1) AS upcoming,
-   (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND COALESCE(ends_at,starts_at)<=$1) AS past`,[now]);
-  const daysSince=date=>Math.max(0,dayIndex(now)-Date.parse(date+'T00:00:00Z')/86400000);
-  return result(['TMC statistics:','Days since founding: '+daysSince('2026-01-01'),'Active members: '+row.members,'Past published events: '+row.past,'Upcoming published events: '+row.upcoming,'Days as a 501(c)(3): '+daysSince('2026-12-16')].join('\n'));
+  const s=await orgStats(db,now);
+  return result(['TMC statistics:','Days since founding: '+s.days_since_founding,'Active members: '+s.active_members,'Past published events: '+s.past_events,'Upcoming published events: '+s.upcoming_events,'Days as a 501(c)(3): '+s.days_as_501c3].join('\n'));
  }
  case 'profile':
  case 'events':
  case 'tasks':
- case 'volunteer':break;
+ case 'volunteer':
+ case 'polls':break;
  default:return null;
  }
  // Only the adapter may resolve an authenticated, active linked portal identity.
  if(!person)return result('To use this command, connect your TMC account with '+commandPrefix+'link.');
- if(name==='profile')return result('Your TMC profile:\n'+plain(person.name)+'\n'+((person.roles||[]).map(role=>plain(role)).filter(Boolean).join(', ')||plain(person.other_label).replace(/^./,letter=>letter.toUpperCase())||'Member'),link('View portal',origin));
- if(name==='tasks'){
-  const {rows}=await db.query("SELECT title,due_at,due_date::text AS due_date FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
-  return result(rows.length?'Your current assignments:\n'+rows.map(row=>'• '+plain(row.title)+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n'):'You\'re all caught up with your assignments!',link('View assignments',origin+'/assignments'));
- }
- if(name==='events'){
-  const {rows}=await db.query("SELECT title,starts_at FROM hub_activities WHERE kind='event' AND review_status='approved' AND archived_at IS NULL AND starts_at>NOW() AND audience IN ('all',$1) ORDER BY starts_at,id LIMIT 8",[person.portal_type]);
-  return result(rows.length?'Upcoming events:\n'+rows.map(row=>'• '+plain(row.title)+' — '+dateText(row.starts_at)).join('\n'):'No upcoming events right now. Check back soon!',link('View events',origin+'/events'));
- }
- const {rows}=await db.query("SELECT title,deadline FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND audience IN ('all',$1) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type]);
- return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+plain(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n'):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
+ if(name==='profile')return result('Your TMC profile:\n'+clean(person.name)+'\n'+((person.roles||[]).map(role=>clean(role)).filter(Boolean).join(', ')||clean(person.other_label).replace(/^./,letter=>letter.toUpperCase())||'Member'),link('View portal',origin));
+ if(name==='tasks'){const {message,links}=await listMemberTasks(db,person,{dateText,keepBrackets});return result(message,links);}
+ if(name==='events'){const {message,links}=await listMemberEvents(db,person,{dateText,keepBrackets,publicOnly});return result(message,links);}
+ if(name==='polls'){const {message,links}=await listMemberPolls(db,person,{keepBrackets,publicOnly});return result(message,links);}
+ const audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
+ const {rows}=await db.query("SELECT title,deadline,count(*) OVER()::int AS total FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND (audience='all' OR (NOT $3::boolean AND ($2::boolean OR audience=$1))) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type,isAdmin,audienceAll]);
+ return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+clean(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n')+overflowNote(rows):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
-module.exports={PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationSchema,integrationEnabled,requireIntegrationEnabled,registerBotIntegrations,lockBotAdminSession,lockBotMemberSession,createPhoneBotLinks,commandDescriptions,sharedCommand,verse,dayOf,localTime,plain,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};
+function createRateLimiter({perSender=4,globalLimit=30,windowMs=60_000}={}){
+ const rates=new Map();let globalStart=0,globalCount=0;
+ return (sender,now=Date.now())=>{
+  if(now-globalStart>=windowMs){globalStart=now;globalCount=0;for(const [id,entry] of rates)if(now-entry.start>=windowMs)rates.delete(id);}
+  if(globalCount>=globalLimit)return false;
+  let state=rates.get(sender);
+  if(!state||now-state.start>=windowMs){state={start:now,count:0};rates.set(sender,state);}
+  if(state.count>=perSender)return false;
+  globalCount++;state.count++;return true;
+ };
+}
+
+module.exports={PORTAL_ORIGIN:origin,OWNER_EMAIL,APPLY_URL,DONATE_URL,personalCommands,integrationSchema,integrationEnabled,requireIntegrationEnabled,registerBotIntegrations,lockBotAdminSession,lockBotMemberSession,createPhoneBotLinks,commandDescriptions,sharedCommand,listMemberTasks,listMemberEvents,listMemberPolls,verse,verseParts,prayerOfDay,history,orgStats,dayOf,localTime,plain,calendarDate,dateTextForZone,modeLabel,eventLocation,rsvpLabels,createRateLimiter,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

@@ -5810,6 +5810,34 @@ test('WhatsApp administrator sees distinct group labels and saves original group
  assert.equal(p.$('baileysGroupsSave').disabled,true);
 });
 
+test('WhatsApp member linking provides a copy button even without a phone link and admin toggle clarifies Cloud API',async t=>{
+ let copied=null;
+ const p=await portal(t,(url,options)=>{
+  if(url==='/api/account/discord')return json({available:false,linked:false});
+  if(url==='/api/account/baileys/start'&&options?.method==='POST'){
+   return json({available:true,connected:true,challenge:'0123456789abcdef',phoneNumber:null,expiresAt:new Date(Date.now()+600_000).toISOString()});
+  }
+  if(url==='/api/account/baileys')return json({available:true,connected:true,linked:false,linking:null});
+  if(url==='/api/account/whatsapp')return json({available:false,linked:false});
+  if(url==='/api/admin/whatsapp')return json({available:true,enabled:true,connection:'configured',phoneNumber:'+15550001111',month:'2026-12',attempted:0,limit:1000,linked:0,received:0,succeeded:0,failed:0,recentErrors:[]});
+  if(url==='/api/admin/baileys')return json({available:true,enabled:false,connected:false,status:'disabled',hasSession:false,groups:[]});
+  if(url==='/api/admin/whatsapp/commands')return json({commands:[]});
+  if(url==='/api/admin/bot-integrations')return json({discord:{configured:true,enabled:true},whatsapp:{configured:true,enabled:true}});
+ });
+ p.w.navigator.clipboard={writeText:async text=>{copied=text;}};
+ p.activate();
+ p.$('discordSettingsButton').click();await flush();
+ p.$('baileysConnect').click();await flush();
+ assert.equal(p.$('baileysLinkDetails').hidden,false);
+ assert.equal(p.$('baileysOpenChat').hidden,true);
+ await click(p,'baileysCopyCode',1);
+ assert.equal(copied,'!link 0123456789abcdef');
+ assert.match(p.$('baileysMessage').textContent,/copied/i);
+ p.$('whatsappAdminButton').click();await flush();
+ assert.equal(p.$('whatsappIntegrationToggle').title,'Pause Cloud API');
+ assert.equal(p.$('whatsappIntegrationToggle').getAttribute('aria-label'),'Pause Cloud API');
+});
+
 test('website analytics renders ranked reports, switches geography and exports the same labels',async t=>{
  const report=(label,metrics)=>({rows:[{dimensions:[label],metrics}]});
  const data={available:true,dateRanges:[

@@ -277,6 +277,27 @@ async function queueEventReminders(db, personId) {
   ON CONFLICT DO NOTHING`, [personId ?? null]);
 }
 
+async function respondToActivity(db, actor, id, kind, requested, {manage = false, assignmentHooks} = {}) {
+ const item = await lockedActivity(db, actor, id, kind, manage);
+ const {rows:[previous]} = await db.query('SELECT response,task_id::text FROM hub_participation WHERE item_id=$1 AND person_id=$2', [id, actor.personId]);
+ const responseDeadline=item.starts_at||item.deadline;
+ if (item.archived_at || (responseDeadline && new Date(responseDeadline) <= new Date())) throw problem('Responses are closed.', 409);
+ if (kind === 'opportunity' && requested === 'join' && ['approved','pending'].includes(previous?.response)) return {...previous,title:item.title};
+ if (previous?.response === 'denied' && kind === 'opportunity') throw problem('Contact the organizer about this signup.', 409);
+ if (requested === 'withdrawn' && previous?.task_id) throw problem('Contact the organizer to withdraw after an assignment has been created.', 409);
+ const response = requested === 'join' ? (item.approval_required ? 'pending' : 'approved') : requested;
+ if (['going','approved'].includes(response)) await guardCapacity(db, item, actor.personId);
+ const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id, actor, assignmentHooks) : (previous?.task_id ?? null);
+ await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
+  ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,staff=hub_participation.staff AND EXCLUDED.response='going',task_id=EXCLUDED.task_id,updated_at=NOW()`,
+ [id, actor.personId, response, taskId]);
+ if(kind==='event'&&response!=='going')await retireEventReminders(db,id,actor.personId);
+ if(kind==='event')await db.query(`UPDATE hub_event_guest g SET status='merged'
+  FROM people p WHERE p.id=$2 AND lower(p.email_address)=g.email AND g.item_id=$1 AND g.status IN ('pending','going')`,
+  [id,actor.personId]);
+ return {response, task_id:taskId, title:item.title};
+}
+
 function registerActivities(app, {pool, session, requireMember, safeId, recordActivity, sendAssignmentNotice}) {
  const assignmentHooks = {recordActivity,sendAssignmentNotice};
  const member = [session, requireMember];
@@ -459,24 +480,8 @@ function registerActivities(app, {pool, session, requireMember, safeId, recordAc
    const id = requiredId(req.params.id, safeId);
    const requested = choice(req.body?.response, kind === 'event' ? ['going','maybe','declined'] : ['join','withdrawn'], 'response');
    const updated = await transaction(pool, req.user, async (db, actor) => {
-    const item = await lockedActivity(db, actor, id, kind, canManage(actor, area));
-    const {rows:[previous]} = await db.query('SELECT response,task_id::text FROM hub_participation WHERE item_id=$1 AND person_id=$2', [id, actor.personId]);
-    const responseDeadline=item.starts_at||item.deadline;
-    if (item.archived_at || (responseDeadline && new Date(responseDeadline) <= new Date())) throw problem('Responses are closed.', 409);
-    if (kind === 'opportunity' && requested === 'join' && ['approved','pending'].includes(previous?.response)) return previous;
-    if (previous?.response === 'denied' && kind === 'opportunity') throw problem('Contact the organizer about this signup.', 409);
-    if (requested === 'withdrawn' && previous?.task_id) throw problem('Contact the organizer to withdraw after an assignment has been created.', 409);
-    const response = requested === 'join' ? (item.approval_required ? 'pending' : 'approved') : requested;
-    if (['going','approved'].includes(response)) await guardCapacity(db, item, actor.personId);
-    const taskId = response === 'approved' ? await assignOpportunity(db, item, actor.personId, previous?.task_id, actor, assignmentHooks) : (previous?.task_id ?? null);
-    await db.query(`INSERT INTO hub_participation(item_id,person_id,response,task_id) VALUES($1,$2,$3,$4)
-     ON CONFLICT(item_id,person_id) DO UPDATE SET response=EXCLUDED.response,staff=hub_participation.staff AND EXCLUDED.response='going',task_id=EXCLUDED.task_id,updated_at=NOW()`,
-    [id, actor.personId, response, taskId]);
-    if(kind==='event'&&response!=='going')await retireEventReminders(db,id,actor.personId);
-    if(kind==='event')await db.query(`UPDATE hub_event_guest g SET status='merged'
-     FROM people p WHERE p.id=$2 AND lower(p.email_address)=g.email AND g.item_id=$1 AND g.status IN ('pending','going')`,
-     [id,actor.personId]);
-    return {response, task_id:taskId};
+    const result = await respondToActivity(db, actor, id, kind, requested, {manage:canManage(actor, area), assignmentHooks});
+    return {response:result.response, task_id:result.task_id};
    });
    res.json(updated);
   });
@@ -554,4 +559,4 @@ async function pendingEventRecap(db,user) {
  return item??null;
 }
 
-module.exports = {schema, registerActivities, listActivities, queueEventReminders,pendingEventRecap};
+module.exports = {schema, registerActivities, respondToActivity, listActivities, queueEventReminders,pendingEventRecap};

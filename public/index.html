@@ -14,7 +14,7 @@
  <title>TMC Portal · The Moral Coalition</title>
  <link rel="icon" type="image/png" sizes="32x32" href="/assets/tmc-logo-32.3cc2ed40f555.png">
  <link rel="stylesheet" href="/assets/style.580b62361674.css">
- <script defer src="/assets/app.4eb674b8138b.js"></script>
+ <script defer src="/assets/app.7f78f278665b.js"></script>
  <script defer src="/content-features.js?v=b9c8800d383c"></script>
  <script defer src="/member-hub.js?v=75ed54513610"></script>
  <script defer src="/pos.js?v=69ac432b6c92"></script>
@@ -440,7 +440,7 @@
       <div id="whatsappLinkDetails" class="whatsapp-link-details" hidden>
        <p>Send this exact message to the bot, then return here to check your link.</p>
        <code id="whatsappLinkMessage"></code>
-       <div class="settings-actions"><a id="whatsappOpenChat" class="primary" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open WhatsApp</a><p id="whatsappExpiry" class="muted"></p></div>
+       <div class="settings-actions"><a id="whatsappOpenChat" class="primary" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open WhatsApp</a><button id="whatsappCopyCode" type="button" class="small-btn">Copy message</button><p id="whatsappExpiry" class="muted"></p></div>
       </div>
      </div>
      </template>
@@ -511,10 +511,10 @@
        <p class="muted">The code expires after a short time. Keep it private.</p>
       </div>
       <p id="baileysAdminError" class="muted" role="status"></p>
-      <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Only selected groups receive replies. Personal replies are visible to everyone in the group; link accounts privately with the bot.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
+      <form id="baileysGroups" class="settings-fields bot-groups" hidden><h4>Approved groups</h4><p class="muted">Approved groups can use all commands, including personal profile, assignments and polls. Account linking and disconnection must be done in a private chat.</p><div id="baileysGroupList" class="bot-group-list"></div><div class="settings-actions"><button id="baileysGroupsSave" type="submit" class="primary" disabled>Save groups</button><p id="baileysGroupsMessage" class="muted" role="status"></p></div></form>
      </section>
      <section class="bot-integration" aria-labelledby="whatsappCloudHeading">
-      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button><button id="whatsappIntegrationToggle" type="button" class="small-btn icon-control" hidden aria-label="Pause bot" title="Pause bot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></div></header>
+      <header class="settings-heading-actions"><div><h4 id="whatsappCloudHeading">WhatsApp Cloud API</h4><p id="whatsappAdminStatus" class="muted" role="status"></p><p id="whatsappIntegrationStatus" class="muted" role="status"></p></div><div class="settings-actions bot-heading-buttons"><button id="whatsappAdminRefresh" type="button" class="small-btn icon-control" aria-label="Refresh" title="Refresh"><svg class="ui-arrow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button><button id="whatsappIntegrationToggle" type="button" class="small-btn icon-control" hidden aria-label="Pause Cloud API" title="Pause Cloud API"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg></button></div></header>
       <details id="whatsappAdminDetails" class="bot-details" hidden><summary>Usage and reply history</summary><div class="settings-fields">
       <dl class="whatsapp-admin-stats">
        <div><dt>Test number</dt><dd id="whatsappAdminNumber"></dd></div>
