@@ -1393,9 +1393,11 @@
   const tone=['Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
+ function diagnosticContent(values,footer='',format=esc){
+  return renderDl('hub-diagnostics-list',values,{format:value=>format(value??'Not reported')})+footer;
+ }
  function diagnosticPanel(title,values,footer='',format=esc){
-  const details=renderDl('hub-diagnostics-list',values,{format:value=>format(value??'Not reported')});
-  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3>${details}${footer}</section>`;
+  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3>${diagnosticContent(values,footer,format)}</section>`;
  }
  function diagnostics(){
   const n=navigator,ua=n.userAgentData;
@@ -1460,7 +1462,7 @@
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
-  const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
+  const server=state.admin&&host?diagnosticContent(hostRows,
    '<p class="muted">CPU and RAM history resets on restart. RAM includes reservations. These are local readings, not Oracle Cloud metrics.</p>'):'';
   const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
@@ -1472,11 +1474,11 @@
    ['RAM excluding worker anonymous memory (est.)',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
-  const local=diagnosticPanel('This device',device,
+  const local=diagnosticContent(device,
    '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
-   diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local)+
-   (server?details('Server performance',server):'')+(owner?details('Advanced controls',owner):'');
+   diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local,false,'diagnostics-details')+
+   (server?details('Server performance',server,false,'diagnostics-details'):'')+(owner?details('Advanced controls',owner):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){

@@ -1251,6 +1251,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .hub-social-link strong,.hub-social-link span{display:block;overflow-wrap:anywhere}
 .hub-social-link span{margin-top:4px;font-size:12px}
 .hub-diagnostic{margin-top:14px;padding:0 clamp(12px,2vw,18px) 4px}
+#app .diagnostics-details{padding:8px 12px}
 .hub-diagnostic h3{margin:0;padding:14px 0 10px;font-size:16px}
 .hub-diagnostic>.muted{margin:4px 0 10px;font-size:13px;line-height:1.5}
 .hub-diagnostic>button{margin:6px 0 10px}
@@ -1743,7 +1744,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
 #app .portal-panel .hub-diagnostic{margin:12px 0 18px}
-#app .portal-panel .hub-diagnostics-list>div{padding:9px 0}
+#app .portal-panel .diagnostics-details .hub-diagnostics-list>div{padding:8px 0}
 #app .portal-panel .hub-roster-list{border-radius:8px}
 #app .portal-panel .hub-roster-row{padding:11px 13px}
 #app .portal-panel .hub-roster-search input{border-width:1px;background:var(--portal-surface)}
