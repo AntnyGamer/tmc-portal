@@ -1234,8 +1234,6 @@ app.patch('/api/people/:id/active',session,requireMember,requirePermission('memb
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
-  // Match Discord role sync's people -> discord_links lock order, including for the host owner.
-  await client.query('SELECT id FROM people WHERE id=$1 FOR UPDATE',[id]);
   await guardAccount(client,current,id);
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
@@ -1311,6 +1309,8 @@ app.delete('/api/people/:id',session,requireMember,requirePermission('members'),
  const id=safeId(req.params.id);if(!id)return res.status(400).json({error:'Invalid person.'});
  if(id===req.user.personId)return res.status(400).json({error:'You cannot delete your own logged-in profile.'});
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  // Match Discord role sync's people -> discord_links lock order, including for the host owner.
+  await client.query('SELECT id FROM people WHERE id=$1 FOR UPDATE',[id]);
   await guardAccount(client,current,id);
   const protectedTasks=await client.query(`SELECT 1 FROM tasks t JOIN portal_task_origins o ON o.task_id=t.id
    WHERE t.person_id=$1 AND o.source LIKE 'compliance:%' AND t.deleted_at IS NULL LIMIT 1`,[id]);
