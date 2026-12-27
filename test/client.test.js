@@ -4173,8 +4173,8 @@ test('mark all read invalidates an in-flight membership notification list',async
  await click(p,'markNotificationsRead');
  oldResponse.respond(json({items:[item],nextCursor:null}));await flush();
  assert.equal(loads,2,'marking everything read must trigger a fresh membership notification request');
- assert.ok(p.w.document.querySelector('.hub-extra-notices [data-item="8"]'));
- assert.equal(p.w.document.querySelector('.hub-extra-notices .unread'),null);
+ assert.ok(p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="8"]'));
+ assert.equal(p.w.document.querySelector('#notificationsList [data-hub="hub-notice"].unread'),null);
  assert.equal(isHidden(p.$('notificationBadge')),true);
 });
 
@@ -4198,10 +4198,10 @@ test('opening a membership notification ignores an outdated unread snapshot',asy
  await click(p,'notificationsButton');
  count=2;await p.client.refreshNotifications();await flush(1);
  assert.ok(oldResponse.pending);
- p.w.document.querySelector('.hub-extra-notices [data-item="8"]').click();await flush();
+ p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="8"]').click();await flush();
  assert.equal(opened,true);
  oldResponse.respond(json({items:[item],nextCursor:null}));await flush();
- assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="8"]').classList.contains('unread'),false);
+ assert.equal(p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="8"]').classList.contains('unread'),false);
 });
 
 test('event creation works through the real form button and shows errors next to it',async t=>{
@@ -4356,7 +4356,7 @@ test('membership notification refresh does not miss a new count during an in-fli
  count=2;await p.client.refreshNotifications();await flush(1);
  oldResponse.respond(json({items:[item('8')],nextCursor:null}));await flush();
  assert.equal(loads,2);
- assert.equal(p.w.document.querySelectorAll('.hub-extra-notices .unread').length,2);
+ assert.equal(p.w.document.querySelectorAll('#notificationsList [data-hub="hub-notice"].unread').length,2);
  assert.equal(p.$('notificationBadge').textContent,'2');
 });
 test('a stale membership save cannot close a different person editor',async t=>{
@@ -5748,12 +5748,11 @@ test('integration outage notifications identify the integration and open Diagnos
  },{withHub:true});
  p.activate();await p.client.refreshNotifications();
  await click(p,'notificationsButton');
- const notice=p.w.document.querySelector('.hub-extra-notices [data-item="99"]');
+ const notice=p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="99"]');
  assert.match(notice.textContent,/Integration issue: Member resources/);
  restored=true;await p.client.refreshNotifications({force:true});await flush();
- assert.match(p.w.document.querySelector('.hub-extra-notices [data-item="100"]').textContent,/Integration check passed: Member resources/);
- assert.equal(p.w.document.querySelector('.hub-extra-notices [data-item="99"]').classList.contains('unread'),false);
- p.w.document.querySelector('.hub-extra-notices [data-item="99"]').click();await flush();
+ assert.match(p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="100"]').textContent,/Integration check passed: Member resources/);
+ p.w.document.querySelector('#notificationsList [data-hub="hub-notice"][data-item="99"]').click();await flush();
  assert.ok(p.requests.some(r=>r.url==='/api/hub/diagnostics'));
 });
 

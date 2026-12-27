@@ -1772,7 +1772,10 @@
   if (!own && (!item || !item.read_at)) invalidateNoticeList();
   if (item && !item.read_at) {
    item.read_at=new Date().toISOString();
-   if (!own) renderNotices();
+   if (!own) {
+    for(const row of $('notificationsList').querySelectorAll('[data-hub="hub-notice"]'))if(row.dataset.item===String(id))row.classList.remove('unread');
+    renderNotices();
+   }
    noticeRead();
   } else if (!item) void refreshNotifications({force:true});
   if (jump!==taskJumpRevision || navigation!==portalNavigationRevision || !authenticated()) return;
