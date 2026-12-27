@@ -2076,8 +2076,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .fin-in{color:var(--status-pos)}
 .fin-out{color:var(--portal-text)}
 .fin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.fin-source-switch{grid-template-columns:repeat(2,minmax(0,1fr));padding:3px;gap:3px;background:var(--portal-bg);border:1px solid var(--portal-line);border-radius:9px}
-#app #posPanel .fin-source-switch>button{display:flex;align-items:center;justify-content:center;justify-self:stretch;align-self:stretch;width:100%;min-width:0;margin:0;border:0;background:transparent;border-radius:6px;color:var(--portal-muted);min-height:36px;font-size:13px;font-weight:600;padding:7px 8px;text-align:center}
+.fin-source-switch{display:flex;gap:0;padding:3px;background:var(--portal-bg);border:1px solid var(--portal-line);border-radius:9px;overflow:hidden}
+#app #posPanel .fin-source-switch>button{display:flex;flex:0 0 50%;align-items:center;justify-content:center;width:50%;max-width:50%;min-width:0;box-sizing:border-box;margin:0;border:0;background:transparent;border-radius:6px;color:var(--portal-muted);min-height:36px;font-size:13px;font-weight:600;padding:7px 8px;text-align:center}
 #app #posPanel .fin-source-switch>button[aria-pressed=true]{background:var(--portal-soft);color:var(--portal-accent);box-shadow:none;position:relative}
 .fin-toolbar-btns{display:flex;gap:8px;align-items:center}
 .fin-tx-row{align-items:center}
