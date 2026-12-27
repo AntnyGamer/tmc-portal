@@ -305,7 +305,7 @@ async function listMemberTasks(db,person,{dateText=dateTextDefault,keepBrackets=
 }
 async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets=false,publicOnly=false}={}){
  const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
- const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,isAdmin,audienceAll,person.id]);
+ const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (NOT $3::boolean OR a.published) AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,isAdmin,audienceAll,person.id]);
  const message=rows.length?'Upcoming events:\n'+rows.map(row=>{
   const where=eventLocation(row,clean);
   const status=!audienceAll&&rsvpLabels[row.response]?' — '+rsvpLabels[row.response]:'';
