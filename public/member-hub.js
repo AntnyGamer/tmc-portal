@@ -607,7 +607,7 @@
   form.querySelector('[data-photo-status]').textContent=text;
   return selection;
  }
- async function chooseEventPhoto(form,blob,label,selection=beginPhotoSelection(form,'Preparing photo...')) {
+ async function chooseEventPhoto(form,blob,label,selection=beginPhotoSelection(form,'Preparing photo…')) {
   const message=form.querySelector('[data-photo-status]');
   try{
    const data=await encodeEventPhoto(blob);
@@ -623,7 +623,7 @@
   const list=panel.querySelector('[data-photo-list]');
   const token=String((Number(list.dataset.load)||0)+1);list.dataset.load=token;
   list.dataset.folder=folder;list.dataset.page=page;delete list.dataset.retry;
-  list.textContent='Loading shared Resources...';
+  list.textContent='Loading shared Resources…';
   try{
    const query=new URLSearchParams({scope:'member'});
    if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
@@ -689,7 +689,7 @@
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
   form.querySelector('[data-photo-upload]').value='';
-  const pending=beginPhotoSelection(form,'Loading shared photo...',target.dataset.photoResource);
+  const pending=beginPhotoSelection(form,'Loading shared photo…',target.dataset.photoResource);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
@@ -712,7 +712,7 @@
    }finally{reader.releaseLock();}
    const blob=new Blob(chunks,{type:mime});
    if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending){
-    form.querySelector('[data-photo-status]').textContent='Preparing photo...';
+    form.querySelector('[data-photo-status]').textContent='Preparing photo…';
     await chooseEventPhoto(form,blob,target.textContent,pending);
    }
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});syncPhotoHighlight(form);form.querySelector('[data-photo-status]').textContent=error.message;}}
@@ -1393,9 +1393,11 @@
   const tone=['Access verified','Reachable','No queue issues'].includes(value)?'is-sent':value==='Unavailable'?'is-failed':['Configured','Simulated'].includes(value)?'is-neutral':'';
   return `<span class="hub-verify-badge ${tone}">${esc(value)}</span>`;
  }
+ function diagnosticContent(values,footer='',format=esc){
+  return renderDl('hub-diagnostics-list',values,{format:value=>format(value??'Not reported')})+footer;
+ }
  function diagnosticPanel(title,values,footer='',format=esc){
-  const details=renderDl('hub-diagnostics-list',values,{format:value=>format(value??'Not reported')});
-  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3>${details}${footer}</section>`;
+  return `<section class="hub-panel hub-diagnostic"><h3>${title}</h3>${diagnosticContent(values,footer,format)}</section>`;
  }
  function diagnostics(){
   const n=navigator,ua=n.userAgentData;
@@ -1460,7 +1462,7 @@
   const backups=state.admin&&backup?diagnosticPanel('Database backups',[
    ['Backup status',backup.status],['Last verified backup',backup.lastSuccess?dateTimeString(backup.lastSuccess):null]
   ],'<p class="muted">Backups are scheduled every three hours.</p>'):'';
-  const server=state.admin&&host?diagnosticPanel('Server resources',hostRows,
+  const server=state.admin&&host?diagnosticContent(hostRows,
    '<p class="muted">CPU and RAM history resets on restart. RAM includes reservations. These are local readings, not Oracle Cloud metrics.</p>'):'';
   const excludingWorker=Number.isFinite(used)&&Number.isFinite(reservation?.residentBytes)&&reservation.residentBytes<=used?used-reservation.residentBytes:null;
   const owner=state.admin&&reservation?diagnosticPanel('Owner controls',[
@@ -1472,11 +1474,11 @@
    ['RAM excluding worker anonymous memory (est.)',gb(excludingWorker)],['Target system RAM usage',reservation.targetPercent+'%']
   ],reservation.supported||reservation.enabled?button('memory-reservation',reservation.enabled?'Turn reservation off':'Turn reservation on','',reservation.enabled?'off':'on'):
    '<p class="muted">RAM reservation is unavailable on this server.</p>'):'';
-  const local=diagnosticPanel('This device',device,
+  const local=diagnosticContent(device,
    '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
-   diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local)+
-   (server?details('Server performance',server):'')+(owner?details('Advanced controls',owner):'');
+   diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local,false,'diagnostics-details')+
+   (server?details('Server performance',server,false,'diagnostics-details'):'')+(owner?details('Advanced controls',owner):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){
@@ -1678,6 +1680,22 @@
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
   cardList(extraNotices,html);
+  // Portal alerts and member activity arrive from separate endpoints. Merge
+  // their rendered rows so the notification center is chronological as one list.
+  const list=$('notificationsList');
+  // Remove the previous hub rows first; the regular notification renderer may
+  // reuse its DOM when its own data has not changed.
+  list.querySelectorAll(':scope > [data-hub="older-hub"]').forEach(item=>item.remove());
+  for(const item of list.querySelectorAll(':scope > .notification-item')){
+   const action=item.querySelector('[data-hub]');
+   if(action&&action.dataset.hub!=='notice')item.remove();
+  }
+  const rows=[...list.children,...extraNotices.children].filter(item=>item.matches('.notification-item'));
+  if(rows.length){
+   rows.sort((a,b)=>Date.parse(b.querySelector('time')?.dateTime||'')-Date.parse(a.querySelector('time')?.dateTime||''));
+   const older=[...extraNotices.children].filter(item=>!item.matches('.notification-item'));
+   list.replaceChildren(...rows,...older);
+  }
  }
 
  async function loadNotices(older=false) {
@@ -1756,7 +1774,10 @@
   if (!own && (!item || !item.read_at)) invalidateNoticeList();
   if (item && !item.read_at) {
    item.read_at=new Date().toISOString();
-   if (!own) renderNotices();
+   if (!own) {
+    for(const row of $('notificationsList').querySelectorAll('[data-hub="hub-notice"]'))if(row.dataset.item===String(id))row.classList.remove('unread');
+    renderNotices();
+   }
    noticeRead();
   } else if (!item) void refreshNotifications({force:true});
   if (jump!==taskJumpRevision || navigation!==portalNavigationRevision || !authenticated()) return;
@@ -2374,7 +2395,7 @@
     if(!fresh(token,version)||!canDo('content')||!element.isConnected)return;
     await request('offers','PATCH',{revision:data.revision,action:id?'update':'add',id,title:body.title,image});
    }else if (mode==='activity') {
-    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':data.canManage?'Posting...':'Submitting...';
+    if(target)target.textContent=id?'Saving…':section==='events'?'Creating event…':data.canManage?'Posting…':'Submitting…';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);
      return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:activityTime(element,name)===activityTime(element,name,'defaultValue'));

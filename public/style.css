@@ -1,5 +1,5 @@
 @font-face{font-family:Jakarta;src:url("/assets/jakarta-latin.woff2") format("woff2");font-weight:200 800;font-display:swap}
-:root{--brand-purple:#5e4d8b;--muted-purple:#675f7a;font-family:Jakarta,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#24212a;background:#fff;font-synthesis:none;--control-height:38px;--control-height-sm:34px;--control-radius:8px;--control-font:14px;--control-font-sm:13px;--control-edge:#aaa3af;--surface-edge:#e4e0e7;--control-fill:#fff;--control-hover:#edebf5;--control-text:#514277;--control-focus:#655193;--status-pos-bg:#e7f4eb;--status-pos:#1e6637;--status-neg-bg:#fcebed;--status-neg:#992631}
+:root{--brand-purple:#5e4d8b;--muted-purple:#675f7a;font-family:Jakarta,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#24212a;background:#fff;font-synthesis:none;--control-height:38px;--control-height-sm:34px;--control-radius:8px;--control-font:14px;--control-font-sm:13px;--control-edge:#aaa3af;--surface-edge:#e4e0e7;--control-fill:#fff;--control-hover:#edebf5;--control-text:#514277;--control-focus:#655193;--primary-bg:#5e4d8b;--primary-border:#5e4d8b;--primary-hover:#403363;--status-pos-bg:#e7f4eb;--status-pos:#1e6637;--status-neg-bg:#fcebed;--status-neg:#992631}
 @media(pointer:coarse){:root{--control-height:44px;--control-height-sm:44px}}
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}a{color:inherit}.hidden{display:none!important}.muted{color:#77727e}.error{color:#ae3038;font-size:13px;min-height:0;margin:0}.error:empty{display:none}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #655193;outline-offset:-2px}
 .center-screen{min-height:100svh;display:flex;align-items:center;justify-content:center;padding:24px}.login-card{display:flex;flex-direction:column;width:min(100%,320px);gap:12px}.login-logo{width:74px;height:74px;object-fit:contain;margin:0 0 4px}.login-card :is(h1,h2){font-size:25px;font-weight:650;letter-spacing:-.7px;margin:0}.login-card p.muted{margin:0 0 12px;font-size:14px}.login-card p.name-help{margin:0;font-size:13px;line-height:1.4}.login-card label{font-size:13px;font-weight:600}.login-card .required-marker{color:#ae3038}.login-card input{height:44px}.login-card .error{margin-top:4px}
@@ -9,7 +9,7 @@ input,select,textarea{border:2px solid var(--control-edge);border-radius:var(--c
 .header{height:76px;display:flex;justify-content:space-between;align-items:center;padding:12px max(22px,calc((100% - 780px)/2));border-bottom:1px solid #edeaef;gap:16px}.brand{display:flex;align-items:center;gap:10px;min-width:0}.brand img{object-fit:contain;flex:0 0 auto}.brand div{display:flex;flex-direction:column;gap:2px}.brand strong{font-size:14px;line-height:1.1;white-space:nowrap}.brand span{font-size:12px;color:var(--muted-purple)}.header-actions{display:flex;align-items:center;gap:9px;min-width:0}.content{max-width:780px;margin:0 auto;padding:38px 22px 72px}.page-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}.page-heading :is(h1,h2){font-size:23px;letter-spacing:-.7px;font-weight:650;margin:0}.admin-tools{display:flex;gap:8px}.tabs{display:flex;border-bottom:1px solid #e8e5ea;gap:23px;margin-bottom:12px}.tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted-purple);padding:9px 2px;font-size:14px;line-height:1.2;text-align:center}.tab.selected{color:#4e2b60;border-bottom-color:#6b3b83;font-weight:650}
 .people-list{display:flex;flex-direction:column}.person{padding:20px 0;border-bottom:1px solid #efedf0}.person-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.person-title{min-width:0}.person-title h2{font-size:16px;line-height:1.25;font-weight:650;margin:0 0 4px;overflow-wrap:anywhere}.rank{color:var(--muted-purple);font-size:12px;display:flex;flex-wrap:wrap;row-gap:2px}.person-actions,.task-actions{display:flex;gap:8px;flex-shrink:0;align-items:center}.inline-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:var(--control-height-sm);background:transparent;border:2px solid var(--control-edge);border-radius:var(--control-radius);color:var(--brand-purple);font-size:var(--control-font-sm);font-weight:650;line-height:1.2;padding:5px 10px;text-align:center}.task-list{list-style:none;margin:12px 0 0;padding:0}.task{display:flex;justify-content:space-between;align-items:start;gap:12px;padding:9px 0 9px 12px;border-left:2px solid #e6dce9;margin-top:7px}.task-copy{font-size:14px;min-width:0;overflow-wrap:anywhere;flex:1}.task-copy strong{font-weight:500}.task-copy p{margin:4px 0;color:#79747e;font-size:12px;white-space:pre-wrap}.due{display:block;color:#77717c;font-size:12px;margin-top:4px}.empty{color:var(--muted-purple);font-size:13px;margin:12px 0 0}.no-people{color:var(--muted-purple);padding:18px 14px;margin:12px 0;text-align:center;background:#fbf9fc;border:1px solid #e8e1eb;border-radius:10px;font-size:14px}
 .people-list:has(>.no-people)+.footer{padding-top:16px}.footer{padding:42px 0 0}.archive-toggle{border-top:1px solid #efedf0;font-size:13px;color:var(--muted-purple)}.archive-toggle summary{list-style:none;cursor:pointer;display:flex;gap:8px;padding:16px 0;align-items:center;width:fit-content}.archive-toggle summary::-webkit-details-marker{display:none}.ui-arrow{display:inline-block;width:1em;height:1em;vertical-align:-.125em;flex:none}.arrow{transition:transform .12s}.archive-toggle[open]>summary .arrow{transform:rotate(180deg)}.archive-list{margin:0 0 20px}.archived{border-bottom:1px solid #eeeaf0;padding:12px 0;color:#4d4652}.archived strong{font-size:13px;font-weight:500}.archived p{margin:3px 0;font-size:12px;color:var(--muted-purple)}.archive-empty{font-size:13px;color:var(--muted-purple)}.archive-meta{display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:12px;color:var(--muted-purple)}
-.modal{width:min(92vw,420px);border:1px solid #e7e4ea;border-radius:12px;box-shadow:0 20px 70px #1e102437;padding:22px;color:#26232b;max-height:90vh}.modal::backdrop{background:#17101d76}.dialog-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}.dialog-heading h2{font-size:18px;margin:0}.close{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border:2px solid transparent;border-radius:var(--control-radius);background:transparent;color:var(--control-text);font-size:20px;line-height:1;padding:0}.close-icon{display:block;width:1em;height:1em;flex:none;pointer-events:none}.form-fields{display:flex;flex-direction:column;gap:8px}.form-fields label{font-size:12px;font-weight:600;margin-top:5px}.form-fields .error{margin:2px 0}.form-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}.form-actions .primary{margin-left:auto}.danger{display:inline-flex;align-items:center;justify-content:center;min-height:var(--control-height);background:none;border:2px solid currentColor;border-radius:var(--control-radius);color:#a32d38;padding:7px 12px;font-size:var(--control-font);font-weight:650;line-height:1.2;text-align:center}.notice{pointer-events:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:11px 16px;border:1px solid #e9e4ec;border-radius:9px;color:#332339;background:#fff;box-shadow:0 8px 25px #25132b1a;font-size:13px;z-index:100;max-width:calc(100% - 30px)}
+.modal{width:min(92vw,420px);border:1px solid #e7e4ea;border-radius:12px;box-shadow:0 20px 70px #1e102437;padding:22px;color:#26232b;max-height:90vh}.modal::backdrop{background:#17101d76}.dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.dialog-heading h2{font-size:18px;margin:0}.close{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border:2px solid transparent;border-radius:var(--control-radius);background:transparent;color:var(--control-text);font-size:20px;line-height:1;padding:0}.close-icon{display:block;width:1em;height:1em;flex:none;pointer-events:none}.form-fields{display:flex;flex-direction:column;gap:8px}.form-fields label{font-size:12px;font-weight:600;margin-top:5px}.form-fields .error{margin:2px 0}.form-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}.form-actions .primary{margin-left:auto}.danger{display:inline-flex;align-items:center;justify-content:center;min-height:var(--control-height);background:none;border:2px solid currentColor;border-radius:var(--control-radius);color:#a32d38;padding:7px 12px;font-size:var(--control-font);font-weight:650;line-height:1.2;text-align:center}.notice{pointer-events:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:11px 16px;border:1px solid #e9e4ec;border-radius:9px;color:#332339;background:#fff;box-shadow:0 8px 25px #25132b1a;font-size:13px;z-index:100;max-width:calc(100% - 30px)}
 @media(max-width:760px){.task{display:block}.task-actions{flex-wrap:wrap;gap:8px 14px;margin-top:10px}}
 @media(max-width:520px){.header{height:66px;padding:10px 16px}.brand img{width:36px}.brand strong{font-size:13px}.header-actions{gap:8px}.content{padding:28px 17px 64px}.page-heading :is(h1,h2){font-size:21px}.person{padding:17px 0}.modal{padding:19px}}
 
@@ -169,7 +169,7 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
 .activation-cta:where(:not(:disabled)):hover{background:#403363}
 .activation-issued{display:flex;flex-basis:100%;min-width:0;flex-direction:column;align-items:flex-start;gap:9px;background:#f7f2fa;border:1px solid #e2d4e9;border-radius:8px;padding:12px;margin:8px 0}
 .activation-issued p{margin:0;line-height:1.5;font-size:12px}
-.activation-issued code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;font-size:12px;color:#442e50}
+.activation-issued code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all;font-size:16px;color:#442e50}
 .account-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-top:1px solid #ece7ee;padding-top:13px;margin-top:9px}
 .account-controls p{flex-basis:100%;margin:0;font-size:12px}
 .account-controls p:empty{display:none}
@@ -980,9 +980,10 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .hub-roster-list ul{list-style:none;margin:0;padding:0}
 .hub-roster-row:not([hidden])~.hub-roster-row:not([hidden]){border-top:1px solid var(--portal-line)}
 .hub-roster-avatar{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--portal-soft);color:var(--portal-accent);font-size:13px;font-weight:700}
-.hub-roster-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.hub-roster-name{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;overflow-wrap:anywhere}
 .hub-roster-name strong,.hub-roster-dashboard{font-size:15px;line-height:1.3;font-weight:700}
-.hub-roster-name>div{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:-1px}
+.hub-roster-name>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.hub-roster-name>span{flex-basis:100%}
 .hub-roster-name .hub-event-badge{font-size:12px;line-height:1.4;padding:2px 7px;border-radius:8px;background:var(--hub-soft)}
 #app .hub-roster-dashboard{min-width:0;min-height:32px;padding:0;border:0;background:transparent;color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}
 #app .hub-roster-dashboard:where(:not(:disabled)):is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
@@ -1400,13 +1401,16 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
  --control-hover:#44324f;
  --control-text:#f0dcf6;
  --control-focus:#e2a5f2;
+ --primary-bg:#7c4a8e;
+ --primary-border:#9562a6;
+ --primary-hover:#945caa;
  --status-pos-bg:#213a2a;
  --status-pos:#9de0b2;
  --status-neg-bg:#49252d;
  --status-neg:#ffb4be;
 }
 :is(button.text-btn:not(.hub-tool-card,.hub-photo-remove),button.inline-button,.portal-link){
- border:2px solid var(--control-edge);
+ border:1px solid var(--control-edge);
  border-radius:var(--control-radius);
  background:var(--control-fill);
  color:var(--control-text);
@@ -1462,7 +1466,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #tourVisit{min-height:var(--control-height)}
 #tourVisit:not([hidden]){margin:2px 0 4px}
 :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{
- position:sticky;top:0;z-index:1;gap:10px;background:#fff;padding-bottom:8px;margin-bottom:6px;
+ position:sticky;top:0;z-index:1;gap:10px;background:var(--portal-surface,#fff);padding-bottom:8px;margin-bottom:6px;
 }
 :root[data-theme="dark"] :is(#installHomeDialog,.admin-member-dashboard)>.dialog-heading{background:#24202b}
 @media(max-width:380px){
@@ -1534,7 +1538,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .hub-referral-code{box-sizing:border-box;display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%;padding:9px 10px;border:1px solid var(--portal-line);border-radius:9px;background:var(--portal-surface)}
 .hub-referral-code .hub-code{margin:0;min-width:0;line-height:1.2}
 @media(max-width:440px){
- .admin-member-dashboard .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:#fff;flex-wrap:wrap}
+ .admin-member-dashboard .admin-member-actions{--action-display:flex;--action-padding-inline:6px;position:sticky;bottom:0;padding:8px 0 2px;background:var(--portal-surface,#fff);flex-wrap:wrap}
  .admin-member-actions>button{flex:1 1 auto}
 }
 @media(max-width:370px){
@@ -1674,8 +1678,8 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 @media(prefers-reduced-motion:reduce){.sign-in-service-status{animation:none}}
 
 /* Icon-only dismissal controls retain their hit area without a visible box. */
-button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner),button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):is(:hover,:focus-visible){border-color:transparent;background:transparent;box-shadow:none}
-button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):hover{color:var(--portal-accent,var(--control-text))}
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner),button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):focus-visible{border-color:transparent;background:transparent;box-shadow:none}
+button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner):where(:not(:disabled)):hover{border-color:transparent;background:var(--portal-soft,var(--control-hover));color:var(--portal-accent,var(--control-text))}
 
 /* Programmatic page-heading focus remains available to assistive technology. */
 #portalWorkspace :is(h1,h2)[tabindex="-1"]:focus{outline:none}
@@ -1698,7 +1702,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .hub-dashboard-row::after{content:"";position:absolute;top:calc(50% - 4px);right:8px;width:7px;height:7px;border:solid var(--portal-accent);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
 #app .hub-empty{padding-inline:0;color:var(--portal-muted);border-color:var(--portal-line)}
 #app .hub-home-grid .text-btn{padding-inline:8px;border:0;background:transparent;color:var(--portal-accent)}
-#app .dashboard-metric:hover,#app .hub-dashboard-row:hover{background:var(--portal-soft)}
+#app .dashboard-metric:hover,#app button.hub-dashboard-row:where(:not(:disabled)):hover{background:var(--portal-soft)}
 #app #membershipManagementShortcuts{display:flex;flex-wrap:wrap;margin-top:18px;gap:12px}
 #app :is(#membershipManagementShortcuts,.hub-utility) .hub-tool-card{background:none;border:0;padding:4px 6px;min-height:40px}
 #membershipManagementShortcuts small,.hub-utility small{display:none}
@@ -1706,7 +1710,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .portal-more-grid .portal-nav-item{border-width:0 0 1px}
 #app :is(.hub-activity-views,.website-tabs,.resource-view-links){display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:0 0 16px}
 #app :is(.hub-activity-views,.website-tabs,.resource-view-links) :is(.hub-view-button,a){background:transparent;min-width:0;border:0;font-size:14px;padding-inline:12px;color:var(--portal-muted)}
-#app :is(.hub-activity-views,.website-tabs,.resource-view-links) :is([aria-pressed=true],[aria-current=page],[aria-current=true],a:hover){color:var(--portal-accent);background:var(--portal-soft)}
+#app :is(.hub-activity-views,.website-tabs,.resource-view-links) :is([aria-pressed=true],[aria-current=page],[aria-current=true],:is(a,button):where(:not(:disabled)):hover){color:var(--portal-accent);background:var(--portal-soft)}
 #app .settings-content{max-width:840px}
 #app .settings-provider,#app .settings-links,#app .settings-fields fieldset{border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface)}
 #app .bot-command-settings .bot-details>summary{padding:10px 0;cursor:pointer;color:var(--portal-accent);font-size:14px;font-weight:650}
@@ -1715,8 +1719,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app :is(.task-scope,.tabs){margin-bottom:12px}
 #app .task-scope{gap:0;flex-wrap:nowrap}
 #app .task-scope>.small-btn{flex:1 0 auto;min-width:88px}
-#app .task-scope button:first-child{border-radius:7px 0 0 7px}
-#app .task-scope button+button{border-radius:0 7px 7px 0;margin-left:-1px}
+#app .task-scope button:first-child{border-radius:var(--control-radius) 0 0 var(--control-radius)}
+#app .task-scope button+button{border-radius:0 var(--control-radius) var(--control-radius) 0;margin-left:-1px}
 #app .task-scope button[aria-pressed=true]{background:var(--portal-soft);color:var(--portal-accent);border-color:var(--portal-accent);z-index:1}
 #app .task{padding:12px 0 12px 14px;border-color:var(--portal-line)}
 #app .task-copy strong{font-size:15px;font-weight:600}
@@ -1739,7 +1743,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
 #app .portal-panel .hub-diagnostic{margin:12px 0 18px}
-#app .portal-panel .hub-diagnostics-list>div{padding:9px 0}
+
 #app .portal-panel .hub-roster-list{border-radius:8px}
 #app .portal-panel .hub-roster-row{padding:11px 13px}
 #app .portal-panel .hub-roster-search input{border-width:1px;background:var(--portal-surface)}
@@ -1751,6 +1755,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .hub-application-card,#app .website-table-wrap{border-width:1px;border-radius:8px}
 #app .portal-panel :is(.hub-entry,.hub-details)>summary{line-height:1.55}
 #app .portal-panel .hub-details{padding:9px 12px}
+#app .portal-panel .diagnostics-details:not([open])>summary{padding-bottom:0}
+#app .portal-panel .diagnostics-details[open]>summary{padding-bottom:10px}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings){padding:0 12px;margin:0}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings)>summary{min-height:0;padding:11px 0;line-height:20px}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings)[open]{padding-bottom:12px}
@@ -1763,9 +1769,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app:not([data-page=home]) .portal-page-title{font-size:14px;font-weight:650;letter-spacing:-.01em;margin-right:auto}
  #app:not([data-page=home]) .portal-page-title::before{content:"/";color:var(--portal-muted);margin-right:16px}
  #app:not([data-page=home]) .back-dashboard{display:block}
- #app .find-page{padding:8px}
+ #app .find-page{padding:6px;width:var(--control-height);height:var(--control-height);justify-content:center;border:2px solid transparent;border-radius:var(--control-radius)}
  #app .find-page :is(span,kbd){display:none}
- #app .find-page:hover{color:var(--portal-accent);background:transparent}
+ #app .find-page:where(:not(:disabled)):hover{color:var(--portal-accent);background:var(--portal-soft);border-color:var(--portal-accent)}
  #app .settings-nav{position:sticky;top:68px}
  #app[data-page=home] #portalWorkspace,#app[data-page=settings] #portalWorkspace{max-width:1240px}
  #app[data-page=home] #portalWorkspace{scroll-margin-top:68px}
@@ -1931,7 +1937,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #hubHome .hub-panel h2{display:flex;align-items:center;gap:10px;color:var(--portal-text);font-size:clamp(16px,1.4vw,19px);font-weight:780;line-height:1.25;letter-spacing:-.025em}
 #app .hub-panel h2 svg,.quick-grid svg{flex:none;color:var(--portal-accent)}
 #app #hubHome .hub-panel header .text-btn{background:transparent;font-size:13px;color:var(--portal-accent);border:none;text-decoration:none;padding:0;display:grid;place-items:center;width:38px;min-height:38px;border-radius:8px;margin-right:-7px}
-#app #hubHome .hub-panel header .text-btn:hover{text-decoration:underline}
+#app #hubHome .hub-panel header .text-btn:hover{text-decoration:none}
 #app #hubHome .hub-panel .hub-dashboard-row{display:flex;gap:12px;align-items:center;padding:12px 2px;min-height:50px;border-top:0;line-height:1.45}
 #app #hubHome .hub-panel .hub-dashboard-row+.hub-dashboard-row{border-top:1px solid var(--portal-line)}
 #app #hubHome .hub-dashboard-row::after{display:none}
@@ -1957,9 +1963,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #hubEvents .event-times{display:grid;gap:7px;min-width:0}
 #hubEvents .event-line{display:flex;gap:9px;align-items:center;color:var(--portal-text);font-weight:550;line-height:1.55;font-size:13px;min-width:0}
 #hubEvents .event-line svg{flex:none}
-#hubEvents .view-event,#app .primary:not(:disabled){color:white;background:var(--brand-purple);border-color:var(--brand-purple)}
+#hubEvents .view-event,#app .primary:not(:disabled){color:white;background:var(--primary-bg);border-color:var(--primary-border)}
 #hubEvents .view-event{padding:10px 17px;font-weight:700;border-radius:8px;font-size:13px}
-#hubEvents button:hover .view-event,#app .primary:not(:disabled):hover{background:#514277}
+#hubEvents button:hover .view-event,#app .primary:not(:disabled):hover{background:var(--primary-hover);border-color:var(--primary-hover)}
 #hubEvents .event-intro{grid-column:1/-1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;color:var(--portal-muted);line-height:1.55}
 #hubEvents .event-flags{grid-column:1/-1;display:flex;gap:8px}
 #hubEvents .event-flags:empty,#hubEvents .event-flags:has(>.hidden:only-child){display:none}
@@ -2015,7 +2021,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #app .header-actions{gap:2px}
 }
 #app #hubHome .hub-panel header .text-btn:is(:hover,:focus-visible){background:var(--portal-soft)}
-#app #hubHome .next-event header .text-btn:hover{background:var(--portal-surface)}
+#app #hubHome .next-event header .text-btn:is(:hover,:focus-visible){background:var(--portal-surface)}
 #app .hub-panel .hub-dashboard-row:focus-visible{outline-offset:-2px}
 #posPanel :is(.pos-pay,.pos-heading,.pos-line,#posPay) button:has(svg){display:inline-flex;align-items:center;justify-content:center;gap:8px}
 #posPanel button svg{flex:none}
@@ -2024,6 +2030,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app[data-page=pos] .pos-heading{background:#241b3b;border-radius:15px 15px 0 0;color:#fff;padding:12px 18px;margin:0;border:none;gap:14px}
 #app[data-page=pos] .pos-heading h2{letter-spacing:-.025em;font-weight:750}
 #app[data-page=pos] .pos-heading button{background:#403560;color:#fff;border:0;border-radius:9px}
+#app[data-page=pos] #posPanel .pos-heading button[data-pos="toggle-practice"]{height:42px;min-height:42px;padding-block:0}
 #app[data-page=pos] .pos-heading button:hover{background:var(--brand-purple)}
 #app[data-page=pos] .pos-heading button:focus-visible{outline-color:white}
 #app[data-page=pos] .pos-body{padding:clamp(20px,3vw,36px)}
@@ -2144,3 +2151,34 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .roster-option select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-width:0;padding-right:24px}
 .roster-option:focus-within{outline:2px solid var(--portal-accent);outline-offset:-2px}
 .roster-option:has(select[name=rosterSort] option:checked:not([value=name])),.roster-option:has(select[name=rosterParticipation] option:checked:not([value=all])){color:var(--portal-accent);border-color:currentColor}
+
+/* Unified interactive feedback, borders, and focus states across portal sections. */
+:is(.primary,.small-btn,.text-btn,.inline-button,.danger,.overdue-filter,.tab,.portal-link,.hub-view-button,.hub-event-edit-button,.hub-dashboard-row,.hub-tool-card,.find-page,.notification-button,.account-menu-button,.portal-nav-item,.settings-nav-item,.settings-link,.roster-option,.password-reveal,.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.install-promo-corner,.analytics-switch button,.fin-tabs button,.fin-source-switch>button,.pos-history button.pos-line,.pos-presets button,.pos-keys button){transition:background-color .12s ease,border-color .12s ease,color .12s ease}
+:is(input,select,textarea):disabled{opacity:.6;cursor:default}
+button.danger:where(:not(:disabled)):hover{background:var(--status-neg-bg);border-color:var(--status-neg)}
+button.overdue-filter:where(:not(:disabled)):hover{background:var(--status-neg-bg);border-color:#d9a8b1}
+:root[data-theme="dark"] button.overdue-filter:where(:not(:disabled)):hover{background:#492b37;border-color:#a35b6a}
+.tab:where(:not(:disabled,.selected)):hover{color:var(--portal-accent,#4e2b60);border-bottom-color:var(--control-edge)}
+.small-btn:where(:not(:disabled)):hover{background:var(--control-hover);border-color:var(--control-focus)}
+#app .hub-event-edit-button,#app .hub-event-actions>:is(a,details),#app :is(.hub-manage-action,.hub-edit-event),#app .hub-tools .hub-view-button,.hub-recap-description,.hub-poll-choices>.hub-check,.hub-form :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea){border-width:1px}
+.hub-form input[type=file]{border:1px solid var(--control-edge);border-radius:var(--control-radius);padding:6px 8px;background:var(--portal-surface,#fff);color:var(--portal-text,#24212a)}
+:is(.roster-option,.password-reveal,.resource-file-actions>summary,.pos-presets button,#app #posPanel .pos-segments button:not([aria-pressed=true]),.fin-tabs button:not([aria-selected=true]),#app #posPanel .fin-source-switch>button:not([aria-pressed=true])):where(:not(:disabled)):hover{background:var(--portal-soft);color:var(--portal-accent)}
+.roster-option:where(:hover){border-color:var(--control-focus)}
+#app #hubHome .schedule .day-clear .text-btn{padding:6px 8px;margin-inline-start:-8px;border-radius:var(--control-radius)}
+#app #hubHome .schedule .day-clear .text-btn:where(:not(:disabled)):hover{background:var(--portal-soft);text-decoration:none}
+#app #hubHome .dashboard-notice .text-btn:where(:not(:disabled)):hover{background:var(--control-hover);text-decoration:underline;text-underline-offset:3px}
+#app #hubHome .dashboard-notice #dashboardOverdue:where(:not(:disabled)):hover{background:var(--status-neg-bg);filter:brightness(.97)}
+#hubEvents .event-flags>span:not(.hub-event-tag,.hub-event-urgent){display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.2;background:var(--status-pos-bg);color:var(--status-pos)}
+#app .hub-panel .hub-dashboard-row.hub-org-alert-row{cursor:default}
+#app .hub-panel .hub-dashboard-row.hub-org-alert-row:hover{background:transparent}
+:is(.archive-toggle,.hub-details,.task-help,.fin-more,.bot-details,.resources-admin,.resources-history,.person-details,.home-tools,#posPanel details)>summary:hover{color:var(--portal-accent);text-decoration:underline;text-underline-offset:3px}
+.portal-mobile-nav .portal-nav-item:active{background:var(--portal-soft);color:var(--portal-accent)}
+@media(hover:hover){.portal-mobile-nav .portal-nav-item:hover{background:var(--portal-soft);color:var(--portal-accent)}}
+#app .header-actions .find-page{min-width:var(--control-height);height:var(--control-height);border:2px solid transparent;border-radius:var(--control-radius)}
+#app .header-actions .find-page:where(:not(:disabled)):hover{background:var(--portal-soft);border-color:var(--portal-accent);color:var(--portal-accent)}
+:is(.tab,.portal-nav-item,.settings-nav-item,.analytics-switch button,.fin-tabs button,.fin-source-switch>button,.find-page,#portalAllNotifications,.pos-history button.pos-line,.hub-photo-file,.hub-cal-event,.hub-item-link,.hub-roster-dashboard,.account-menu-item,#compactNav):focus-visible{outline:2px solid var(--control-focus);outline-offset:-2px}
+#app .hub-recap-actions{justify-content:flex-end}
+:root[data-theme="dark"] .pos-history button.pos-line:hover{background:var(--portal-soft)}
+@media(max-width:520px){
+ #app .header-actions .find-page{padding:6px;width:var(--control-height);justify-content:center}
+}

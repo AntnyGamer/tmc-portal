@@ -2567,7 +2567,7 @@ async function loadAccountSessions(reference=null){
  const message=$('accountSessionsMessage');
  const setBusy=busy=>setFormBusy('securitySettings',busy,'#accountSessionsList button,#signOutOtherSessions');
  setBusy(true);
- message.textContent=reference?'Signing out...':'Loading sessions.';
+ message.textContent=reference?'Signing out…':'Loading sessions…';
  let revoked=false;
  try{
   if(reference){await api('/api/account/sessions/'+encodeURIComponent(reference),{method:'DELETE'});revoked=true;}
@@ -2657,7 +2657,7 @@ for(const platform of Object.keys(botIntegrationViews))
 $('discordSyncCommands').addEventListener('click',async()=>{
  const view=botIntegrationViews.discord,active=view.active,button=$('discordSyncCommands'),message=$('discordSyncMessage');
  if(!active||!integrationCurrent('discord',active)||!active.status?.configured||button.disabled||view.sync?.version===sessionVersion)return;
- button.disabled=true;message.textContent='Syncing commands.';
+ button.disabled=true;message.textContent='Syncing commands…';
  const sync={version:sessionVersion,promise:api('/api/admin/discord/sync-commands',{method:'POST'})};view.sync=sync;
  try{
   const result=await sync.promise;
@@ -2685,7 +2685,7 @@ function renderBotCommands(platform,commands){
 function botCommandCurrent(platform,view,version){return version===sessionVersion&&botCommandViews[platform].view===view&&state.admin&&authenticated()&&!$(platform+'AdminPanel').hidden;}
 async function openBotCommandSettings(platform){
  const settings=botCommandViews[platform],version=sessionVersion,view={};settings.view=view;
- const list=$(platform+'CommandList'),status=$(platform+'CommandStatus');list.replaceChildren();status.textContent='Loading commands.';
+ const list=$(platform+'CommandList'),status=$(platform+'CommandStatus');list.replaceChildren();status.textContent='Loading commands…';
  try{
   if(settings.pending)await settings.pending;
   if(!botCommandCurrent(platform,view,version))return;
@@ -2699,7 +2699,7 @@ for(const platform of ['discord','whatsapp'])$(platform+'CommandList').addEventL
  if(!input.dataset.command||settings.pending||!botCommandCurrent(platform,view,version))return;
  const name=input.dataset.command,enabled=input.checked,focused=document.activeElement===input;
  setControlsDisabled(list.querySelectorAll('input'),true);
- status.textContent='Saving.';
+ status.textContent='Saving…';
  try{
   const request=apiJson('/api/admin/'+platform+'/commands','PATCH',{name,enabled});
   settings.pending=request.then(()=>{},()=>{});
@@ -2768,7 +2768,7 @@ $('reportExportForm').addEventListener('submit',async event=>{
   if(from)query.set('from',from);
   if(to)query.set('to',to);
  }
- message.textContent='Preparing report.';
+ message.textContent='Preparing report…';
  await runAction(setReportExportBusy,text=>{message.textContent=text;},async version=>{
   const blob=await api('/api/admin/reports.csv?'+query.toString(),{csv:true,headers:{Accept:'text/csv'}});
   if(version!==sessionVersion||!canDo('reports'))return;
@@ -2844,7 +2844,7 @@ async function openDiscordAdmin(){
  const button=$('discordAdminButton'),status=$('discordAdminStatus'),version=sessionVersion;
  if(!authenticated()||!state.admin||button.disabled)return;
  button.disabled=true;$('discordAdmin').hidden=true;
- status.textContent='Loading.';
+ status.textContent='Loading…';
  try{
   if(discordAdminSavePending)await discordAdminSavePending;
   if(version!==sessionVersion||!state.admin||$('discordAdminPanel').hidden)return;
@@ -2986,7 +2986,7 @@ async function whatsappSettings(action='GET',provider='whatsapp'){
  renderWhatsappProviders();
  const current=()=>version===sessionVersion&&view.request===request&&authenticated();
  setControlsDisabled(whatsappControlNames.map(el),true);
- if(view.available)el('Message').textContent=action==='confirm'?'Confirming link.':action==='DELETE'?'Disconnecting.':'Checking WhatsApp.';
+ if(view.available)el('Message').textContent=action==='confirm'?'Confirming link…':action==='DELETE'?'Disconnecting…':'Checking WhatsApp…';
  try{
   const path='/api/account/'+provider;
   let result;
@@ -3045,7 +3045,7 @@ function syncBaileysControls(view){
 function renderBaileysStatus(view,result){
  view.result=result;
  const available=result.available===true,enabled=result.enabled===true,connected=result.connected===true,hasSession=Boolean(result.hasSession??result.paired??result.account);
- const status={disabled:'Disabled. No messages are sent.',connecting:'Connecting.',pairing:'Waiting for the pairing code to be entered in WhatsApp.',connected:'Connected.',reconnecting:'Reconnecting.',needs_pairing:'Pairing is required.',unavailable:'Linked-device integration is unavailable.'};
+ const status={disabled:'Disabled. No messages are sent.',connecting:'Connecting…',pairing:'Waiting for the pairing code to be entered in WhatsApp.',connected:'Connected.',reconnecting:'Reconnecting…',needs_pairing:'Pairing is required.',unavailable:'Linked-device integration is unavailable.'};
  $('baileysAdminStatus').textContent=!available?'Linked-device support is unavailable.':status[result.status]||'Connection status unknown.';
  const account=String(result.account||''),phone=/^([1-9]\d{7,14})@s\.whatsapp\.net$/.exec(account),label=phone?'+'+phone[1]:account.includes('@')?'':account;
  $('baileysAdminAccount').textContent=label||result.accountName?'Account: '+[result.accountName,label].filter(Boolean).join(' · '):'';
@@ -3087,8 +3087,8 @@ async function requestBaileysAdmin(action='GET',value){
  clearTimeout(baileysPoll);baileysPoll=null;
  view.busy=true;syncBaileysControls(view);
  const status=$('baileysAdminStatus'),message=$('baileysGroupsMessage');
- if(action==='groups')message.textContent='Saving groups.';
- else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading.':action==='connect'?'Connecting.':action==='disable'?'Disabling.':'Revoking link.';
+ if(action==='groups')message.textContent='Saving groups…';
+ else if(action!=='poll')status.textContent=action==='GET'||action==='refresh'?'Loading…':action==='connect'?'Connecting…':action==='disable'?'Disabling…':'Revoking link…';
  try{
   if(baileysAdminPending?.version===view.version)await baileysAdminPending.promise.catch(()=>{});
   if(!currentBaileysView(view))return;
@@ -3226,7 +3226,7 @@ $('changePasswordForm').addEventListener('submit',async event=>{
  await runAction(
   busy=>{
    button.disabled=opener.disabled=busy;
-   button.textContent=busy?'Changing password...':'Change password';
+   button.textContent=busy?'Changing password…':'Change password';
    setChangePasswordDisabled(busy);
    if(busy)message.textContent='';
   },
