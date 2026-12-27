@@ -206,12 +206,14 @@
  const items=()=>Object.entries(cart.counts).filter(([,qty])=>qty).map(([i,quantity])=>({index:Number(i),quantity}));
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode: No real payment</p>';
- function register(){
+ function register(preservePayment=false){
   const manage=registerTools()+(fund&&!info.preview?button('toggle-practice','Practice: '+(practiceMode?'On':'Off'),'small-btn','aria-pressed="'+practiceMode+'"'):'');
   if(!fund){
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
   }
+  const paymentOptions=preservePayment?panel.querySelector('.pos-pay'):null;
+  paymentOptions?.remove();
   const donation=cart.kind==='donation',contactLabel=donation?'Donor':'Customer';
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
@@ -233,7 +235,8 @@
      ${fund.methods.length?'':'<p>No payment methods enabled. Ask a manager to update settings.</p>'}
      ${button('recent','Recent payments')}
     </div>
-   </div>`,manage);
+   </div>`,manage,preservePayment);
+  if(paymentOptions)panel.querySelector('.pos-pay')?.replaceWith(paymentOptions);
   updateTotal();
  }
  function updateTotal(){
@@ -1037,7 +1040,7 @@
     case 'purchase':case 'donation':
      if(cart.kind===action)return;
      if(action==='donation'&&items().length&&!window.confirm('Remove the products to record a donation?'))return;
-     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
+     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register(true);
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
     case 'toggle-practice':{
