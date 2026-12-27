@@ -502,13 +502,13 @@
   if(!reviews.length)return '';
   const count=reviews.reduce((total,r)=>total+(r.unavailable?1:r.report?.count||0),0);
   const entries=reviews.map(({source,checked_at,unavailable,report})=>{
-   const stamp=checked_at?' · '+dateTimeString(checked_at):'';
+   const stamp=checked_at?': '+dateTimeString(checked_at):'';
    if(unavailable)return '<section class="fin-summary-source"><h4>'+e(source)+'</h4><p>Unavailable. '+(report?.configError?e(report.configError):'Check connection and headers.')+'</p></section>';
    const saved=summarySelections.get(source)||{};
    const {years,year,periods}=periodOptions(report.periods||{},saved.year);
    const activePeriod=periods.includes(saved.period)?saved.period:(periods[0]||'');
    if(year||activePeriod)summarySelections.set(source,{year,period:activePeriod});
-   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through FY ending '+e(item.end)+' · '+money(item.gross)+
+   const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through FY ending '+e(item.end)+': '+money(item.gross)+
     (item.excess?'. Check NJ registration now (est. '+e(item.excess)+').':'. Approaching $10,000 threshold.')+'</p>').join('');
    const issues=report.issues.map(note=>'<li>'+e(note)+'</li>').join('');
    const picker=periods.length
@@ -524,7 +524,7 @@
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
     picker+'</section>';
   });
-  return '<details class="fin-summaries"><summary>Monthly & annual summaries'+(count?' · '+count+' to check':'')+'</summary>'+
+  return '<details class="fin-summaries"><summary>Monthly & annual summaries'+(count?': '+count+' to check':'')+'</summary>'+
    '<div class="pos-stack">'+entries.join('')+'</div></details>';
  }
  function bankRowHtml(t){
@@ -550,8 +550,8 @@
    ?`<section class="fin-callout"><h3>Choose TMC’s bank account</h3><p>Fulton Bank returned ${b.accounts.length} checking accounts. Select which account(s) belong to The Moral Coalition before showing balances or transactions.</p>${accountChooser(b.accounts,b.pinnedAccount)}</section>`:'';
   const bankCard=b.includedCount
    ?`<div class="fin-cards">
-     <div class="fin-card fin-card-primary"><small>Bank balance (available)</small><strong>${b.totalAvailable===null?'—':money(b.totalAvailable)}</strong><small>${b.totalCurrent!==null?'Current '+money(b.totalCurrent):''}${b.lastSyncedAt?' · Updated '+e(dateTimeString(b.lastSyncedAt)):''}</small></div>
-     <div class="fin-card"><small>Bank money in (30 days)</small><strong class="fin-in">${money(b.summary.income)}</strong><small>Posted deposits${b.summary.transfers?' · excl. '+b.summary.transfers+' transfer'+(b.summary.transfers===1?'':'s'):''}</small></div>
+     <div class="fin-card fin-card-primary"><small>Bank balance (available)</small><strong>${b.totalAvailable===null?'—':money(b.totalAvailable)}</strong><small>${b.totalCurrent!==null?'Current '+money(b.totalCurrent):''}${b.lastSyncedAt?' · Updated: '+e(dateTimeString(b.lastSyncedAt)):''}</small></div>
+     <div class="fin-card"><small>Bank money in (30 days)</small><strong class="fin-in">${money(b.summary.income)}</strong><small>Posted deposits${b.summary.transfers?' excludes '+b.summary.transfers+' transfer'+(b.summary.transfers===1?'':'s'):''}</small></div>
      <div class="fin-card"><small>Bank money out (30 days)</small><strong class="fin-out">${money(b.summary.expenses)}</strong><small>Posted expenses & fees</small></div>
     </div>`
    :b.configured?'':`<div class="fin-card"><small>Bank balance</small><strong>Not connected</strong><small>Connect Fulton Bank (Plaid) to view live balances and expenses.</small></div>`;
@@ -881,7 +881,7 @@
   layout('Payment details',`<div class="pos-stack pos-narrow">
    <pre>${e(receiptText(row))}</pre>
    ${row.contactDetails?`<details><summary>${row.kind==='donation'?'Donor':'Customer'} details</summary>${[['Name',[row.contactDetails.first,row.contactDetails.last].filter(Boolean).join(' ')],['Email',row.contactDetails.email],['Phone',row.contactDetails.phone],['Contact permission',row.contactDetails.contact?'Yes':'No']].filter(([,value])=>value).map(([label,value])=>`<div>${label}: ${e(value)}</div>`).join('')}</details>`:''}
-   ${row.restriction?'<p>Donor restriction · '+e(row.restriction)+'</p>':''}
+   ${row.restriction?'<p>Donor restriction: '+e(row.restriction)+'</p>':''}
    <p>Operator: ${e(row.operator)}<br>Fee: ${row.fee==null?'Pending':money(row.fee)}<br>
     ${row.payment_ref?'Reference: '+e(row.payment_ref)+'<br>':''}
     Processor ID: ${e(row.reference||'None')}${row.refundId?'<br>Refund: '+e(row.refundId):''}</p>

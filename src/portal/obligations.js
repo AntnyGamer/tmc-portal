@@ -42,22 +42,22 @@ function calendar(today,alerts=[]){
  }
  for(const end of fiscalPeriods(currentYear)){
   const period='period ending '+end;
-  add('990:'+end,'Treasurer',irsDeadline(end),'IRS annual return or notice · '+period,
+  add('990:'+end,'Treasurer',irsDeadline(end),'IRS annual return or notice: '+period,
    'Verify receipts, assets, applicable Form 990 series or 990-N, current IRS relief and extensions. File separately and retain acceptance before confirming.');
-  add('accounts:'+end,'Treasurer',addMonths(end,1,31),'Board financial summary · '+period,
+  add('accounts:'+end,'Treasurer',addMonths(end,1,31),'Board financial summary: '+period,
    'Internal target. Reconcile accounts, donor restrictions and supporting records. Present the annual summary to the Board and retain the record.');
   const signal=alerts.find(item=>item.end===end);
-  if(signal?.excess)add('threshold:'+end,'Treasurer',signal.excess,'Check NJ registration deadline · '+period,
+  if(signal?.excess)add('threshold:'+end,'Treasurer',signal.excess,'Check NJ registration deadline: '+period,
    'Register gifts alone exceeded $10,000 before fees. Check all qualifying nationwide contributions, including noncash gifts, and actual crossing date now. If relying on the small-charity exemption, verify registration within 30 days of crossing. The date shown is an estimate from the register only.');
-  add('charities:'+end,'Treasurer',signal?.near||end,'NJ charitable registration review · '+period,
+  add('charities:'+end,'Treasurer',signal?.near||end,'NJ charitable registration review: '+period,
    'Check before soliciting or hiring fundraisers. Verify exemptions, compensation and nationwide gross contributions including noncash gifts. Check the $10,000 threshold and any NJ renewal deadline. Retain the determination and schedule any required filing separately.');
  }
  for(let year=2027;year<=currentYear;year++){
-  add('nj:'+year,'Secretary',year+'-11-30','NJ annual report · '+year,
+  add('nj:'+year,'Secretary',year+'-11-30','NJ annual report: '+year,
    'November incorporation. Confirm the current deadline with NJ Treasury. Verify officers, trustees, registered office and agent. File separately and retain the certificate.');
-  add('board:'+year,'Secretary',year+'-11-01','Annual Board meeting and records · '+year,
+  add('board:'+year,'Secretary',year+'-11-01','Annual Board meeting and records: '+year,
    'Internal target. Arrange the meeting and director elections, collect annual conflict disclosures and retain minutes, written consents, notices and voting rosters. Retain signed records.');
-  add('election:'+year,'Secretary',year+'-11-28','Annual officer elections · '+year,
+  add('election:'+year,'Secretary',year+'-11-28','Annual officer elections: '+year,
    'First election by November 28, 2027. Verify later meeting dates. Publish rules before notice. Set record date and send lawful written notice 10–60 days before the meeting, including fallback voters. Check quorum, certify and retain results. Portal alerts alone do not establish notice.');
  }
  add('sam:2027','Secretary','2027-12-23','Review SAM.gov renewal',

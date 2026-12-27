@@ -207,7 +207,7 @@ async function overview(db,user){
    FROM tasks t JOIN people p ON p.id=t.person_id WHERE ${incomplete}`);
   const counts=[stats.overdue&&stats.overdue+' overdue',stats.help&&stats.help+' need help',
    stats.unavailable&&stats.unavailable+' without an active owner',stats.missed&&stats.missed+' with missed goals'].filter(Boolean);
-  if(counts.length)result.push({message:'Assignments · '+counts.join(' · ')});
+  if(counts.length)result.push({message:'Assignments: '+counts.join(' · ')});
   const {rows:vacant}=await db.query(`SELECT DISTINCT audience FROM website_automation_rule r
    WHERE action='task' AND enabled_at IS NOT NULL AND audience NOT IN ('admins','member')
     AND NOT EXISTS(SELECT 1 FROM people p WHERE ${activeAccountSql('p')} AND p.portal_type='leadership' AND r.audience=ANY(p.roles))`);
@@ -215,7 +215,7 @@ async function overview(db,user){
   if(stats.compliance)for(const item of await obligations(db,stats.today)){
    if(item.problem){result.push({message:item.problem});continue;}
    if(!item.holder&&(!item.existing||item.managed&&item.status==='current'&&!item.deleted_at))
-    result.push({message:item.title+' · '+item.role+' needed'});
+    result.push({message:item.title+': '+item.role+' needed'});
   }
  }
  if(canManage(user,'events')){
