@@ -97,7 +97,6 @@ const openApiSpec=Object.freeze({
 });
 
 const STATS_CACHE_TTL=60_000;
-const STATS_CACHE_STALE=30_000;
 
 function registerPublicApi(app,{getPool,initDb,fetcher=fetch,clock=()=>new Date()}){
  let statsCache=null,statsCacheUntil=0,statsRefresh=null;
@@ -139,10 +138,6 @@ function registerPublicApi(app,{getPool,initDb,fetcher=fetch,clock=()=>new Date(
   res.set('Cache-Control','public, max-age=60, stale-while-revalidate=30');
   const now=Date.now();
   if(statsCache&&now<statsCacheUntil)return res.json(statsCache);
-  if(statsCache&&now<statsCacheUntil+STATS_CACHE_STALE){
-   if(!statsRefresh)refreshStats().catch(error=>console.error('Public statistics refresh failed:',error.code||error.name));
-   return res.json(statsCache);
-  }
   res.json(await refreshStats());
  });
 }
