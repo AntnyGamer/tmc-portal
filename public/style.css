@@ -1903,6 +1903,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app[data-page=pos] #posPanel .pos-keys button:nth-child(10){font-size:15px}
 #app[data-page=pos] #posPanel .pos-keys button:is(:hover,:active),#app #posPanel .pos-segments [aria-pressed=true]{color:var(--portal-accent);background:var(--portal-soft);border-color:var(--portal-accent)}
 #app[data-page=pos] #posPanel .primary{font-size:17px;min-height:54px}
+#app[data-page=pos] #posPanel .pos-pay>.primary:where(:not(:disabled)):is(:hover,:active){background:var(--brand-purple);border-color:var(--brand-purple)}
 .pos-pay button:only-child{grid-column:1/-1}
 .pos-stats{grid-template-columns:repeat(4,minmax(0,1fr));padding:12px 0;font-variant-numeric:tabular-nums}
 .pos-stats strong{font-size:19px}
