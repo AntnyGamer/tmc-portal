@@ -1087,6 +1087,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #portalNotificationAnchor .notifications-body{max-height:min(420px,max(120px,calc(100dvh - 190px)));overflow:auto;overscroll-behavior:contain}
 #notificationsPanel :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
 #notificationsPanel article.notification-item{padding:0}
+#notificationsPanel button.notification-item{border:0}
 #notificationsPanel .hub-notice{padding:var(--notice-padding,12px 16px);line-height:1.5;gap:4px;border-radius:0;overflow-wrap:anywhere}
 #notificationsPanel .notification-item{border-bottom:1px solid var(--portal-line)}
 #notificationsPanel .notifications-list>.notification-item:last-child{border-bottom:0}
@@ -1938,6 +1939,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  padding:var(--section-pad);min-width:0
 }
 #app #hubHome .hub-panel{padding:0 var(--section-pad) 10px}
+#app #hubHome .hub-org-alerts{padding-bottom:0}
 #app #hubHome .hub-panel header{display:flex;min-height:58px;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--portal-line);padding:8px 0}
 #app #hubHome .hub-panel h2{display:flex;align-items:center;gap:10px;color:var(--portal-text);font-size:clamp(16px,1.4vw,19px);font-weight:780;line-height:1.25;letter-spacing:-.025em}
 #app .hub-panel h2 svg,.quick-grid svg{flex:none;color:var(--portal-accent)}
