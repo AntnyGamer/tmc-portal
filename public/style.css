@@ -1354,7 +1354,9 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .admin-member-dashboard #adminMemberBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;align-items:start}
 .admin-member-dashboard #adminMemberBody>.admin-member-details{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin:8px 0}
 .admin-member-dashboard #adminMemberBody>section{min-width:0;margin:0}
-.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]{border-top:1px solid var(--surface-edge);padding-top:8px}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]{position:relative;margin-top:22px;padding-top:0;border-top:0}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]::before{content:"";position:absolute;top:-11px;inset-inline:0;height:1px;background:var(--surface-edge)}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]>h3{margin:0 0 8px}
 .admin-member-dashboard .admin-assignment-list{max-height:230px;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
 .admin-member-dashboard .admin-contribution-list{max-height:180px;overflow:auto;overscroll-behavior:contain}
 .admin-member-dashboard .admin-member-actions{position:sticky;bottom:-22px;background:var(--portal-surface,#fff);padding:10px 0 0}
