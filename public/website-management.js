@@ -1147,7 +1147,7 @@ function exportAnalyticsCsv(data){
   if(tracking){push('Open rate',isNum(current.opened)&&current.delivered>0?(current.opened/current.delivered*100).toFixed(2)+'%':'');push('Click rate',isNum(current.clicked)&&current.delivered>0?(current.clicked/current.delivered*100).toFixed(2)+'%':'');}
   lines.push('');
   push('Newsletter campaigns','Status','Scheduled','Recipients','Accepted','Delivered','Bounced','Failed','Skipped','Needs review',...(tracking?['Opened','Clicked']:[]));
-  for(const item of current.campaigns)push(item.subject,item.status,item.scheduled_at,item.recipients??'',item.accepted??'',item.delivered??'',item.bounced??'',item.failed??'',item.skipped??'',item.attention??'',...(tracking?[item.opened??'',item.clicked??'']:[]));
+  for(const item of current.campaigns)push(item.subject,item.status?item.status.charAt(0).toUpperCase()+item.status.slice(1):'—',item.scheduled_at,item.recipients??'',item.accepted??'',item.delivered??'',item.bounced??'',item.failed??'',item.skipped??'',item.attention??'',...(tracking?[item.opened??'',item.clicked??'']:[]));
   lines.push('');
  }
  if(data.newsletterCampaigns&&!data.newsletterCampaigns.available)push('Newsletter analytics unavailable',data.newsletterCampaigns.reason||'');
@@ -1222,7 +1222,7 @@ function newsletterAnalyticsPanel(report){
  section.append(el('p',{className:'analytics-note'},rates.join(' · ')));
  if(current.campaigns.length){
   const {scroll,body}=createDataTable([['Campaign',false],['Status',false],['Scheduled',false],['Recipients',true],['Accepted',true],['Delivered',true],['Bounced',true],['Failed',true],['Skipped',true],['Needs review',true],...(report.tracking?[['Opened',true],['Clicked',true]]:[])],'Newsletter campaigns');
-  for(const item of current.campaigns)row(body,[item.subject,item.status,date(item.scheduled_at),fmtInt(item.recipients),fmtInt(item.accepted),fmtInt(item.delivered),fmtInt(item.bounced),fmtInt(item.failed),fmtInt(item.skipped),fmtInt(item.attention),...(report.tracking?[fmtInt(item.opened),fmtInt(item.clicked)]:[])]);
+  for(const item of current.campaigns)row(body,[item.subject,item.status?item.status.charAt(0).toUpperCase()+item.status.slice(1):'—',date(item.scheduled_at),fmtInt(item.recipients),fmtInt(item.accepted),fmtInt(item.delivered),fmtInt(item.bounced),fmtInt(item.failed),fmtInt(item.skipped),fmtInt(item.attention),...(report.tracking?[fmtInt(item.opened),fmtInt(item.clicked)]:[])]);
   section.append(scroll);
  }else section.append(emptyState('No campaigns were sent during this period.'));
  return section;

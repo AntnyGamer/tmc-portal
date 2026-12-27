@@ -207,7 +207,7 @@
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode: No real payment</p>';
  function register(){
-  const manage=registerTools()+(info.preview?'':button('toggle-practice','Practice: '+(practiceMode?'On':'Off'),'small-btn','aria-pressed="'+practiceMode+'"'));
+  const manage=registerTools()+(fund&&!info.preview?button('toggle-practice','Practice: '+(practiceMode?'On':'Off'),'small-btn','aria-pressed="'+practiceMode+'"'):'');
   if(!fund){
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
@@ -1006,7 +1006,7 @@
   if(!control||control.disabled)return;
   const {pos:action,index,amount,id,method}=control.dataset;
   if(action==='sync-plaid'){void syncBank();return;}
-  if(action==='exit'){navigatePortal('home');return;}
+  if(action==='exit'){if(history.length>1&&document.referrer&&new URL(document.referrer).origin===location.origin)history.back();else navigatePortal('home');return;}
   if(action==='manage'||action==='register'){if(!busy)open(action==='manage'?'financials':'pos');return;}
   if(action==='reload'){open(page==='pos'?'pos':tab==='fundraisers'?'fundraisers':'financials');return;}
   run(async()=>{
@@ -1017,7 +1017,7 @@
     case 'goto-tx':tab='transactions';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'goto-reg-tx':tab='transactions';filters.source='register';filters.fundraiser='';filters.page=0;return renderWorkspace();
     case 'fund-tx':tab='transactions';filters.source=fin.bank.includedCount&&!fin.status.preview?'bank':'register';filters.fundraiser=id;filters.from=filters.to=filters.kind='';filters.page=0;return renderWorkspace();
-    case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace();
+    case 'tx-source':filters.source=control.dataset.source;filters.kind='';filters.page=0;return renderWorkspace(true);
     case 'recent':return recent();
     case 'recent-receipt':{const row=await get('sales/'+id);if(current!==epoch)return;sale=row;layout('Receipt',`<div class="pos-stack pos-narrow"><pre>${e(receiptText(row))}</pre>${button('receipt','Share or save receipt')}${button('recent','Back to recent payments')}</div>`);return;}
     case 'new':return fresh();
@@ -1030,7 +1030,15 @@
      cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
-    case 'toggle-practice':practiceMode=!practiceMode;return register();
+    case 'toggle-practice':{
+     practiceMode=!practiceMode;
+     control.textContent='Practice: '+(practiceMode?'On':'Off');
+     control.setAttribute('aria-pressed',String(practiceMode));
+     const body=panel.querySelector('.pos-body'),label=body?.querySelector('.pos-test');
+     if(practiceMode&&!label)body?.insertAdjacentHTML('afterbegin',sandboxLabel);
+     else if(!practiceMode)label?.remove();
+     return updateTotal();
+    }
     case 'card-flow':cart.cardFlow=control.dataset.flow;return submitPayment();
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();

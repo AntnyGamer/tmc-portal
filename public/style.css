@@ -522,8 +522,10 @@ input[type=search]:placeholder-shown+.search-clear{display:none}
  .hub-cal-event::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
 }
 .hub-highlight {outline:2px solid #86509d;outline-offset:-2px;border-radius:8px}
+.task.hub-highlight{padding-right:12px}
 .hub-code {display:block;margin:8px 0;font-size:clamp(25px,5vw,32px);font-weight:700;line-height:1.3;letter-spacing:.07em;overflow-wrap:anywhere;font-family:monospace}
 .hub-qr-tools {display:grid;justify-items:center;gap:12px}
+.hub-dialog .hub-invite{margin-top:0;padding-top:0}
 .hub-invite-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:16px;margin-top:14px;align-items:stretch}
 .hub-invite-methods,.hub-invite-qr{display:grid;min-width:0;border:1px solid var(--portal-line);border-radius:12px;padding:16px;background:var(--portal-bg)}
 .hub-invite-methods{align-content:start;gap:16px}
@@ -1086,6 +1088,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #portalNotificationAnchor .notifications-body{max-height:min(420px,max(120px,calc(100dvh - 190px)));overflow:auto;overscroll-behavior:contain}
 #notificationsPanel :is(.notifications-list,.hub-extra-notices){max-height:none;overflow:visible}
 #notificationsPanel article.notification-item{padding:0}
+#notificationsPanel button.notification-item{border:0}
 #notificationsPanel .hub-notice{padding:var(--notice-padding,12px 16px);line-height:1.5;gap:4px;border-radius:0;overflow-wrap:anywhere}
 #notificationsPanel .notification-item{border-bottom:1px solid var(--portal-line)}
 #notificationsPanel .notifications-list>.notification-item:last-child{border-bottom:0}
@@ -1557,6 +1560,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-nav-item:focus-visible{outline:2px solid var(--portal-accent);outline-offset:-2px}
 .settings-content{min-width:0;padding:3px 0 5px}
 .settings-section{display:grid;gap:16px;min-width:0}
+#discordSettings{row-gap:12px}
 .settings-section-heading{display:grid;gap:4px}
 .settings-heading-actions{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .settings-heading-actions>div{min-width:0}
@@ -1627,11 +1631,13 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .bot-details[open]>summary{margin-bottom:12px}
 .bot-command-settings .settings-heading-actions{align-items:center;flex-wrap:wrap}
 .bot-command-settings{display:grid;gap:8px;border-top:1px solid var(--portal-line);padding-top:14px}
+.bot-command-settings .bot-details[open]{display:grid;gap:10px}
+.bot-command-settings .bot-details[open]>summary{margin-bottom:0}
 .bot-command-settings h4,.settings-reply-errors h4{font-size:15px;font-weight:700;margin:0}
 .bot-command-settings p{font-size:13px;margin:0;line-height:1.4}
 .bot-command-settings p:empty{display:none}
-.bot-command-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px}
-.bot-command-option{display:flex;align-items:flex-start;gap:8px;min-height:32px;padding:3px 0;min-width:0;cursor:pointer}
+.bot-command-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+.bot-command-option{display:flex;align-items:flex-start;gap:8px;min-height:36px;padding:5px 0;min-width:0;cursor:pointer}
 .bot-command-option input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;min-height:0;padding:0;margin:1px 0 0;flex:none;accent-color:var(--portal-accent)}
 .bot-command-option span{font-size:13px;font-weight:650;min-width:0;overflow-wrap:anywhere}
 .bot-command-option small{display:block;font-size:12px;font-weight:400;color:var(--portal-muted);line-height:1.3}
@@ -1644,7 +1650,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
 .settings-provider h4{font-size:16px;margin:0 0 3px;font-weight:700;line-height:1.3}
 .settings-provider p{margin:0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 .discord-admin{gap:16px}
-.discord-admin fieldset{display:grid;gap:10px;min-width:0;border:0;border-top:1px solid var(--portal-line);margin:0;padding:10px 0 0}
+.discord-admin fieldset{display:grid;gap:12px;min-width:0;border:0;border-top:1px solid var(--portal-line);margin:0;padding:12px 14px 14px}
 .discord-admin legend{font-size:15px;font-weight:700;padding:0 10px 0 0;color:var(--portal-text)}
 .discord-admin .settings-check{display:flex;align-items:center;gap:9px;cursor:pointer;min-height:26px}
 .discord-admin .settings-check input[type=checkbox]{appearance:auto;width:18px;height:18px;flex:none;min-width:18px;min-height:0;padding:0;margin:0;accent-color:var(--portal-accent)}
@@ -1662,6 +1668,7 @@ dialog button.close{min-height:var(--control-height);min-width:var(--control-hei
  .settings-field-grid{grid-template-columns:1fr;gap:10px}
  .settings-section-heading h3{font-size:19px}
  .settings-section{gap:10px}
+ #discordSettings{row-gap:10px}
  #settingsDialog :is(.primary,.small-btn){min-height:42px}
  .settings-provider{padding:12px}
  .settings-provider-name{flex-basis:100%}
@@ -1715,6 +1722,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .settings-provider,#app .settings-links,#app .settings-fields fieldset{border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface)}
 #app .bot-command-settings .bot-details>summary{padding:10px 0;cursor:pointer;color:var(--portal-accent);font-size:14px;font-weight:650}
 #app .portal-panel .hub-entry:not(.hub-highlight){border:0;border-bottom:1px solid var(--portal-line);border-radius:0;margin:0;padding:16px 0;background:transparent}
+#app .portal-panel.hub-dialog .hub-invite{margin-top:0;padding-top:0}
 #app .portal-panel :is(.hub-form,.hub-details){border-width:1px;border-radius:8px}
 #app :is(.task-scope,.tabs){margin-bottom:12px}
 #app .task-scope{gap:0;flex-wrap:nowrap}
@@ -1933,6 +1941,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  padding:var(--section-pad);min-width:0
 }
 #app #hubHome .hub-panel{padding:0 var(--section-pad) 10px}
+#app #hubHome .hub-org-alerts{padding-bottom:0}
 #app #hubHome .hub-panel header{display:flex;min-height:58px;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--portal-line);padding:8px 0}
 #app #hubHome .hub-panel h2{display:flex;align-items:center;gap:10px;color:var(--portal-text);font-size:clamp(16px,1.4vw,19px);font-weight:780;line-height:1.25;letter-spacing:-.025em}
 #app .hub-panel h2 svg,.quick-grid svg{flex:none;color:var(--portal-accent)}
@@ -2067,9 +2076,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .fin-in{color:var(--status-pos)}
 .fin-out{color:var(--portal-text)}
 .fin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.fin-source-switch{grid-template-columns:repeat(2,minmax(0,1fr));padding:3px;gap:3px;background:var(--portal-bg);border:1px solid var(--portal-line);border-radius:9px}
-#app #posPanel .fin-source-switch>button{display:flex;align-items:center;justify-content:center;justify-self:stretch;align-self:stretch;width:100%;min-width:0;margin:0;border:0;background:transparent;border-radius:6px;color:var(--portal-muted);min-height:36px;font-size:13px;font-weight:600;padding:7px 8px;text-align:center}
-#app #posPanel .fin-source-switch>button[aria-pressed=true]{background:var(--portal-soft);color:var(--portal-accent);box-shadow:0 1px 2px #00000014}
+.fin-source-switch{display:flex;gap:0;padding:3px;background:var(--portal-bg);border:1px solid var(--portal-line);border-radius:9px;overflow:hidden}
+#app #posPanel .fin-source-switch>button{display:flex;flex:0 0 50%;align-items:center;justify-content:center;width:50%;max-width:50%;min-width:0;box-sizing:border-box;margin:0;border:0;background:transparent;border-radius:6px;color:var(--portal-muted);min-height:36px;font-size:13px;font-weight:600;padding:7px 8px;text-align:center}
+#app #posPanel .fin-source-switch>button[aria-pressed=true]{background:var(--portal-soft);color:var(--portal-accent);box-shadow:none;position:relative}
 .fin-toolbar-btns{display:flex;gap:8px;align-items:center}
 .fin-tx-row{align-items:center}
 .fin-tx-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
@@ -2080,9 +2089,10 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .fin-state-ignored{background:var(--portal-bg);color:var(--portal-muted)}
 .fin-review-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .fin-review-row>:is(select,input){flex:1 1 140px;min-height:40px}
-.fin-fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.fin-fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
 .fin-fund-card{gap:10px}
-.fin-fund-stats{margin:0!important;padding:12px!important}
+.fin-fund-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:0!important;padding:12px!important}
+#posPanel .fin-fund-stats strong{font-size:21px;white-space:nowrap}
 #posPanel .fin-fund-stats>div:last-child strong{color:var(--portal-text)}
 #posPanel .fin-fund-stats>div:nth-child(3) strong{color:var(--portal-accent)}
 .fin-more{border:1px solid var(--portal-line)!important;border-radius:13px;background:var(--portal-surface);padding:0 var(--section-pad)!important}
@@ -2138,6 +2148,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
  #posPanel .pos-history .sale-state{margin-top:0}
  #app #hubHome .volunteer-panel .hub-dashboard-row{display:grid;gap:4px}
 }
+@media(max-width:480px){.fin-fund-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:380px){
  #app[data-page=pos] #posPanel .pos-pay button{font-size:14px;gap:5px}
  #app[data-page=pos] #posPanel .pos-body{padding-inline:12px}
