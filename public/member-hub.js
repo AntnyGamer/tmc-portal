@@ -1681,6 +1681,12 @@
   // Portal alerts and member activity arrive from separate endpoints. Merge
   // their rendered rows so the notification center is chronological as one list.
   const list=$('notificationsList');
+  // Remove the previous hub rows first; the regular notification renderer may
+  // reuse its DOM when its own data has not changed.
+  for(const item of list.querySelectorAll(':scope > .notification-item')){
+   const action=item.querySelector('[data-hub]');
+   if(action&&action.dataset.hub!=='notice')item.remove();
+  }
   const rows=[...list.children,...extraNotices.children].filter(item=>item.matches('.notification-item'));
   if(rows.length){
    rows.sort((a,b)=>Date.parse(b.querySelector('time')?.dateTime||'')-Date.parse(a.querySelector('time')?.dateTime||''));
