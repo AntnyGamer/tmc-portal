@@ -519,6 +519,8 @@
      <div data-summary-body="${e(source)}">${summaryTotalsHtml(report.periods[activePeriod])}</div>`
     :'<small>No periods recorded yet.</small>';
    return '<section class="fin-summary-source"><div class="fin-summary-head"><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small></div>'+
+    (report.fundraising?'<p>Current '+money(report.fundraising.money_added)+' · Xpress '+money(report.fundraising.money_from_og_account)+'</p>':'')+
+    (source!=='Register'?'<small>'+report.linked+' register links'+(report.manual?' · '+report.manual+' manual gifts excluded':'')+'</small>':'')+
     thresholds+
     (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
@@ -545,6 +547,12 @@
  function renderOverview(){
   const b=fin.bank,r=fin.register,st=fin.status;
   const reviewCount=fin.review.totalCount;
+  const ledger=fin.reviews?.find(row=>row.source==='Current ledger');
+  const raised=ledger?.report?.fundraising;
+  const checks=(fin.reviews||[]).reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
+  const ledgerStatus=!st.ledgerConfigured?'Ledger not connected':!ledger?'Awaiting ledger sync':
+   ledger.unavailable?'Ledger unavailable':Date.now()-Date.parse(ledger.checked_at)>45*60_000?'Ledger out of date':
+   raised?'Verified proceeds · '+money(raised.total_raised):'Fundraising total unavailable';
   const syncFailed=r.donationSync?.failed||0,syncPending=r.donationSync?.pending||0;
   const acctPrompt=b.needsAccountSelection
    ?`<section class="fin-callout"><h3>Choose TMC’s bank account</h3><p>Fulton Bank returned ${b.accounts.length} checking accounts. Select which account(s) belong to The Moral Coalition before showing balances or transactions.</p>${accountChooser(b.accounts,b.pinnedAccount)}</section>`:'';
@@ -566,6 +574,7 @@
    ${acctPrompt}
    ${bankCard}
    ${reviewBanner}
+   ${st.preview?'':'<small>'+e(ledgerStatus)+(checks?' · '+checks+' to check in More tools &amp; reports':'')+'</small>'}
    <section class="pos-report-block">
     <div class="pos-line"><h3>Register & donations</h3>${button('goto-reg-tx','View all')}</div>
     <div class="pos-stats">
@@ -634,11 +643,12 @@
    return '<div class="pos-report-block"><p class="portal-empty-state">All caught up — nothing needs review.</p></div>';
   }
   const bankHtml=bankItems.map(t=>{
-   const matches=t.amount>0&&['zelle','bank','cashapp'].includes(t.method)
-    ?openSales.filter(s=>s.amount===t.amount&&(t.method==='bank'||s.method===t.method)):[];
+   const matches=t.kind==='income'&&!t.matched_sale&&t.amount>0&&['zelle','bank','cashapp'].includes(t.method)
+    ?openSales.filter(s=>s.amount===t.amount&&(!t.payment_ref||t.payment_ref===s.payment_ref)&&(t.method==='bank'||s.method===t.method)):[];
    return `<div class="pos-event-card">
     <div class="pos-line"><strong>${e(t.label)}</strong><strong class="fin-in">${signedMoney(t.amount)}</strong></div>
     <small>${e(t.tx_date)} · ${e(t.account_label)}${t.account_mask?' ••••'+e(t.account_mask):''}${t.payment_ref?' · Ref: '+e(t.payment_ref):''}</small>
+    ${t.review_note?`<small>${e(t.review_note)}</small>`:''}
     ${matches.length?`<form class="pos-stack" data-bank-link="${e(t.id)}">
      <label>Match register payment<select name="saleId" required>${matches.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${states[s.status]||s.status}${s.payment_ref?' · '+e(s.payment_ref):''}</option>`).join('')}</select></label>
      <button type="submit" class="primary small-btn">Link deposit</button>
@@ -767,8 +777,8 @@
   }
   if(!row)throw Error('Transaction not found. Refresh and try again.');
   bankTx=row;
-  const matches=row.amount>0&&!row.matched_sale&&['zelle','bank','cashapp'].includes(row.method)
-   ?(fin.review.openSales||[]).filter(s=>s.amount===row.amount&&(row.method==='bank'||s.method===row.method)):[];
+  const matches=row.kind==='income'&&!row.pending&&row.amount>0&&!row.matched_sale&&['zelle','bank','cashapp'].includes(row.method)
+   ?(fin.review.openSales||[]).filter(s=>s.amount===row.amount&&(!row.payment_ref||row.payment_ref===s.payment_ref)&&(row.method==='bank'||s.method===row.method)):[];
   layout('Bank transaction',`<div class="pos-stack pos-narrow">
    <div class="pos-total"><span>${e(row.label)} · ${e(row.tx_date)}</span><strong class="${row.amount>0?'fin-in':'fin-out'}">${signedMoney(row.amount)}</strong></div>
    <small>${e(row.account_label)}${row.account_mask?' ••••'+e(row.account_mask):''} · ${e(row.category)} · ${bankStates[row.review_state]||e(row.review_state)}${row.pending?' · Pending':''}${row.payment_ref?' · Ref: '+e(row.payment_ref):''}</small>

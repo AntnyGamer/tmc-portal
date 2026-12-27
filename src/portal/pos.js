@@ -417,16 +417,21 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      COALESCE(sum(refunded),0)::text AS refunds
     FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
    pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
-     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed'),0)::text AS income,
-     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed')::int AS count
+     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income'),0)::text AS income,
+     count(*) FILTER(WHERE t.kind='income')::int AS count
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.fundraiser IS NOT NULL AND t.kind IN ('income','expense') AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+    WHERE t.fundraiser IS NOT NULL AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+     AND (t.kind='expense' OR (t.kind='income' AND t.amount>0 AND t.review_state='reviewed'
+       AND t.matched_sale IS NULL AND t.method<>'square' AND t.payment_ref IS NULL
+       AND NOT EXISTS(SELECT 1 FROM pos_sales s WHERE NOT s.sandbox AND s.status<>'void'
+        AND (lower(s.reference)=lower('PLAID-'||t.id) OR s.amount=t.amount AND (s.method=t.method OR t.method='bank')
+         AND abs(t.tx_date-(s.paid_at AT TIME ZONE 'America/New_York')::date)<=3))))
     GROUP BY t.fundraiser`,[isPractice]),
    pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
      count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
     FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
    pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
-     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note
+     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note,t.matched_sale
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
     WHERE t.review_state='needs_review' AND NOT t.pending
     ORDER BY t.tx_date DESC,t.id LIMIT 50`),
@@ -499,7 +504,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     openSales:openSalesRes.rows,
     totalCount:totalReview
    },
-   status:{cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice},
+   status:{ledgerConfigured:Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON&&process.env.TMC_FINANCIAL_LEDGER_ID),cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice},
    reviews:reviewsRes.rows
   });
  });

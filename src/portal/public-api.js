@@ -26,6 +26,13 @@ const openApiSpec=Object.freeze({
  },
  servers:[{url:PORTAL_ORIGIN}],
  paths:{
+  '/api/public/fundraising':{
+   get:{operationId:'getFundraising',summary:'Rounded fundraising milestone in whole USD',
+    responses:{'200':{description:'Verified proceeds, rounded for display',content:{'application/json':{
+     schema:{type:'object',additionalProperties:false,required:['total_raised'],
+      properties:{total_raised:{type:'integer',minimum:0,multipleOf:50}}}
+    }}},'503':{description:'Verified total unavailable'}}}
+  },
   '/api/public/stats':{
    get:{
     operationId:'getPublicStats',
@@ -133,6 +140,22 @@ function registerPublicApi(app,{getPool,initDb,fetcher=fetch,clock=()=>new Date(
    payload.history={message:item.message,url:item.links[0]?.url||null};
   }
   res.json(payload);
+ });
+ app.get('/api/public/fundraising',cors,async(_req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!process.env.GOOGLE_SHEETS_CREDENTIALS_JSON||!process.env.TMC_FINANCIAL_LEDGER_ID||!process.env.TMC_HISTORICAL_LEDGER_ID)
+   return res.status(503).end();
+  try{
+   await initDb();
+   // Never serialize the financial report, even on errors.
+   const {rows:[row]}=await getPool().query(`SELECT report->'fundraising'->'total_raised' AS cents
+    FROM pos_financial_review WHERE source='Current ledger' AND NOT unavailable
+     AND checked_at>NOW()-interval '45 minutes'`);
+   if(!Number.isSafeInteger(row?.cents)||row.cents<0)return res.status(503).end();
+   const total_raised=row.cents/100;
+   res.set('Cache-Control','public, max-age=300, stale-while-revalidate=60')
+    .json({total_raised:Math.floor((total_raised+15)/50)*50});
+  }catch{return res.status(503).end();}
  });
  app.get('/api/public/stats',cors,async(_req,res)=>{
   res.set('Cache-Control','public, max-age=60, stale-while-revalidate=30');

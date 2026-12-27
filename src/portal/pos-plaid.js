@@ -104,7 +104,7 @@ function classifyDeposit(tx,accountId,nowMs){
  const refs=extractPaymentRefs(text);
  const isGoFundMe=/\bgofundme\b|\bgfm\b/i.test(text);
  const isZelle=/\bzelle\b/i.test(text);
- const method=isGoFundMe?'gofundme':isZelle?'zelle':refs.length?'zelle':null;
+ const method=isGoFundMe?'gofundme':isZelle?'zelle':null;
  if(!method)return null;
  const timestamp=tx.authorized_datetime||tx.datetime;
  const dateOnly=!timestamp&&/^\d{4}-\d{2}-\d{2}$/.test(String(tx.date||''));
@@ -137,7 +137,7 @@ function classifyBankTransaction(tx,nowMs){
  const isSquare=/\bsquare\b|\bsq\s*\*|\bsquareup\b/i.test(text);
  const method=isGoFundMe?'gofundme':isZelle?'zelle':isCashApp?'cashapp':isSquare?'square':'bank';
  const isInflow=signed>0;
- const isExplicitTransfer=method==='bank'&&(primary==='TRANSFER_IN'||primary==='TRANSFER_OUT')&&
+ const isExplicitTransfer=method==='bank'&&
   /\b(?:internal|online|account)\s+transfer\b|\bxfer\b|\bfrom\s+chk|\bto\s+chk/i.test(text);
  const kind=isExplicitTransfer?'transfer':isInflow?'income':'expense';
  const category=primary==='BANK_FEES'?'Bank fee'
@@ -239,82 +239,19 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   });
  }
 
- async function matchDeposit(db,deposit,paymentRef,{ambiguousBatch=false}={}){
+ async function matchDeposit(db,deposit,paymentRef){
   const unmatched=matchReason=>({matchState:'unmatched',matchReason,matchedSale:null,fundraiser:null});
   const conflict=matchReason=>({matchState:'conflict',matchReason,matchedSale:null,fundraiser:null});
   if(deposit.method==='gofundme')return unmatched('GoFundMe payout via Plaid; review manually');
   if(deposit.refs.length>1)return conflict('Multiple checkout references in bank deposit');
-  if(!paymentRef){
-   if(ambiguousBatch)return unmatched('Multiple Zelle deposits match this amount; review manually');
-   const rawTxId=deposit.providerTxId.replace(/^PLAID-/,'');
-   const {rows:competing}=await db.query(
-    `SELECT id FROM pos_bank_transactions
-     WHERE method='zelle' AND amount=$1 AND matched_sale IS NULL AND review_state='needs_review'
-       AND id<>$2 AND abs(tx_date-$3::date)<=3
-     LIMIT 1`,
-    [deposit.amount,rawTxId,deposit.txDate]
-   );
-   if(competing.length)return unmatched('Multiple Zelle deposits match this amount; review manually');
-   const {rows:openCandidates}=await db.query(
-    `SELECT s.* FROM pos_sales s
-     WHERE s.sandbox=false AND s.method='zelle' AND s.status='awaiting_transfer' AND s.amount=$1
-       AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
-       AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id)
-     ORDER BY s.created_at DESC,s.id LIMIT 5 FOR UPDATE OF s`,
-    [deposit.amount]
-   );
-   const openInWindow=openCandidates.filter(sale=>deposit.dateOnly
-    ?(()=>{const d=dayDiff(etDay(sale.created_at),deposit.txDate);return d>=-DEPOSIT_DAY_BEFORE&&d<=DEPOSIT_DAY_AFTER;})()
-    :(()=>{const e=new Date(deposit.receivedAt)-new Date(sale.created_at);return Number.isFinite(e)&&e>=-2*60_000&&e<=72*60*60_000;})());
-   const {rows:unreconciled}=await db.query(
-    `SELECT s.* FROM pos_sales s
-     WHERE s.sandbox=false AND s.method='zelle' AND s.status IN ('paid','partial','refunded')
-       AND s.reconciled_at IS NULL AND s.amount=$1
-       AND s.paid_at >= $2::timestamptz - interval '7 days'
-       AND s.paid_at <= $2::timestamptz + interval '1 day'
-       AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id)
-     ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
-    [deposit.amount,deposit.receivedAt]
-   );
-   if(openInWindow.length>1||(openInWindow.length===1&&unreconciled.length>0)||unreconciled.length>1){
-    return unmatched('Multiple Zelle payments match this amount; review manually');
-   }
-   if(openInWindow.length===1){
-    const sale=openInWindow[0];
-    const {rows:[dup]}=await db.query(
-     "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
-     [deposit.providerTxId,sale.id]
-    );
-    if(dup)return conflict('Bank deposit ID already linked to another sale');
-    const {rows:[updated]}=await db.query(
-     `UPDATE pos_sales SET status='paid',verification='provider_verified',paid_at=$2,reference=$3,reconciled_at=now(),revision=revision+1
-      WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
-     [sale.id,deposit.receivedAt,deposit.providerTxId]
-    );
-    if(!updated)return unmatched('Manual confirmation required');
-    await audit(db,updated,null,'Payment verified (Plaid)',
-     `zelle · ${deposit.amount} cents · matched by method, amount & date · ${deposit.providerTxId}`,'Plaid monitor');
-    return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
-   }
-   if(unreconciled.length===1){
-    const sale=unreconciled[0];
-    if(!sale.reference){
-     const {rows:[dup]}=await db.query(
-      "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
-      [deposit.providerTxId,sale.id]
-     );
-     if(dup)return conflict('Bank deposit ID already linked to another sale');
-    }
-    await db.query('UPDATE pos_sales SET reference=COALESCE(reference,$2),reconciled_at=now(),revision=revision+1 WHERE id=$1',[sale.id,deposit.providerTxId]);
-    await audit(db,sale,null,'Statement reconciled',`Plaid bank deposit · ${deposit.amount} cents · ${deposit.providerTxId}`,'Plaid monitor');
-    const {rows:[linked]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
-    return {matchState:'reconciled',matchReason:'Bank deposit reconciled via Plaid',matchedSale:linked?null:sale.id,fundraiser:sale.fundraiser,saleId:sale.id};
-   }
-   return unmatched('No matching Zelle register payment; review manually');
-  }
+  if(!paymentRef)return unmatched('Missing checkout reference. Review manually.');
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
   if(!sale)return unmatched('Checkout reference not found for bank deposit');
   if(sale.method!=='zelle')return conflict('Bank deposit method does not match checkout');
+  const {rows:[other]}=await db.query('SELECT id FROM pos_bank_transactions WHERE matched_sale=$1 AND id<>$2 LIMIT 1',[sale.id,deposit.eventId.slice(6)]);
+  if(other)return conflict('Checkout already linked to another bank deposit');
+  const days=dayDiff(etDay(sale.paid_at||sale.created_at),deposit.txDate);
+  if(!Number.isFinite(days)||days< -DEPOSIT_DAY_BEFORE||days>DEPOSIT_DAY_AFTER)return conflict('Bank deposit date is outside the checkout window');
   if(['paid','partial','refunded'].includes(sale.status)){
    if(sale.amount!==deposit.amount)return conflict('Bank deposit amount does not match checkout');
    if(!sale.reconciled_at){
@@ -326,10 +263,10 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   }
   if(sale.status!=='awaiting_transfer')return conflict('Reference already used on another transaction');
   if(sale.amount!==deposit.amount)return conflict('Bank deposit amount does not match checkout');
-  const validWindow=deposit.dateOnly
-   ?(()=>{const d=dayDiff(etDay(sale.created_at),deposit.txDate);return d>=-DEPOSIT_DAY_BEFORE&&d<=DEPOSIT_DAY_AFTER;})()
-   :(()=>{const e=new Date(deposit.receivedAt)-new Date(sale.created_at);return Number.isFinite(e)&&e>=-2*60_000&&e<=72*60*60_000;})();
-  if(!validWindow)return conflict('Bank deposit date is outside the checkout window');
+  if(!deposit.dateOnly){
+   const elapsed=Date.parse(deposit.receivedAt)-new Date(sale.created_at);
+   if(!Number.isFinite(elapsed)||elapsed< -2*60_000||elapsed>72*60*60_000)return conflict('Bank deposit time is outside the checkout window');
+  }
   const {rows:[linked]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
   if(linked)return conflict('Checkout already matched to another notification');
   const {rows:[dup]}=await db.query(
@@ -348,7 +285,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
  }
 
- async function ingestDeposit(deposit,options){
+ async function ingestDeposit(deposit){
   return withTransaction(pool,async db=>{
    const {rows:[existing]}=await db.query('SELECT id,match_state,matched_sale FROM pos_payment_events WHERE gmail_message_id=$1',[deposit.eventId]);
    if(existing)return {outcome:'duplicate',saleId:existing.matched_sale,fundraiser:null};
@@ -365,7 +302,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
     return {outcome:'duplicate_tx',saleId:null,fundraiser:null};
    }
    const paymentRef=deposit.refs.length===1?deposit.refs[0]:null;
-   const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef,options);
+   const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef);
    await db.query(
     `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
      VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
@@ -383,10 +320,13 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now())
     ON CONFLICT(id) DO UPDATE SET
      tx_date=EXCLUDED.tx_date,amount=EXCLUDED.amount,pending=EXCLUDED.pending,
-     category=EXCLUDED.category,label=EXCLUDED.label,payment_ref=COALESCE(pos_bank_transactions.payment_ref,EXCLUDED.payment_ref),
+     kind=CASE WHEN pos_bank_transactions.resolved_at IS NULL AND EXCLUDED.kind='transfer'
+      THEN 'transfer' ELSE pos_bank_transactions.kind END,
+     category=CASE WHEN pos_bank_transactions.kind='transfer' THEN 'Transfer' ELSE EXCLUDED.category END,label=EXCLUDED.label,payment_ref=COALESCE(pos_bank_transactions.payment_ref,EXCLUDED.payment_ref),
      matched_sale=COALESCE(pos_bank_transactions.matched_sale,EXCLUDED.matched_sale),
      fundraiser=COALESCE(pos_bank_transactions.fundraiser,EXCLUDED.fundraiser),
      review_state=CASE
+      WHEN pos_bank_transactions.amount<>EXCLUDED.amount OR pos_bank_transactions.matched_sale IS NOT NULL AND EXCLUDED.kind='transfer' THEN 'needs_review'
       WHEN pos_bank_transactions.matched_sale IS NOT NULL OR EXCLUDED.matched_sale IS NOT NULL THEN 'matched'
       WHEN pos_bank_transactions.resolved_at IS NOT NULL THEN pos_bank_transactions.review_state
       WHEN pos_bank_transactions.pending AND NOT EXCLUDED.pending AND EXCLUDED.kind='income' THEN 'needs_review'
@@ -399,7 +339,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
  }
 
  async function pairInternalTransfers(){
-  // Pair equal-and-opposite unlinked bank moves across distinct included TMC accounts within 3 days.
+  // A matching amount and date suggest a transfer, but cannot prove one.
   await pool.query(`
    WITH pairs AS (
     SELECT a.id AS id_a,b.id AS id_b
@@ -411,10 +351,11 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
     WHERE a.method='bank' AND b.method='bank'
       AND a.matched_sale IS NULL AND b.matched_sale IS NULL
       AND a.resolved_at IS NULL AND b.resolved_at IS NULL
-      AND a.kind<>'transfer' AND b.kind<>'transfer'
+      AND NOT a.pending AND NOT b.pending AND a.review_state<>'ignored' AND b.review_state<>'ignored'
+      AND (a.kind<>'transfer' OR b.kind<>'transfer')
    )
    UPDATE pos_bank_transactions t SET kind='transfer',category='Transfer',
-    review_state='reviewed',review_note=COALESCE(review_note,'Matched internal transfer'),updated_at=now()
+    review_state='needs_review',review_note=COALESCE(review_note,'Possible internal transfer. Verify both accounts.'),updated_at=now()
    FROM pairs p WHERE t.id IN (p.id_a,p.id_b)
   `);
  }
@@ -462,24 +403,19 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    const {added,removed,nextCursor,truncated}=await fetchUpdates(originalCursor);
    let scanned=0,matched=0,reconciled=0,unmatched=0;
    const seen=new Set(),prepared=[];
-   const zelleAmountCounts=new Map();
    for(const raw of added){
     if(!raw||typeof raw.transaction_id!=='string'||seen.has(raw.transaction_id))continue;
     if(!includedIds.has(raw.account_id))continue;
     seen.add(raw.transaction_id);
     const bankTx=classifyBankTransaction(raw,now());
     const deposit=classifyDeposit(raw,config.accountId,now());
-    if(deposit&&deposit.method==='zelle'&&!deposit.refs.length){
-     zelleAmountCounts.set(deposit.amount,(zelleAmountCounts.get(deposit.amount)||0)+1);
-    }
     prepared.push({bankTx,deposit});
    }
    for(const {bankTx,deposit} of prepared){
     let link=null;
-    if(deposit){
+    if(deposit&&bankTx?.kind==='income'){
      scanned++;
-     const ambiguousBatch=deposit.method==='zelle'&&!deposit.refs.length&&(zelleAmountCounts.get(deposit.amount)||0)>1;
-     link=await ingestDeposit(deposit,{ambiguousBatch});
+     link=await ingestDeposit(deposit);
      if(link.outcome==='matched')matched++;
      else if(link.outcome==='reconciled')reconciled++;
      else if(link.outcome==='unmatched'||link.outcome==='conflict')unmatched++;
@@ -489,7 +425,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    if(removed.length){
     await pool.query(
      `UPDATE pos_bank_transactions SET review_state='ignored',review_note=COALESCE(review_note,'Removed by bank'),updated_at=now()
-      WHERE id=ANY($1::text[]) AND pending=true AND matched_sale IS NULL AND resolved_at IS NULL`,
+      WHERE id=ANY($1::text[])`,
      [removed]
     );
    }
@@ -519,13 +455,16 @@ async function updateBankTransaction(db,user,txId,body){
  const actor=user.personName+' (#'+user.personId+')';
  const note=body.note!==undefined&&body.note!==null&&String(body.note).trim()?field(String(body.note),300,false):tx.review_note;
  if(body.action==='link'){
-  check(tx.amount>0,'Only deposits can be linked to register payments.',400);
+  check(tx.amount>0&&!tx.pending&&tx.kind==='income'&&tx.review_state!=='ignored','Only posted income can be linked to register payments.',400);
   check(!tx.matched_sale,'This deposit is already linked.',409);
   const saleId=validUuid(body.saleId);
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE id=$1 AND sandbox=false FOR UPDATE',[saleId]);
   check(sale&&sale.status!=='void'&&sale.status!=='pending'&&sale.status!=='refund_pending','Select a valid payment to link.',409);
   check(sale.amount===tx.amount,'Deposit amount does not match this payment.',409);
-  if(tx.method==='zelle')check(sale.method==='zelle','Select a Zelle payment to match this Zelle deposit.',409);
+  check(!tx.payment_ref||tx.payment_ref===sale.payment_ref,'Checkout reference does not match this payment.',409);
+  const {rows:[other]}=await db.query('SELECT id FROM pos_bank_transactions WHERE matched_sale=$1 LIMIT 1',[sale.id]);
+  check(!other,'This payment is already linked to a bank deposit.',409);
+  check(tx.method==='bank'||tx.method===sale.method,'Deposit method does not match this payment.',409);
   if(sale.status==='awaiting_transfer'){
    const ref='PLAID-'+tx.id;
    const {rows:[dup]}=await db.query(
@@ -567,6 +506,7 @@ async function updateBankTransaction(db,user,txId,body){
  let kind=tx.kind;
  if(body.kind!==undefined){
   check(['income','expense','transfer'].includes(body.kind),'Choose a valid transaction type.');
+  check(body.kind==='transfer'||(body.kind==='income')===(tx.amount>0),'Check the direction of this transaction.');
   kind=body.kind;
  }
  const reviewState=body.action==='ignore'?'ignored':tx.matched_sale?'matched':'reviewed';

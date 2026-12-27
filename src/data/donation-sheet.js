@@ -113,7 +113,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(headers.slice(0,7).some((h,i)=>value(rows[0],i)!==h))throw failure('Donation log headers changed.');
   const extra=headers.slice(7),initialized=extra.every((h,i)=>value(rows[0],i+7)===h);
   if(!initialized&&rows.some(r=>r?.values?.slice(7,11).some(c=>c.userEnteredValue)))throw failure('Donation log register columns are occupied.');
-  const matches=rows.map((r,i)=>value(r,7)===sale.id?i:-1).filter(i=>i>0);
+  const matches=rows.map((r,i)=>value(r,7).trim().toLowerCase()===sale.id.toLowerCase()?i:-1).filter(i=>i>0);
   if(matches.length>1)throw failure('Duplicate register donation IDs.');
   const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
   if(!matches.length&&!eligible)return;
@@ -129,7 +129,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const requests=[];
   if(!initialized)requests.push(update(0,7,extra));
   if(matches.length){
-   requests.push(update(matches[0],4,[amount]),update(matches[0],8,[method,status,sale.title]));
+   requests.push(update(matches[0],4,[amount,serial]),update(matches[0],8,[method,status,sale.title]));
   }else{
    // The metadata ID is unique within the spreadsheet. Creating it atomically
    // with the row prevents a delayed or lost append response from duplicating it.
@@ -169,6 +169,12 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    throw failure('Financial ledger headers changed.');
   return rows;
  }
- return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows};
+ async function historicalRows(id){
+  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid historical ledger configuration.');
+  const {data}=await request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+id+'/values/'+encodeURIComponent("'Bank ledger'!A4:E"),
+   method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
+  return data.values;
+ }
+ return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,historicalRows};
 }
 module.exports={createDonationSheet,SPREADSHEET_ID};
