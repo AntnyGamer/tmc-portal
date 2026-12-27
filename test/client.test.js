@@ -5419,6 +5419,7 @@ test('notification setup uses the existing account email without asking for inpu
  });
  await openNotificationSetup(p);
  assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.w.document.activeElement,p.$('notificationSetupHeading'));
  assert.equal(isHidden(p.$('setupEmailLabel')),true);
  assert.equal(isHidden(p.$('setupEmailAddress')),true);
  assert.equal(isHidden(p.$('setupEmailConfirmation')),true);

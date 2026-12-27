@@ -3623,6 +3623,7 @@ async function openNotificationSetup(){
  resetNotificationSetup();
  updateStartActions($('notificationSetupDialog'));
  $('notificationSetupDialog').showModal();
+ $('notificationSetupHeading').focus({preventScroll:true});
  await loadNotificationSetupOptions();
 }
 async function loadNotificationSetupOptions(){
