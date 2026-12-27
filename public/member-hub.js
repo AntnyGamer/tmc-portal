@@ -1683,6 +1683,7 @@
   const list=$('notificationsList');
   // Remove the previous hub rows first; the regular notification renderer may
   // reuse its DOM when its own data has not changed.
+  list.querySelectorAll(':scope > [data-hub="older-hub"]').forEach(item=>item.remove());
   for(const item of list.querySelectorAll(':scope > .notification-item')){
    const action=item.querySelector('[data-hub]');
    if(action&&action.dataset.hub!=='notice')item.remove();
