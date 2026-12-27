@@ -111,7 +111,7 @@ function donationReport(sales,rows){
   }
  }
  for(const s of sales)if(s.kind==='donation'&&s.status!=='void'&&s.paid&&!seen.has(s.id))
-  issue('Donation log · Missing register ID '+s.id);
+  issue('Donation log: Missing register ID '+s.id);
  return data;
 }
 

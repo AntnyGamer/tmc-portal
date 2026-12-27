@@ -1378,8 +1378,6 @@ function showPermissions(person){
  $('extraPermissions').open=false;
  admin.checked=admin.defaultChecked=Boolean(person?.is_admin);admin.disabled=!state.owner;
  list.replaceChildren();
- const register=$('registerAccess');
- register.checked=register.defaultChecked=person?.extra_permissions?.includes('register')??admin.checked;
  if(!personPermissionsEditable)return;
  const saved=[person?.is_admin?'Administrator':'',person?.has_extra_permissions?'Has Extra Perms':''].filter(Boolean);
  $('permissionSummary').textContent='Saved: '+(saved.join(', ')||'None');
@@ -1499,13 +1497,11 @@ const personName=String(p?.name||'').trim(),lastSpace=personName.lastIndexOf(' '
  personAreaFields();$('personDeleteControls').classList.toggle('hidden',!p||same(p.id,state.personId)||account.disabled);$('deletePerson').dataset.personName=personName;$('personDialog').showModal();(!account.disabled?$('personFirstName'):$('personMemberSince')).focus();
 }
 function personAreaFields(){
- const area=$('personPortalType').value,other=area==='other',permissions=$('extraPermissions');
+ const other=$('personPortalType').value==='other',permissions=$('extraPermissions');
  $('leadershipRoleFields').classList.toggle('hidden',other||!state.permissionLabels);
  $('otherLabelFields').classList.toggle('hidden',!other);
- $('registerAccessField').hidden=!(other&&personPermissionsEditable&&state.permissionLabels?.register&&!$('personAdmin').defaultChecked);
- const show=area==='leadership'&&personPermissionsEditable;
- permissions.classList.toggle('hidden',!show);
- if(!show)permissions.open=false;
+ permissions.classList.toggle('hidden',!personPermissionsEditable);
+ if(!personPermissionsEditable)permissions.open=false;
 }
 function updatePersonRolesSummary(){
  const count=$('personRoles').querySelectorAll('input:checked').length;
@@ -1513,6 +1509,10 @@ function updatePersonRolesSummary(){
 }
 $('personMembershipFields').addEventListener('invalid',()=>$('personMembershipFields').open=true,true);
 $('personPortalType').addEventListener('change',personAreaFields);
+$('extraPermissions').querySelector('summary').addEventListener('click',event=>{
+ if(!$('extraPermissions').open&&$('personPortalType').value==='other'&&
+  !window.confirm('Extra permissions are intended primarily for leadership accounts. Members and volunteers should generally only receive additional access when there is a clear need. Do you want to continue?'))event.preventDefault();
+});
 $('personRoles').addEventListener('change',updatePersonRolesSummary);
 function personEditorGuard(id){
  const revision=personEditorRevision;
@@ -3623,6 +3623,7 @@ async function openNotificationSetup(){
  resetNotificationSetup();
  updateStartActions($('notificationSetupDialog'));
  $('notificationSetupDialog').showModal();
+ $('notificationSetupHeading').focus({preventScroll:true});
  await loadNotificationSetupOptions();
 }
 async function loadNotificationSetupOptions(){
@@ -3785,14 +3786,7 @@ $('personForm').addEventListener('submit',async e=>{
    if(name.length>100||!first||(!last&&$('personLastName').required))throw Error('Enter a first and last name (100 characters total maximum).');
    const roles=[...$('personRoles').querySelectorAll('input:checked')].map(x=>x.value);
    const body={name,roles:$('personPortalType').value==='other'?[]:roles,is_admin:Boolean(state.people.find(p=>same(p.id,id))?.is_admin),portal_type:$('personPortalType').value,other_label:$('personPortalType').value==='other'?$('personOtherLabel').value:null,participation_mode:$('personParticipationMode').value||null};
-   if(personPermissionsEditable&&body.portal_type==='other'&&!$('registerAccessField').hidden){
-    const register=$('registerAccess');
-    if(register.checked!==register.defaultChecked){
-     const previous=state.people.find(p=>same(p.id,id))?.extra_permissions||[];
-     body.extra_permissions=register.checked?[...previous,'register']:previous.filter(key=>key!=='register');
-    }
-   }
-   if(personPermissionsEditable&&body.portal_type==='leadership'){
+   if(personPermissionsEditable){
     const adminBox=$('personAdmin'),boxes=[...$('permissionChoices').querySelectorAll('input')];
     if(adminBox.checked!==adminBox.defaultChecked||boxes.some(box=>box.checked!==box.defaultChecked)){
      body.is_admin=adminBox.checked;

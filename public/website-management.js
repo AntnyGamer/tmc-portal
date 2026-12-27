@@ -8,7 +8,7 @@ const base='/api/website-management/';
 function buildWebsitePanel(){
  const tabs=[['overview','Overview'],['campaigns','Email campaigns'],['analytics','Analytics'],
   ['automations','Automations'],['seo','SEO and links'],['redirects','URL redirects']];
- const tools=[['','Website editor'],['?tool=articles','Blog articles'],['?tool=forms','Form submissions']];
+ const tools=[['','Website editor','workspace'],['?tool=articles','Blog articles','announcements'],['?tool=forms','Form submissions','feedback']];
  const recordTable=(id,title,columns)=>`<div class="website-table-wrap">
   <table class="website-record-table" role="table" aria-label="${title}">
    <thead><tr>${columns.map(column=>'<th>'+column+'</th>').join('')}</tr></thead><tbody id="${id}"></tbody>
@@ -22,7 +22,7 @@ function buildWebsitePanel(){
  <section id="overview" data-website-section aria-labelledby="website-overview-title">
   <h3 id="website-overview-title" tabindex="-1">Overview</h3>
   <div class="hub-tool-grid">
-   ${tools.map(([query,title])=>`<a class="hub-tool-card" href="/api/website/${query}"><span class="hub-tool-copy"><strong>${title}</strong></span></a>`).join('')}
+   ${tools.map(([query,title,icon])=>`<a class="hub-tool-card" href="/api/website/${query}"><span class="hub-tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-${icon}"/></svg></span><span class="hub-tool-copy"><strong>${title}</strong></span></a>`).join('')}
   </div>
   <p id="website-overview-status" class="muted" role="status"></p>
  </section>
@@ -558,7 +558,7 @@ async function subscribers(){
  ]);
 }
 
-const conversionLabels={membership_application_completed:'Membership applications',newsletter_subscription_confirmed:'Newsletter confirmations'};
+const conversionLabels={membership_application_completed:'Membership verification events (GA4)',newsletter_subscription_confirmed:'Newsletter confirmations (GA4)'};
 const WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const SVG_NS='http://www.w3.org/2000/svg';
 const svgEl=(tag,attrs={})=>{
@@ -856,21 +856,25 @@ function analyticsTrendChart(daily,selectedRange){
  return section;
 }
 function outcomeCount(report,event,period){
+ if(report.unavailable)return null;
  const row=report.rows.find(item=>item.dimensions.includes(event)&&item.dimensions.includes(period));
  return row?row.metrics[0]??null:report.thresholded?null:0;
 }
-function outcomeRows(conversion,summary){
+function outcomeRows(conversion,summary,applicationCounts){
  const sessions=summary?.rows.find(item=>item.dimensions.includes('current'))?.metrics[1]??null;
- return Object.entries(conversionLabels).map(([event,label])=>{
+ return [
+  ...(applicationCounts?[{label:'Membership applications (portal records)',cur:applicationCounts.current,prev:applicationCounts.previous,rate:null,delta:deltaBadge(applicationCounts.current,applicationCounts.previous,'pct')}]:[]),
+  ...Object.entries(conversionLabels).map(([event,label])=>{
   const cur=outcomeCount(conversion,event,'current'),prev=outcomeCount(conversion,event,'previous');
-  const rate=!conversion.thresholded&&isNum(cur)&&isNum(sessions)&&sessions>0?cur/sessions:null;
+  const rate=!conversion.unavailable&&!conversion.thresholded&&isNum(cur)&&isNum(sessions)&&sessions>0?cur/sessions:null;
   return {label,cur,prev,rate,delta:deltaBadge(cur,prev,'pct')};
- });
+  })
+ ];
 }
-function analyticsOutcomesPanel(conversion,summary){
- const {section}=analyticsPanel('Website outcomes',conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
- const {scroll,body}=createDataTable([['Event',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
- for(const {label,cur,prev,rate,delta} of outcomeRows(conversion,summary)){
+function analyticsOutcomesPanel(conversion,summary,applicationCounts){
+ const {section}=analyticsPanel('Website outcomes',applicationCounts?'Membership application totals come directly from portal records. GA4 event counts include only visitors who allow analytics measurement.':conversion.thresholded?'Google applied data thresholds to this report.':'Conversion rate divides confirmed completions by total GA4 sessions.');
+ const {scroll,body}=createDataTable([['Outcome',false],['Selected',true],['Previous',true],['Change',true],['Per session',true]]);
+ for(const {label,cur,prev,rate,delta} of outcomeRows(conversion,summary,applicationCounts)){
   const tr=body.insertRow();
   const dCell=numCell('');appendDelta(dCell,delta);
   tr.append(el('td',{},label),numCell(fmtInt(cur)),numCell(fmtInt(prev)),dCell,numCell(isNum(rate)?fmtPct(rate,rate<0.01?2:1):'—'));
@@ -1112,12 +1116,12 @@ function exportAnalyticsCsv(data){
   for(const r of data.reports.daily.rows)push(parseGaDate(r.dimensions[0]),r.metrics[0]??'',r.metrics[3]??'',r.metrics[1]??'',r.metrics[2]??'');
   lines.push('');
  }
- if(data.reports.conversions){
-  const conv=data.reports.conversions;
+ if(data.reports.conversions||data.membershipApplications){
+  const conv=data.reports.conversions||{rows:[],unavailable:true};
   push('Website outcomes');
   if(conv.thresholded)push('Note','Google applied data thresholds to this report.');
-  push('Event','Selected','Previous','Change','Rate per session');
-  for(const {label,cur,prev,delta,rate} of outcomeRows(conv,summary)){
+  push('Outcome','Selected','Previous','Change','Rate per session');
+  for(const {label,cur,prev,delta,rate} of outcomeRows(conv,summary,data.membershipApplications)){
    push(label,cur??'',prev??'',delta?.text||'',isNum(rate)?(rate*100).toFixed(2)+'%':'');
   }
   lines.push('');
@@ -1132,6 +1136,21 @@ function exportAnalyticsCsv(data){
   for(const r of report.rows)push(...r.dimensions,...r.metrics.map(v=>v??''));
   lines.push('');
  }
+ if(data.newsletterCampaigns?.available){
+  const {current,previous,tracking}=data.newsletterCampaigns;
+  push('Newsletter performance');
+  push('Metric','Selected','Previous','Change');
+  const metrics=[['Campaigns',current.campaign_count,previous.campaign_count],['Recipients',current.recipients,previous.recipients],['Accepted by provider',current.accepted,previous.accepted],['Delivered',current.delivered,previous.delivered],['Bounced',current.bounced,previous.bounced],['Failed',current.failed,previous.failed],['Skipped',current.skipped,previous.skipped],['Needs review',current.attention,previous.attention],...(tracking?[['Opened',current.opened,previous.opened],['Clicked',current.clicked,previous.clicked]]:[])];
+  for(const [label,c,p] of metrics)push(label,c??'',p??'',deltaBadge(c,p,'pct')?.text||'');
+  push('Delivery rate',isNum(current.delivered)&&current.accepted>0?(current.delivered/current.accepted*100).toFixed(2)+'%':'');
+  push('Bounce rate',isNum(current.bounced)&&current.accepted>0?(current.bounced/current.accepted*100).toFixed(2)+'%':'');
+  if(tracking){push('Open rate',isNum(current.opened)&&current.delivered>0?(current.opened/current.delivered*100).toFixed(2)+'%':'');push('Click rate',isNum(current.clicked)&&current.delivered>0?(current.clicked/current.delivered*100).toFixed(2)+'%':'');}
+  lines.push('');
+  push('Newsletter campaigns','Status','Scheduled','Recipients','Accepted','Delivered','Bounced','Failed','Skipped','Needs review',...(tracking?['Opened','Clicked']:[]));
+  for(const item of current.campaigns)push(item.subject,item.status,item.scheduled_at,item.recipients??'',item.accepted??'',item.delivered??'',item.bounced??'',item.failed??'',item.skipped??'',item.attention??'',...(tracking?[item.opened??'',item.clicked??'']:[]));
+  lines.push('');
+ }
+ if(data.newsletterCampaigns&&!data.newsletterCampaigns.available)push('Newsletter analytics unavailable',data.newsletterCampaigns.reason||'');
  if(data.unavailableReports?.length){
   push('Unavailable sections',data.unavailableReports.map(key=>reportLabels[key]||key).join(', '));
   lines.push('');
@@ -1183,6 +1202,31 @@ async function refreshRealtime(){
   }
  }
 }
+function newsletterAnalyticsPanel(report){
+ const note=report.tracking?'Rates use accepted emails for delivery/bounces and delivered emails for opens/clicks. Open and click events count unique recipients; privacy proxies and scanners may inflate them.':'Open and click tracking is disabled; delivery, bounce and failure totals are still reported.';
+ const {section}=analyticsPanel('Newsletter performance',note);
+ if(!report.available){section.append(emptyState(report.reason||'Newsletter campaign analytics are unavailable.'));return section;}
+ const {current,previous}=report;
+ const metrics=[['Campaigns',current.campaign_count,previous.campaign_count],['Recipients',current.recipients,previous.recipients],['Accepted by provider',current.accepted,previous.accepted],['Delivered',current.delivered,previous.delivered],['Bounced',current.bounced,previous.bounced],['Failed',current.failed,previous.failed],['Skipped',current.skipped,previous.skipped],['Needs review',current.attention,previous.attention],...(report.tracking?[['Opened',current.opened,previous.opened],['Clicked',current.clicked,previous.clicked]]:[])];
+ const grid=el('dl',{className:'analytics-kpi-grid'});
+ for(const [label,nowVal,prevVal] of metrics){
+  const card=el('div',{className:'analytics-kpi-card'}),foot=el('div',{className:'analytics-kpi-foot'});
+  appendDelta(foot,deltaBadge(nowVal,prevVal,'pct'));
+  foot.append(el('span',{},'Prev '+fmtInt(prevVal)));
+  card.append(el('dt',{},label),el('dd',{},fmtInt(nowVal)),foot);grid.append(card);
+ }
+ section.append(grid);
+ const rate=(value,total)=>isNum(value)&&isNum(total)&&total>0?fmtPct(value/total,1):'—';
+ const rates=['Delivery rate: '+rate(current.delivered,current.accepted),'Bounce rate: '+rate(current.bounced,current.accepted)];
+ if(report.tracking)rates.push('Open rate: '+rate(current.opened,current.delivered),'Click rate: '+rate(current.clicked,current.delivered));
+ section.append(el('p',{className:'analytics-note'},rates.join(' · ')));
+ if(current.campaigns.length){
+  const {scroll,body}=createDataTable([['Campaign',false],['Status',false],['Scheduled',false],['Recipients',true],['Accepted',true],['Delivered',true],['Bounced',true],['Failed',true],['Skipped',true],['Needs review',true],...(report.tracking?[['Opened',true],['Clicked',true]]:[])],'Newsletter campaigns');
+  for(const item of current.campaigns)row(body,[item.subject,item.status,date(item.scheduled_at),fmtInt(item.recipients),fmtInt(item.accepted),fmtInt(item.delivered),fmtInt(item.bounced),fmtInt(item.failed),fmtInt(item.skipped),fmtInt(item.attention),...(report.tracking?[fmtInt(item.opened),fmtInt(item.clicked)]:[])]);
+  section.append(scroll);
+ }else section.append(emptyState('No campaigns were sent during this period.'));
+ return section;
+}
 async function analytics(){
  const generation=++analyticsGeneration,version=sessionVersion;
  const form=$('analytics-range');
@@ -1191,7 +1235,7 @@ async function analytics(){
  lastAnalyticsReport=null;
  exportBtn.disabled=true;
  output.setAttribute('aria-busy','true');
- status.textContent='Loading Google Analytics…';
+ status.textContent='Loading analytics…';
  const loading=el('div',{className:'analytics-loading'},'Loading report…');
  output.replaceChildren(loading);
  let data;
@@ -1223,12 +1267,14 @@ async function analytics(){
  meta.append(el('p',{},fmtRange(selected)+' vs '+fmtRange(previous)));
  const thresholdCount=Object.values(data.reports).filter(r=>r?.thresholded).length;
  if(thresholdCount)meta.append(el('p',{},'Privacy thresholds applied by Google to some sections'));
+ if(data.analyticsUnavailableReason)meta.append(el('p',{},data.analyticsUnavailableReason));
  output.replaceChildren(meta);
  if(data.reports.summary)output.append(analyticsKpis(data.reports.summary));
  if(data.reports.daily)output.append(analyticsTrendChart(data.reports.daily,selected));
  const outcomesRow=[];
- if(data.reports.conversions)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions,data.reports.summary));
+ if(data.reports.conversions||data.membershipApplications)outcomesRow.push(analyticsOutcomesPanel(data.reports.conversions||{rows:[],unavailable:true},data.reports.summary,data.membershipApplications));
  if(data.reports.newVsReturning)outcomesRow.push(analyticsNewReturningPanel(data.reports.newVsReturning));
+ if(data.newsletterCampaigns)output.append(newsletterAnalyticsPanel(data.newsletterCampaigns));
  if(outcomesRow.length){
   const grid=el('div',{className:'analytics-grid-2'});grid.append(...outcomesRow);output.append(grid);
  }
@@ -1341,6 +1387,7 @@ function renderRedirects(start=0){
    await editor('redirects',{source:item.source,remove:true});
    await loadRedirects();
   })));
+  if(type==='automatic')actions.append(pill('Managed automatically'));
   row(list,[item.source,item.destination||'Unavailable',item.status+' · '+type+(item.active===false?' · inactive':''),actions]);
  }
  list.closest('.website-table-wrap').hidden=!total;

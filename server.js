@@ -2118,7 +2118,7 @@ const posServices=registerPos(app,{pool,access,permissionWrite,config:squareConf
 registerCampaigns(app,{pool,access:access('campaigns'),adminWrite:permissionWrite('campaigns')});
 registerCampaignUnsubscribe(app,{pool});
 registerSubscribers(app,{pool,access:access('campaigns')});
-registerWebsiteAnalytics(app,{access:access('website')});
+registerWebsiteAnalytics(app,{pool,access:access('website')});
 registerNewsletterSignup(app,{pool,key:SESSION_KEY,throttle,urlencoded:express.urlencoded({extended:false,limit:'1kb'})});
 registerPublicEvents(app,{pool,key:SESSION_KEY,session,requireMember,safeId,throttle,restrictOrigin});
 registerAutomations(app,{pool,access:access('automations','automationEmail'),adminWrite:permissionWrite('automations'),permissionWrite});

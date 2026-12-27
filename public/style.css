@@ -54,6 +54,7 @@ input,select,textarea{border:2px solid var(--control-edge);border-radius:var(--c
 #pushDialog .admin-checkbox{display:flex;align-items:flex-start;gap:8px;margin:14px 0;font-size:13px;line-height:1.5}
 .notification-setup-group{border:1px solid #e5ddea;border-radius:9px;margin:8px 0 4px;padding:7px 13px 12px;min-width:0}
 #notificationSetupDialog .dialog-heading{margin-bottom:8px}
+#notificationSetupHeading:focus{outline:none}
 #notificationSetupForm>:is(p,.install-promo,.form-actions){margin:0}
 #notificationSetupForm>.notification-setup-actions{margin-top:4px}
 @media(min-width:560px){#notificationSetupForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}#notificationSetupForm>:not(.notification-setup-group),#notificationSetupForm>.notification-setup-group:last-of-type{grid-column:1/-1}}
@@ -979,9 +980,9 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .hub-roster-list ul{list-style:none;margin:0;padding:0}
 .hub-roster-row:not([hidden])~.hub-roster-row:not([hidden]){border-top:1px solid var(--portal-line)}
 .hub-roster-avatar{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--portal-soft);color:var(--portal-accent);font-size:13px;font-weight:700}
-.hub-roster-name{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.hub-roster-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 .hub-roster-name strong,.hub-roster-dashboard{font-size:15px;line-height:1.3;font-weight:700}
-.hub-roster-name>div{display:flex;flex-wrap:wrap;gap:4px 6px}
+.hub-roster-name>div{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:-1px}
 .hub-roster-name .hub-event-badge{font-size:12px;line-height:1.4;padding:2px 7px;border-radius:8px;background:var(--hub-soft)}
 #app .hub-roster-dashboard{min-width:0;min-height:32px;padding:0;border:0;background:transparent;color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}
 #app .hub-roster-dashboard:where(:not(:disabled)):is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
@@ -1156,7 +1157,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #app .portal-nav-item:focus-visible{outline-offset:-3px}
 .portal-sidebar .portal-nav-item:focus-visible{outline-color:#fff}
 
-#app .portal-empty-state,.resource-preview-stage .portal-empty-state{
+#app .portal-empty-state,.admin-member-dashboard .portal-empty-state,.resource-preview-stage .portal-empty-state{
  display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;
  min-height:48px;margin:8px 0;padding:11px 14px;border:1px dashed var(--portal-line,var(--hub-border,#e5e2eb));
  border-radius:9px;background:var(--portal-bg,var(--hub-soft,#f5f5f9));
@@ -1354,7 +1355,9 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 .admin-member-dashboard #adminMemberBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;align-items:start}
 .admin-member-dashboard #adminMemberBody>.admin-member-details{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin:8px 0}
 .admin-member-dashboard #adminMemberBody>section{min-width:0;margin:0}
-.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]{border-top:1px solid var(--surface-edge);padding-top:8px}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]{position:relative;margin-top:22px;padding-top:0;border-top:0}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]::before{content:"";position:absolute;top:-11px;inset-inline:0;height:1px;background:var(--surface-edge)}
+.admin-member-dashboard>section[aria-labelledby=adminContributionTitle]>h3{margin:0 0 8px}
 .admin-member-dashboard .admin-assignment-list{max-height:230px;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
 .admin-member-dashboard .admin-contribution-list{max-height:180px;overflow:auto;overscroll-behavior:contain}
 .admin-member-dashboard .admin-member-actions{position:sticky;bottom:-22px;background:var(--portal-surface,#fff);padding:10px 0 0}

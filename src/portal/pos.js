@@ -159,8 +159,9 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   return base;
  }
  // Preview codes contain plain text only. Never lead a practice checkout to a payment app.
- if(practice())app.post('/api/pos/practice-qr',...operate,(req,res)=>{
+ app.post('/api/pos/practice-qr',...operate,(req,res)=>{
   const {method,amount}=req.body||{};
+  check(practice()||req.body?.practice===true,'Practice mode is not enabled.');
   check(method==='zelle'||method==='cashapp','Select a transfer method.');
   const name=method==='zelle'?'Zelle':'Cash App';
   const reference='DEMO-'+randomUUID().slice(0,8).toUpperCase();
@@ -232,7 +233,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  app.get('/api/pos/recent',...operate,async(req,res)=>{
   const {rows}=await pool.query(
    "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY created_at DESC,id LIMIT 10",
-   [req.user.personId,practice(),cardMode==='sandbox']
+   [req.user.personId,practice()||req.query.practice==='true',cardMode==='sandbox']
   );
   res.json({rows:rows.map(receipt)});
  });

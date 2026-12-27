@@ -552,7 +552,7 @@ test('switching a person to Other and back does not silently erase selected lead
  assert.equal(president.checked,true);
 });
 
-test('Extra Permissions show saved selections only for Leadership and save changes directly',async t=>{
+test('Extra Permissions are available for every account type and save changes directly',async t=>{
  const owner={id:'1',name:'Synthetic Admin',portal_type:'leadership',roles:['President'],is_admin:true,owner:true};
  const leader={id:'2',name:'Synthetic Leader',portal_type:'leadership',roles:['Secretary'],is_admin:false,extra_permissions:null};
  const access={owner:true,permissionLabels:{assignments:'Manage assignments',activities:'Manage events and opportunities'}};
@@ -587,11 +587,17 @@ test('Extra Permissions show saved selections only for Leadership and save chang
  await open();
  p.$('permissionChoices').querySelector('[value="assignments"]').click();
  area.value='other';area.dispatchEvent(new p.w.Event('change'));
- assert.equal(isHidden(panel),true);assert.equal(panel.open,false);
+ assert.equal(isHidden(panel),false);assert.equal(panel.open,true);
  await save();
- assert.equal(writes.length,4);assert.equal(writes[3].portal_type,'other');assert.equal('extra_permissions' in writes[3],false);
+ assert.equal(writes.length,4);assert.equal(writes[3].portal_type,'other');assert.deepEqual(writes[3].extra_permissions,[]);
  p.client.openPerson({...leader,portal_type:'other'});
- assert.equal(isHidden(panel),true);
+ assert.equal(isHidden(panel),false);
+ let warned=false;p.w.confirm=message=>{warned=message.includes('primarily for leadership');return false;};
+ panel.open=false;panel.querySelector('summary').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
+ assert.equal(warned,true);assert.equal(panel.open,false);
+ p.w.confirm=()=>true;
+ panel.querySelector('summary').dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));
+ assert.equal(panel.open,true);
  p.client.openPerson({...leader,is_admin:true,extra_permissions:null});
  assert.equal(admin.checked,true);assert.deepEqual(checked(),['assignments','activities']);
  p.client.openPerson({...leader,is_admin:true,extra_permissions:[]});
@@ -5413,6 +5419,7 @@ test('notification setup uses the existing account email without asking for inpu
  });
  await openNotificationSetup(p);
  assert.equal(p.$('notificationSetupDialog').open,true);
+ assert.equal(p.w.document.activeElement,p.$('notificationSetupHeading'));
  assert.equal(isHidden(p.$('setupEmailLabel')),true);
  assert.equal(isHidden(p.$('setupEmailAddress')),true);
  assert.equal(isHidden(p.$('setupEmailConfirmation')),true);
