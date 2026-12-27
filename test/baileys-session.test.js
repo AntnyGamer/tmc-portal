@@ -154,6 +154,23 @@ test('group replies avoid a redundant database check but still require final gro
   assert.equal(checks,3);
   assert.equal(sends,revoke?0:1);
  }
+
+ let linkReads=0;const sent=[];
+ const db={query:async sql=>{
+  if(sql.startsWith('DELETE FROM baileys_inbound'))return {rowCount:0};
+  if(sql.startsWith('INSERT INTO baileys_inbound'))return {rows:[{digest:'claimed'}]};
+  if(sql.startsWith('SELECT disabled FROM bot_command_settings'))return {rows:[]};
+  if(sql.includes('FROM baileys_links'))linkReads++;
+  throw Error('Unexpected private-group query: '+sql);
+ }};
+ const manager={isCurrent:()=>true,accountId:()=> '15551234567@s.whatsapp.net',connectedAt:()=>Date.now()-5000,isApprovedGroup:async()=>true};
+ const sock={async sendMessage(_chat,{text}){sent.push(text);}};
+ const handler=createBaileysCommandHandler({getPool:()=>db,signingKey:'synthetic',manager});
+ for(const [index,name] of ['tasks','profile'].entries())await handler(sock,{type:'notify',messages:[{
+  key:{fromMe:false,remoteJid:'123456@g.us',participant:'123456789@lid',id:'private'+index},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!'+name}
+ }]});
+ assert.deepEqual(sent,['For privacy, send !tasks to the bot in a private chat.','For privacy, send !profile to the bot in a private chat.']);
+ assert.equal(linkReads,0,'private profile and task commands must not even look up a linked member in groups');
 });
 
 test('disappearing messages unwrap cleanly and sendMessage timeout frees in-flight slot',async()=>{

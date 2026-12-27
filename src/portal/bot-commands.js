@@ -315,8 +315,8 @@ async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets
 }
 async function listMemberPolls(db,person,{keepBrackets=false,publicOnly=false}={}){
  const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
- const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,isAdmin,person.id,audienceAll]);
- const message=rows.length?'Open polls:\n'+rows.map(row=>'• '+(row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question)).join('\n')+overflowNote(rows):'No open polls right now.';
+ const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 AND NOT $4::boolean WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,isAdmin,person.id,audienceAll]);
+ const message=rows.length?'Open polls:\n'+rows.map(row=>'• '+(publicOnly?'[Poll] ':row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question)).join('\n')+overflowNote(rows):'No open polls right now.';
  return {message,links:link('View polls',origin+'/polls-feedback'),rows};
 }
 const historyCache=new WeakMap();

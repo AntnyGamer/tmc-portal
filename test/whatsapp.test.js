@@ -141,7 +141,8 @@ test('sharedCommand preserves brackets for WhatsApp, respects member timezone, a
  const future=new Date(Date.now()+48*3600_000);
  await pool.query("INSERT INTO hub_activities(kind,title,audience,mode,starts_at) VALUES('event','Public Event','all','remote',$1),('event','Leader Event','leadership','remote',$1)",[future]);
  await pool.query("INSERT INTO hub_activities(kind,title,audience,mode) VALUES('opportunity','Public Help','all','remote'),('opportunity','Leader Help','leadership','remote')");
- await pool.query("INSERT INTO hub_polls(question,options,audience) VALUES('Public Poll',ARRAY['A','B'],'all'),('Leader Poll',ARRAY['A','B'],'leadership')");
+ const {rows:[publicPoll]}=await pool.query("INSERT INTO hub_polls(question,options,audience) VALUES('Public Poll',ARRAY['A','B'],'all'),('Leader Poll',ARRAY['A','B'],'leadership') RETURNING id");
+ await pool.query('INSERT INTO hub_poll_votes(poll_id,person_id,option_index) VALUES($1,$2,0)',[publicPoll.id,person.id]);
  assert.equal(await sharedCommand(pool,{name:'announcements',person,commandPrefix:'!'}),null);
  const dmEvents=await sharedCommand(pool,{name:'events',person,commandPrefix:'!',publicOnly:false});
  assert.match(dmEvents.message,/Leader Event/);
@@ -152,6 +153,8 @@ test('sharedCommand preserves brackets for WhatsApp, respects member timezone, a
  assert.match(groupVol.message,/Public Help/);
  assert.doesNotMatch(groupVol.message,/Leader Help/);
  const groupPolls=await sharedCommand(pool,{name:'polls',person,commandPrefix:'!',keepBrackets:true,publicOnly:true});
- assert.match(groupPolls.message,/Public Poll/);
- assert.doesNotMatch(groupPolls.message,/Leader Poll/);
+ assert.match(groupPolls.message,/\[Poll\] Public Poll/);
+ assert.doesNotMatch(groupPolls.message,/Leader Poll|Voted/);
+ const privatePolls=await sharedCommand(pool,{name:'polls',person,commandPrefix:'!',keepBrackets:true});
+ assert.match(privatePolls.message,/\[Voted\] Public Poll/);
 });
