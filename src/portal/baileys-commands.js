@@ -99,8 +99,13 @@ function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sen
     const db=getPool(),senderKey=identity.id?hash(signingKey,'sender',account,identity.id):null;
     if(now-lastPruned>=60000){await db.query("DELETE FROM baileys_inbound WHERE received_at<NOW()-INTERVAL '10 minutes'");lastPruned=now;}
     // Claim first so duplicate deliveries never consume the sender's rate limit.
-    const {rows:claimed}=await db.query('INSERT INTO baileys_inbound(digest) VALUES($1) ON CONFLICT DO NOTHING RETURNING digest',[hash(signingKey,'message',account,msg.key.id)]);
-    if(!claimed.length||!manager.isCurrent(sock)||msg.group&&!await manager.isApprovedGroup(msg.chat)||!allowRate(hash(signingKey,'rate',account,identity.rateId),now))continue;
+    const digest=hash(signingKey,'message',account,msg.key.id);
+    const {rows:claimed}=await db.query('INSERT INTO baileys_inbound(digest) VALUES($1) ON CONFLICT DO NOTHING RETURNING digest',[digest]);
+    if(!claimed.length||!manager.isCurrent(sock)||msg.group&&!await manager.isApprovedGroup(msg.chat))continue;
+    if(!allowRate(hash(signingKey,'rate',account,identity.rateId),now)){
+     await db.query('DELETE FROM baileys_inbound WHERE digest=$1',[digest]);
+     continue;
+    }
     const person=personalCommands.has(msg.name)||msg.name==='link'?await links.linkedPerson(db,accountKey,senderKey):null;
     const names=await enabledCommands(db,'whatsapp');
     const text=await command(db,accountKey,senderKey,identity.hint,msg,signingKey,person,names);
