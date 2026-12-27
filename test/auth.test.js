@@ -303,7 +303,7 @@ test('email confirmation accepts valid tokens behind proxies without weakening A
 }));
 
 test('canonical portal pages preserve routing and cache policy',()=>withServer(async base=>{
- for(const path of ['/','/assignments','/announcements','/events','/opportunities','/resources','/saved-files','/recruitment','/polls-feedback','/membership','/getting-started','/account','/settings','/donations','/notifications','/more','/events/']){
+ for(const path of ['/','/assignments','/deadlines','/announcements','/events','/opportunities','/resources','/saved-files','/recruitment','/polls-feedback','/membership','/getting-started','/account','/settings','/donations','/notifications','/more','/events/']){
   const result=await fetch(base+path);
   assert.equal(result.status,200,path);
   assert.equal(result.headers.get('cache-control'),'no-cache');

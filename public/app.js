@@ -30,7 +30,7 @@ const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','setting
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
 const deadlinesLink=portalLinks.get('tasks').cloneNode(true);
-deadlinesLink.href='/deadlines';deadlinesLink.dataset.pageLink='deadlines';deadlinesLink.dataset.hub='deadlines';
+deadlinesLink.href='/deadlines';deadlinesLink.dataset.pageLink='deadlines';deadlinesLink.dataset.portalAction='deadlines';
 deadlinesLink.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-schedule"/></svg><span>Deadlines</span>';
 portalLinks.get('tasks').after(deadlinesLink);portalLinks.set('deadlines',deadlinesLink);
 function el(tag,props={},...children){
@@ -253,6 +253,7 @@ function handleDocumentClick(event){
   const action=trigger.dataset.portalAction;
   if(trigger.closest('#accountMenu'))toggleAccountMenu(false);
   if(action==='home'||action==='more'||action==='account')navigatePortal(action);
+  else if(action==='deadlines'){navigatePortal('deadlines');state.view='current';state.overdueOnly=false;memberAssignmentFilter=null;$('peopleSearch').value='';render();}
   else if(action==='notifications'){navigatePortal('notifications');void refreshNotifications({force:true});}
   else if(action==='settings')$('openSettings').click();
   else if(['pos','financials'].includes(action)&&!portalLinks.get(action).hidden)window.TMCPos?.open(action);
