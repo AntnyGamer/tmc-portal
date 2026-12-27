@@ -13,6 +13,7 @@ const {startPollingWorker}=require('./src/process-utils');
 const {schema:DISCORD_SCHEMA,registerDiscord,startDiscord,configuration:discordConfiguration}=require('./src/portal/discord');
 const {schema:WHATSAPP_SCHEMA,registerWhatsApp,configuration:whatsappConfiguration}=require('./src/portal/whatsapp');
 const {integrationSchema:BOT_INTEGRATION_SCHEMA,registerBotIntegrations,commandSettingsSchema:BOT_COMMAND_SCHEMA}=require('./src/portal/bot-commands');
+const {registerPublicApi}=require('./src/portal/public-api');
 const pg = require('pg');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -102,7 +103,8 @@ registerNewsletterExclusions(app,{getDatabase:async()=>{
 }});
 const discordConfig=liveDeployment()?discordConfiguration():null,whatsappConfig=liveDeployment()?whatsappConfiguration():null;
 registerDiscord(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:discordConfig});
-registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
+const whatsappService=registerWhatsApp(app,{getPool:()=>pool,session,requireMember,requireAdmin,initDb,config:whatsappConfig});
+registerPublicApi(app,{getPool:()=>pool,initDb});
 // Signature verification must receive the exact bytes, before JSON parsing.
 app.post('/api/pos/square-webhook',express.raw({type:'application/json',limit:'256kb'}),
  (req,res)=>posServices?.square?posServices.square.webhook(req,res,initDb):res.sendStatus(404));
@@ -160,10 +162,12 @@ if(!TEST_MODE&&(!SESSION_KEY||!DATABASE_URL)){
 const pool=DATABASE_URL?new pg.Pool({connectionString:DATABASE_URL,max:5,connectionTimeoutMillis:8000,idleTimeoutMillis:30000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
 if(pool)pool.on('error',error=>console.error('Database connection error:',error.code||error.name));
 const botAccess={getPool:()=>pool,session,requireMember,requireAdmin};
-const baileysManager=createBaileysManager({getPool:()=>pool,initDb,signingKey:SESSION_KEY,preview:!liveDeployment()||TEST_MODE});
-baileysManager.setMessageHandler(createBaileysCommandHandler({getPool:()=>pool,signingKey:SESSION_KEY,manager:baileysManager}));
+const BAILEYS_AUTH_KEY=process.env.BAILEYS_AUTH_KEY||SESSION_KEY;
+const baileysLeaseClientFactory=DATABASE_URL?()=>new pg.Client({connectionString:DATABASE_URL,connectionTimeoutMillis:8000,statement_timeout:10000,query_timeout:12000,idle_in_transaction_session_timeout:15000}):null;
+const baileysManager=createBaileysManager({getPool:()=>pool,initDb,signingKey:BAILEYS_AUTH_KEY,preview:!liveDeployment()||TEST_MODE,leaseClientFactory:baileysLeaseClientFactory});
+baileysManager.setMessageHandler(createBaileysCommandHandler({getPool:()=>pool,signingKey:BAILEYS_AUTH_KEY,manager:baileysManager}));
 registerBaileysAdmin(app,{...botAccess,manager:baileysManager});
-registerBaileysAccount(app,{...botAccess,manager:baileysManager,signingKey:SESSION_KEY});
+registerBaileysAccount(app,{...botAccess,manager:baileysManager,signingKey:BAILEYS_AUTH_KEY});
 registerBotIntegrations(app,{...botAccess,configured:{discord:!!discordConfig,whatsapp:!!whatsappConfig}});
 const newResourcePreviews=new Map();
 const resourceRecency=createRecentResourceCounter({pool,drives:resourceDrives});
@@ -686,6 +690,12 @@ const integrationHealth=createIntegrationHealth(()=>{
    if(!newsletterSignupEnabled(env))throw Error('Newsletter configuration is incomplete.');
    return checked(()=>checkNewsletterQueue(pool),'No queue issues');
   }],
+  ['WhatsApp linked device',Boolean(live&&!TEST_MODE),async()=>{
+   const status=await baileysManager.getStatus();
+   if(!status.available||(!status.enabled&&status.status==='disabled'))return 'Configured';
+   if(status.status==='needs_pairing')return 'Unavailable';
+   return status.connected?'Reachable':'Configured';
+  }],
   // These providers may not grant read-only health-check scopes. Inspect
   // persistent delivery failures without sending test messages or declaring
   // a configured credential operational merely because no jobs are pending.
@@ -853,8 +863,10 @@ app.post('/api/account/password',session,requireMember,throttle('password-change
    AND password_hash=$4 AND EXISTS(SELECT 1 FROM portal_sessions WHERE id=$5 AND person_id=$1 AND expires_at>NOW())
    RETURNING name`,[req.user.personId,hash,req.user.version,account.password_hash,req.user.sid]);
   if(!result.rowCount)return false;
+  await client.query('DELETE FROM discord_oauth_states WHERE session_id IN (SELECT id FROM portal_sessions WHERE person_id=$1)',[req.user.personId]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await client.query('UPDATE discord_links SET person_id=NULL,checked_at=NULL WHERE person_id=$1',[req.user.personId]);
   await recordActivity(client,req.user,'person_edited',result.rows[0].name,'Personal password changed');
   return true;
  });
@@ -881,6 +893,7 @@ app.post('/api/account/deactivate',session,requireMember,throttle('deactivate'),
     WHERE id=$1`,[req.user.personId]);
   await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[req.user.personId]);
   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[req.user.personId]);
+  await client.query('UPDATE discord_links SET checked_at=NULL WHERE person_id=$1',[req.user.personId]);
   await recordActivity(client,req.user,'person_deactivated',account.name,'Self-deactivated; tasks and history retained');
  });
  if(response)return res.status(response.status).json({error:response.error});
@@ -1201,8 +1214,15 @@ app.patch('/api/people/:id',session,requireMember,requirePermission('members'),a
   if(previous.portal_type!==portalType)changes.push('Login category changed to '+portalType);
   if(previous.other_label!==savedLabel)changes.push('Other label changed to '+(savedLabel||'none'));
   if((previous.participation_mode??null)!==participationMode)changes.push('Participation changed to '+(participationMode==='in_person'?'In-person':participationMode==='remote'?'Remote':'Not specified'));
+  if(passwordHash)await client.query('DELETE FROM discord_oauth_states WHERE session_id IN (SELECT id FROM portal_sessions WHERE person_id=$1)',[id]);
   if(passwordHash||previous.is_admin!==isAdmin||previous.portal_type!==portalType)await client.query('DELETE FROM portal_sessions WHERE person_id=$1',[id]);
-  if(passwordHash){await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);changes.push('Personal password changed');}
+  if(passwordHash){
+   await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);
+   await client.query('UPDATE discord_links SET person_id=NULL,checked_at=NULL WHERE person_id=$1',[id]);
+   changes.push('Personal password changed');
+  }else if(JSON.stringify(previous.roles)!==JSON.stringify(ranks)||previous.portal_type!==portalType||previous.other_label!==savedLabel){
+   await client.query('UPDATE discord_links SET checked_at=NULL WHERE person_id=$1',[id]);
+  }
   if(membership)await saveMembershipDetails(client,id,membership,req.user,recordActivity);
   if(changes.length)await recordActivity(client,req.user,'person_edited',name,changes.join('; '));
   return rows.length?{status:200,body:rows[0]}:{status:404,body:{error:'Person not found.'}};
@@ -1224,6 +1244,7 @@ app.patch('/api/people/:id/active',session,requireMember,requirePermission('memb
    await client.query('DELETE FROM web_push_subscriptions WHERE person_id=$1',[id]);
    await client.query("UPDATE manual_membership_deliveries SET activation_hash=NULL,activation_expires_at=NULL WHERE person_id=$1 AND kind='activate'",[id]);
   }
+  await client.query('UPDATE discord_links SET checked_at=NULL WHERE person_id=$1',[id]);
   await recordActivity(client,req.user,active?'person_reactivated':'person_deactivated',previous.rows[0].name,'Member history and assigned tasks retained');
   return {status:200,body:{ok:true,active}};
  });
@@ -1292,6 +1313,7 @@ app.delete('/api/people/:id',session,requireMember,requirePermission('members'),
   const protectedTasks=await client.query(`SELECT 1 FROM tasks t JOIN portal_task_origins o ON o.task_id=t.id
    WHERE t.person_id=$1 AND o.source LIKE 'compliance:%' AND t.deleted_at IS NULL LIMIT 1`,[id]);
   if(protectedTasks.rowCount)return {status:409,body:{error:'Deactivate this account to preserve its filing and governance history.'}};
+  await client.query('UPDATE discord_links SET checked_at=NULL WHERE person_id=$1',[id]);
   const deleted=await client.query('DELETE FROM people WHERE id=$1 RETURNING name,roles',[id]);
   if(deleted.rowCount)await recordActivity(client,req.user,'person_removed',deleted.rows[0].name,'Former roles: '+(deleted.rows[0].roles||[]).join(', '));
   return deleted.rowCount?{status:200,body:{ok:true}}:{status:404,body:{error:'Person not found.'}};
@@ -2278,7 +2300,9 @@ if(require.main===module)initDb().then(()=>{
   memoryReservation.stop();
   const baileysStopped=Promise.resolve().then(()=>baileysManager.stop())
    .catch(error=>console.error('Linked-device shutdown failed:',error.code||error.name));
-  server.close(()=>baileysStopped.then(()=>pool.end()).then(()=>process.exit(0)));
+  const whatsappDrained=Promise.resolve().then(()=>whatsappService?.drain?.())
+   .catch(error=>console.error('WhatsApp shutdown drain failed:',error.code||error.name));
+  server.close(()=>Promise.all([baileysStopped,whatsappDrained]).then(()=>pool.end()).then(()=>process.exit(0)));
   setTimeout(()=>process.exit(1),25000).unref();
  }
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);

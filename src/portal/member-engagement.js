@@ -31,6 +31,20 @@ const schema = `
  CREATE INDEX IF NOT EXISTS hub_suggestions_person ON hub_suggestions(person_id,id DESC);
 `;
 
+async function voteOnPoll(db, actor, id, index, manage = false) {
+ const {rows:[item]} = await db.query(`SELECT question,cardinality(options) AS count,
+  (closed_at IS NOT NULL OR COALESCE(closes_at<=NOW(),FALSE)) AS closed FROM hub_polls
+  WHERE id=$1 AND (audience='all' OR audience=$2 OR $3) FOR UPDATE`,
+ [id,actor.gateType,manage]);
+ if (!item) throw problem('Poll not available.',404);
+ if (item.closed) throw problem('Voting has closed.',409);
+ if (!Number.isInteger(index) || index < 0 || index >= item.count) throw problem('Select a valid option.');
+ const {rowCount} = await db.query(`INSERT INTO hub_poll_votes(poll_id,person_id,option_index) VALUES($1,$2,$3)
+  ON CONFLICT DO NOTHING`,[id,actor.personId,index]);
+ if (!rowCount) throw problem('You already voted in this poll.',409);
+ return {question:item.question};
+}
+
 function registerEngagement(app, {pool,session,requireMember,safeId,recordActivity}) {
  const member = [session,requireMember];
  const manager = [...member,requireManager('engagement')];
@@ -74,16 +88,7 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
   const id = requiredId(req.params.id,safeId);
   const index = req.body?.option;
   await transaction(pool,req.user,async (db,actor) => {
-   const {rows:[item]} = await db.query(`SELECT cardinality(options) AS count,
-    (closed_at IS NOT NULL OR COALESCE(closes_at<=NOW(),FALSE)) AS closed FROM hub_polls
-    WHERE id=$1 AND (audience='all' OR audience=$2 OR $3) FOR UPDATE`,
-   [id,actor.gateType,canManage(actor,'engagement')]);
-   if (!item) throw problem('Poll not available.',404);
-   if (item.closed) throw problem('Voting has closed.',409);
-   if (!Number.isInteger(index) || index < 0 || index >= item.count) throw problem('Select a valid option.');
-   const {rowCount} = await db.query(`INSERT INTO hub_poll_votes(poll_id,person_id,option_index) VALUES($1,$2,$3)
-    ON CONFLICT DO NOTHING`,[id,actor.personId,index]);
-   if (!rowCount) throw problem('You already voted in this poll.',409);
+   await voteOnPoll(db,actor,id,index,canManage(actor,'engagement'));
   });
   res.json({ok:true});
  });
@@ -135,4 +140,4 @@ function registerEngagement(app, {pool,session,requireMember,safeId,recordActivi
  });
 }
 
-module.exports = {schema,registerEngagement};
+module.exports = {schema,registerEngagement,voteOnPoll};

@@ -35,6 +35,7 @@ for f in \
  etc/systemd/system/tmc-portal.service.d/60-website.conf \
  etc/systemd/system/tmc-portal.service.d/70-discord.conf \
  etc/tmc-portal/website-integration.env etc/tmc-portal/discord.env \
+ etc/tmc-portal/whatsapp.env \
  opt/tmc-deploy/deploy.sh opt/tmc-deploy/check-ci.py; do
  if [[ -e "/$f" || -L "/$f" ]]; then files+=("$f"); fi
 done

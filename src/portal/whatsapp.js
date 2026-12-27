@@ -5,7 +5,7 @@ const {createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
 const {safeEqualText}=require('../process-utils');
-const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationEnabled,requireIntegrationEnabled,sharedCommand,platformCommands,enabledCommands,registerCommandSettings,createPhoneBotLinks}=require('./bot-commands');
+const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationEnabled,requireIntegrationEnabled,sharedCommand,platformCommands,enabledCommands,registerCommandSettings,createPhoneBotLinks,dateTextForZone,createRateLimiter}=require('./bot-commands');
 
 const links=createPhoneBotLinks({linksTable:'whatsapp_links',challengesTable:'whatsapp_link_challenges',scopeColumn:'phone_number_id'});
 const schema=links.schema+`
@@ -108,7 +108,7 @@ async function command(db,config,message,now,fetcher,person,availableNames){
  if(name==='link'&&message.arg)return await links.linkChallenge(db,config.phoneId,digest(message.arg),message.senderKey,message.senderHint)?'Code received! Return to Settings in the TMC portal to confirm your connection.':'That linking code is invalid or has expired. Open Settings in the TMC portal to request a new code.';
  if(!supportedNames.includes(name))return 'I don\'t recognize that command. Send !help to see what\'s available.';
  if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
- const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',availableNames,fetcher});
+ const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',dateText:dateTextForZone(person?.time_zone),availableNames,fetcher,keepBrackets:true});
  if(!result)return null;
  const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
  if(name==='help')lines.push(`Need help? Email ${OWNER_EMAIL}. To disconnect, send !unlink or !stop.`);
@@ -128,6 +128,14 @@ async function reserveReply(db,config,message,now,person){
   return !!budget.length;
  });
 }
+async function releaseReservedReply(db,config,message,reservedAt){
+ try{
+  await withTransaction(db,async tx=>{
+   const released=await tx.query('UPDATE whatsapp_inbound SET reserved_at=NULL WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NOT NULL',[config.phoneId,message.id]);
+   if(released.rowCount)await tx.query('UPDATE whatsapp_reply_budget SET attempted=GREATEST(0,attempted-1) WHERE phone_number_id=$1 AND month=$2',[config.phoneId,monthOf(config,reservedAt)]);
+  });
+ }catch(error){console.error('WhatsApp budget release failed:',error.code||error.name);}
+}
 const numericErrorCode=value=>Number.isSafeInteger(value)&&value>=0&&value<=2147483647?value:null;
 async function recordReplyOutcome(db,phoneId,error=null){
  // Only provider HTTP status/codes and fixed categories are retained, never payloads or recipient details.
@@ -136,17 +144,20 @@ async function recordReplyOutcome(db,phoneId,error=null){
   await db.query("INSERT INTO whatsapp_diagnostics(phone_number_id,succeeded,failed,last_success_at,last_reply_status,recent_errors) VALUES($1,CASE WHEN $2::jsonb IS NULL THEN 1 ELSE 0 END,CASE WHEN $2::jsonb IS NULL THEN 0 ELSE 1 END,CASE WHEN $2::jsonb IS NULL THEN NOW() END,CASE WHEN $2::jsonb IS NULL THEN 'reply_accepted' ELSE 'reply_failed' END,CASE WHEN $2::jsonb IS NULL THEN '[]'::jsonb ELSE jsonb_build_array($2::jsonb||jsonb_build_object('at',NOW())) END) ON CONFLICT(phone_number_id) DO UPDATE SET succeeded=whatsapp_diagnostics.succeeded+EXCLUDED.succeeded,failed=whatsapp_diagnostics.failed+EXCLUDED.failed,last_success_at=GREATEST(whatsapp_diagnostics.last_success_at,EXCLUDED.last_success_at),last_reply_status=EXCLUDED.last_reply_status,recent_errors=CASE WHEN EXCLUDED.failed=0 THEN whatsapp_diagnostics.recent_errors ELSE jsonb_path_query_array(EXCLUDED.recent_errors||whatsapp_diagnostics.recent_errors,'$[0 to 9]') END",[phoneId,details]);
  }catch(error){console.error('WhatsApp diagnostics storage failed:',error.code||error.name);}
 }
-async function processMessage(db,config,message,fetcher,clock){
+async function processMessage(db,config,message,fetcher,clock,allowRate){
  if(!serviceWindow(message.stamp,clock())||!await integrationEnabled(db,'whatsapp'))return;
+ if(allowRate&&!allowRate(message.senderKey,clock()))return;
  const availableNames=await enabledCommands(db,'whatsapp');
  const person=availableNames.includes(message.name)&&(personalCommands.has(message.name)||message.name==='link')?await links.linkedPerson(db,config.phoneId,message.senderKey):null;
  const messageText=await command(db,config,message,new Date(clock()),fetcher,person,availableNames);
  const reservedAt=new Date(clock());
  if(!messageText||!await reserveReply(db,config,message,reservedAt,person))return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
- if(!await integrationEnabled(db,'whatsapp'))return;
  const sendingAt=new Date(clock());
- if(!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt))return;
+ if(!await integrationEnabled(db,'whatsapp')||!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt)){
+  await releaseReservedReply(db,config,message,reservedAt);
+  return;
+ }
  let response;
  try{
   response=await fetcher('https://graph.facebook.com/'+config.version+'/'+config.phoneId+'/messages',{
@@ -188,7 +199,8 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   const connection=!enabled?'paused':row.last_reply_status||(row.last_received_at?'received':'configured');
   res.json({available:true,enabled,connection,phoneNumber:config.phoneNumber,month:month.slice(0,7),attempted:row.attempted,limit:replyLimit,linked:row.linked,received:Number(row.received||0),succeeded:Number(row.succeeded||0),failed:Number(row.failed||0),lastReceivedAt:row.last_received_at||null,lastSuccessfulReplyAt:row.last_success_at||null,recentErrors});
  });
- if(!config)return;
+ if(!config)return {drain:async()=>{}};
+ const allowRate=createRateLimiter({perSender:4,globalLimit:30,windowMs:60_000}),pending=new Set();
  app.get('/whatsapp/webhook',(req,res)=>{
   const mode=req.query['hub.mode'],token=req.query['hub.verify_token'],challenge=req.query['hub.challenge'];
   if(mode!=='subscribe'||!safeEqualText(token,config.verifyToken)||typeof challenge!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(challenge))return res.sendStatus(403);
@@ -203,11 +215,16 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   try{await initDb();db=getPool();claimed=await claimMessages(db,config,messages,clock());}
   catch(error){console.error('WhatsApp webhook storage failed:',error.code||error.name);return res.sendStatus(503);}
   res.sendStatus(200);
-  for(const message of claimed){
-   if(!message.name)continue;
-   try{await processMessage(db,config,message,fetcher,clock);}
-   catch(error){console.error('WhatsApp command failed:',error.code||error.name);}
-  }
+  const work=(async()=>{
+   for(const message of claimed){
+    if(!message.name)continue;
+    try{await processMessage(db,config,message,fetcher,clock,allowRate);}
+    catch(error){console.error('WhatsApp command failed:',error.code||error.name);}
+   }
+  })();
+  pending.add(work);
+  work.finally(()=>pending.delete(work));
  });
+ return {drain:()=>Promise.allSettled([...pending])};
 }
-module.exports={schema,registerWhatsApp,configuration};
+module.exports={schema,registerWhatsApp,configuration,inboundMessages,signed,processMessage};

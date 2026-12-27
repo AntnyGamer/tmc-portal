@@ -2624,7 +2624,7 @@ function renderBotIntegration(platform,active,result){
  if(!status||typeof status.enabled!=='boolean'||typeof status.configured!=='boolean')throw Error('Unable to load bot controls.');
  active.status=status;
  toggle.hidden=!status.configured;
- toggle.title=status.enabled?'Pause bot':'Resume bot';toggle.setAttribute('aria-label',toggle.title);
+ toggle.title=status.enabled?(platform==='whatsapp'?'Pause Cloud API':'Pause bot'):(platform==='whatsapp'?'Resume Cloud API':'Resume bot');toggle.setAttribute('aria-label',toggle.title);
  toggle.querySelector('path').setAttribute('d',status.enabled?'M9 5v14M15 5v14':'m8 5 11 7-11 7z');
  message.textContent=status.configured&&!status.enabled&&platform==='discord'?'Commands and scheduled posts paused; role sync continues.':'';
  if(platform==='discord'){$('discordSyncCommands').hidden=$('discordSyncHint').hidden=!status.configured;$('discordSyncCommands').disabled=botIntegrationViews.discord.sync?.version===sessionVersion;}
@@ -3049,7 +3049,7 @@ function renderBaileysStatus(view,result){
  $('baileysAdminStatus').textContent=!available?'Linked-device support is unavailable.':status[result.status]||'Connection status unknown.';
  const account=String(result.account||''),phone=/^([1-9]\d{7,14})@s\.whatsapp\.net$/.exec(account),label=phone?'+'+phone[1]:account.includes('@')?'':account;
  $('baileysAdminAccount').textContent=label||result.accountName?'Account: '+[result.accountName,label].filter(Boolean).join(' · '):'';
- $('baileysAdminError').textContent=result.lastError?String(result.lastError):'';
+ $('baileysAdminError').textContent=result.lastError?String(result.lastError):(result.groupsTruncated?'Only the first 500 groups are shown.':'');
  $('baileysAdminActions').hidden=!available;
  const waiting=enabled&&['connecting','pairing','reconnecting'].includes(result.status);
  $('baileysAdminPairForm').hidden=!available||connected||waiting||hasSession;
@@ -3203,6 +3203,11 @@ for(const provider of Object.keys(whatsappLinkViews)){
  $(provider+'Connect').addEventListener('click',()=>void whatsappSettings('start',provider));
  $(provider+'Check').addEventListener('click',()=>void whatsappSettings('GET',provider));
  $(provider+'Confirm').addEventListener('click',()=>void whatsappSettings('confirm',provider));
+ $(provider+'CopyCode').addEventListener('click',async()=>{
+  const text=$(provider+'LinkMessage').textContent;
+  if(!text||$(provider+'LinkDetails').hidden)return;
+  $(provider+'Message').textContent=await copyText(text)?'Message copied. Send it privately to the bot.':'Copy the displayed message manually.';
+ });
  $(provider+'Disconnect').addEventListener('click',()=>{if(confirm('Disconnect this WhatsApp account?'))void whatsappSettings('DELETE',provider);});
 }
 $('settingsDialog').addEventListener('close',()=>{closeDiscordSettings();closeDiscordAdmin();closeWhatsappAdmin();clearAccountSessions();resetSettingsSections();});
