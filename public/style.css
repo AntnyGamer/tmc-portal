@@ -1156,7 +1156,7 @@ svg[hidden],#app [hidden],#registerAccessField[hidden]{display:none!important}
 #app .portal-nav-item:focus-visible{outline-offset:-3px}
 .portal-sidebar .portal-nav-item:focus-visible{outline-color:#fff}
 
-#app .portal-empty-state,.resource-preview-stage .portal-empty-state{
+#app .portal-empty-state,.admin-member-dashboard .portal-empty-state,.resource-preview-stage .portal-empty-state{
  display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;
  min-height:48px;margin:8px 0;padding:11px 14px;border:1px dashed var(--portal-line,var(--hub-border,#e5e2eb));
  border-radius:9px;background:var(--portal-bg,var(--hub-soft,#f5f5f9));
