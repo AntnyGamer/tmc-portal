@@ -24,11 +24,15 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
-const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
+const portalPages={home:'Home',tasks:'Assignments',deadlines:'Deadlines',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
+const landingPages=["home","tasks","deadlines","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
+const deadlinesLink=portalLinks.get('tasks').cloneNode(true);
+deadlinesLink.href='/deadlines';deadlinesLink.dataset.pageLink='deadlines';deadlinesLink.dataset.hub='deadlines';
+deadlinesLink.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-schedule"/></svg><span>Deadlines</span>';
+portalLinks.get('tasks').after(deadlinesLink);portalLinks.set('deadlines',deadlinesLink);
 function el(tag,props={},...children){
  const node=Object.assign(document.createElement(tag),props);
  node.append(...children);
@@ -36,7 +40,7 @@ function el(tag,props={},...children){
 }
 
 const moreGroups=[
- ['Activities',['tasks','events','opportunities','pos']],
+ ['Activities',['tasks','deadlines','events','opportunities','pos']],
  ['Community',['announcements','library','engagement','recruitment','socials']],
  ['Membership',['onboarding','rules','profile','offers'],'membershipGroup'],
  ['Management',['roster','applications','financials','donations','website'],'managementGroup'],
@@ -91,6 +95,8 @@ function navigatePortal(page,panel=null,hash='',replace=false){
  const link=portalLinks.get(page)||(page==='fundraisers'?portalLinks.get('financials'):null);
  if(!link)return;
  const app=$('app'),changed=app.dataset.page!==page;
+ if(page==='deadlines'){state.upcomingOnly=true;state.overdueOnly=false;}
+ else if(page==='tasks')state.upcomingOnly=false;
  if((changed||hash!==location.hash)&&!tourNavigating&&$('portalTourDialog').open)closePortalTour(false,false);
  portalNavigationRevision++;
  if(changed&&['pos','financials','fundraisers'].includes(app.dataset.page)&&!['pos','financials','fundraisers'].includes(page))window.TMCPos?.close();
