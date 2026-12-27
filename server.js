@@ -1234,6 +1234,8 @@ app.patch('/api/people/:id/active',session,requireMember,requirePermission('memb
  if(!id||typeof active!=='boolean')return res.status(400).json({error:'Choose an account and its active status.'});
  if(id===req.user.personId&&!active)return res.status(400).json({error:'You cannot deactivate your own account.'});
  const result=await permissionWrite('members')(req.user,async (client,current)=>{
+  // Match Discord role sync's people -> discord_links lock order, including for the host owner.
+  await client.query('SELECT id FROM people WHERE id=$1 FOR UPDATE',[id]);
   await guardAccount(client,current,id);
   const previous=await client.query('SELECT name,is_active FROM people WHERE id=$1 FOR UPDATE',[id]);
   if(!previous.rowCount)return {status:404,body:{error:'Person not found.'}};
