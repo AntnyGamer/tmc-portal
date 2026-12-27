@@ -2024,6 +2024,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app[data-page=pos] .pos-heading{background:#241b3b;border-radius:15px 15px 0 0;color:#fff;padding:12px 18px;margin:0;border:none;gap:14px}
 #app[data-page=pos] .pos-heading h2{letter-spacing:-.025em;font-weight:750}
 #app[data-page=pos] .pos-heading button{background:#403560;color:#fff;border:0;border-radius:9px}
+#app[data-page=pos] #posPanel .pos-heading button[data-pos="toggle-practice"]{height:42px;min-height:42px;padding-block:0}
 #app[data-page=pos] .pos-heading button:hover{background:var(--brand-purple)}
 #app[data-page=pos] .pos-heading button:focus-visible{outline-color:white}
 #app[data-page=pos] .pos-body{padding:clamp(20px,3vw,36px)}
