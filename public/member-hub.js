@@ -607,7 +607,7 @@
   form.querySelector('[data-photo-status]').textContent=text;
   return selection;
  }
- async function chooseEventPhoto(form,blob,label,selection=beginPhotoSelection(form,'Preparing photo...')) {
+ async function chooseEventPhoto(form,blob,label,selection=beginPhotoSelection(form,'Preparing photo…')) {
   const message=form.querySelector('[data-photo-status]');
   try{
    const data=await encodeEventPhoto(blob);
@@ -623,7 +623,7 @@
   const list=panel.querySelector('[data-photo-list]');
   const token=String((Number(list.dataset.load)||0)+1);list.dataset.load=token;
   list.dataset.folder=folder;list.dataset.page=page;delete list.dataset.retry;
-  list.textContent='Loading shared Resources...';
+  list.textContent='Loading shared Resources…';
   try{
    const query=new URLSearchParams({scope:'member'});
    if(folder)query.set('folder',folder);if(page)query.set('pageToken',page);
@@ -689,7 +689,7 @@
   if(!resourcePattern.test(target.dataset.photoResource))return;
   target.disabled=true;
   form.querySelector('[data-photo-upload]').value='';
-  const pending=beginPhotoSelection(form,'Loading shared photo...',target.dataset.photoResource);
+  const pending=beginPhotoSelection(form,'Loading shared photo…',target.dataset.photoResource);
   try{
    const response=await fetch('/api/resources/'+encodeURIComponent(target.dataset.photoResource)+'/file?scope=member',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(photoSelections.get(form)!==pending||!form.isConnected){await response.body?.cancel();return;}
@@ -712,7 +712,7 @@
    }finally{reader.releaseLock();}
    const blob=new Blob(chunks,{type:mime});
    if(form.isConnected&&authenticated()&&photoSelections.get(form)===pending){
-    form.querySelector('[data-photo-status]').textContent='Preparing photo...';
+    form.querySelector('[data-photo-status]').textContent='Preparing photo…';
     await chooseEventPhoto(form,blob,target.textContent,pending);
    }
   }catch(error){if(form.isConnected&&photoSelections.get(form)===pending){photoSelections.set(form,{error:error.message});syncPhotoHighlight(form);form.querySelector('[data-photo-status]').textContent=error.message;}}
@@ -2390,7 +2390,7 @@
     if(!fresh(token,version)||!canDo('content')||!element.isConnected)return;
     await request('offers','PATCH',{revision:data.revision,action:id?'update':'add',id,title:body.title,image});
    }else if (mode==='activity') {
-    if(target)target.textContent=id?'Saving...':section==='events'?'Creating event...':data.canManage?'Posting...':'Submitting...';
+    if(target)target.textContent=id?'Saving…':section==='events'?'Creating event…':data.canManage?'Posting…':'Submitting…';
     const unchanged=name=>{
      const field=element.elements.namedItem(name);
      return field&&(field.tagName==='SELECT'?field.selectedOptions[0]?.defaultSelected:activityTime(element,name)===activityTime(element,name,'defaultValue'));

@@ -131,7 +131,7 @@ function buildWebsitePanel(){
    <label>Old path <input required maxlength="180" name="source" placeholder="/old-page"></label>
    <label>Published destination <select name="target" required></select></label>
    <label>Response <select name="status"><option value="301">301 Permanent</option><option value="302">302 Temporary</option><option value="307">307 Temporary</option><option value="308">308 Permanent</option></select></label>
-   <button class="primary" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Cancel</button>
+   <button class="primary" type="submit" id="redirect-save" disabled>Save redirect</button><button class="small-btn" id="redirect-clear" type="button">Cancel</button>
   </form></details>
  </section>
  <section id="automations" data-website-section aria-labelledby="website-automations-title" hidden>
@@ -168,14 +168,14 @@ function buildWebsitePanel(){
    </div>
    <label>Message <textarea name="content" maxlength="1000" required></textarea></label>
    <label class="hub-check"><input type="checkbox" name="enabled"><span>Enable this rule when saved</span></label>
-   <div class="hub-tools website-actions"><button class="primary" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">Cancel</button></div>
+   <div class="hub-tools website-actions"><button class="primary" type="submit" id="automation-save" disabled>Save automation</button><button class="small-btn" type="button" id="automation-new">Cancel</button></div>
   </form></details>
   <details class="resources-admin"><summary>Recent executions</summary><div id="automation-history"></div></details>
   </div>
  </section>
   <dialog id="campaign-dialog" class="modal website-campaign-dialog" aria-labelledby="dialog-title">
    <div class="dialog-heading"><h2 id="dialog-title"></h2></div><div id="dialog-content"></div>
-   <form method="dialog" class="hub-tools"><button type="submit" class="small-btn" autofocus>Close</button></form>
+   <form method="dialog" class="hub-tools"><button type="submit" class="small-btn">Close</button></form>
   </dialog>
  `;
 }
