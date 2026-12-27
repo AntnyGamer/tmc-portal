@@ -96,7 +96,23 @@ const openApiSpec=Object.freeze({
  }
 });
 
+const STATS_CACHE_TTL=60_000;
+const STATS_CACHE_STALE=30_000;
+
 function registerPublicApi(app,{getPool,initDb,fetcher=fetch,clock=()=>new Date()}){
+ let statsCache=null,statsCacheUntil=0,statsRefresh=null;
+ const refreshStats=()=>{
+  if(statsRefresh)return statsRefresh;
+  statsRefresh=(async()=>{
+   await initDb();
+   const stats=await orgStats(getPool(),clock());
+   if(!publicCalendarFeed()){delete stats.past_events;delete stats.upcoming_events;}
+   statsCache=stats;
+   statsCacheUntil=Date.now()+STATS_CACHE_TTL;
+   return stats;
+  })().finally(()=>{statsRefresh=null;});
+  return statsRefresh;
+ };
  const cors=(_req,res,next)=>{
   res.set('Access-Control-Allow-Origin','*');
   next();
@@ -120,10 +136,14 @@ function registerPublicApi(app,{getPool,initDb,fetcher=fetch,clock=()=>new Date(
   res.json(payload);
  });
  app.get('/api/public/stats',cors,async(_req,res)=>{
-  await initDb();
-  const stats=await orgStats(getPool(),clock());
-  if(!publicCalendarFeed()){delete stats.past_events;delete stats.upcoming_events;}
-  res.json(stats);
+  res.set('Cache-Control','public, max-age=60, stale-while-revalidate=30');
+  const now=Date.now();
+  if(statsCache&&now<statsCacheUntil)return res.json(statsCache);
+  if(statsCache&&now<statsCacheUntil+STATS_CACHE_STALE){
+   if(!statsRefresh)refreshStats().catch(error=>console.error('Public statistics refresh failed:',error.code||error.name));
+   return res.json(statsCache);
+  }
+  res.json(await refreshStats());
  });
 }
 
