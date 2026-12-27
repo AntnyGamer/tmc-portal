@@ -1678,6 +1678,15 @@
    <span>${esc(item.message)}</span><time datetime="${esc(item.created_at)}">${esc(dateTimeString(item.created_at))}</time></button>`).join('')+
    (hubCursor?button('older-hub','Older membership updates','','','text-btn'):'');
   cardList(extraNotices,html);
+  // Portal alerts and member activity arrive from separate endpoints. Merge
+  // their rendered rows so the notification center is chronological as one list.
+  const list=$('notificationsList');
+  const rows=[...list.children,...extraNotices.children].filter(item=>item.matches('.notification-item'));
+  if(rows.length){
+   rows.sort((a,b)=>Date.parse(b.querySelector('time')?.dateTime||'')-Date.parse(a.querySelector('time')?.dateTime||''));
+   const older=[...extraNotices.children].filter(item=>!item.matches('.notification-item'));
+   list.replaceChildren(...rows,...older);
+  }
  }
 
  async function loadNotices(older=false) {
