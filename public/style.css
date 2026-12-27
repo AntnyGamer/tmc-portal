@@ -2083,6 +2083,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .fin-fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .fin-fund-card{gap:10px}
 .fin-fund-stats{margin:0!important;padding:12px!important}
+#posPanel .fin-fund-stats strong{font-size:18px;white-space:nowrap}
 #posPanel .fin-fund-stats>div:last-child strong{color:var(--portal-text)}
 #posPanel .fin-fund-stats>div:nth-child(3) strong{color:var(--portal-accent)}
 .fin-more{border:1px solid var(--portal-line)!important;border-radius:13px;background:var(--portal-surface);padding:0 var(--section-pad)!important}
