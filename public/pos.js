@@ -1030,7 +1030,15 @@
      cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
-    case 'toggle-practice':practiceMode=!practiceMode;return register();
+    case 'toggle-practice':{
+     practiceMode=!practiceMode;
+     control.textContent='Practice: '+(practiceMode?'On':'Off');
+     control.setAttribute('aria-pressed',String(practiceMode));
+     const body=panel.querySelector('.pos-body'),label=body?.querySelector('.pos-test');
+     if(practiceMode&&!label)body?.insertAdjacentHTML('afterbegin',sandboxLabel);
+     else if(!practiceMode)label?.remove();
+     return updateTotal();
+    }
     case 'card-flow':cart.cardFlow=control.dataset.flow;return submitPayment();
     case 'cash':$('posTendered').value=amt(Number(amount));return change();
     case 'receipt':return shareReceipt();
