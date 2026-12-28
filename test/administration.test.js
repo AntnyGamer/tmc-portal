@@ -165,7 +165,7 @@ test('buildLedgerEntries and syncLedgerEntries append verified transactions auto
   {id:'exp1',day:'2026-12-11',amount:-1500,kind:'expense',method:'bank',category:'Supplies',label:'Paper',pending:false,review_state:'reviewed',matched_sale:null},
   {id:'trf1',day:'2026-12-11',amount:5000,kind:'transfer',method:'bank',category:'Transfer',label:'From savings',pending:false,review_state:'reviewed',matched_sale:null},
   {id:'inc1',day:'2026-12-12',amount:3300,kind:'income',method:'bank',category:'Income',label:'Standalone check',pending:false,review_state:'reviewed',matched_sale:null,fundraiser:'f1'},
-  {id:'dup1',day:'2026-12-12',amount:10000,kind:'income',method:'bank',category:'Income',label:'Overlap',pending:false,review_state:'reviewed',matched_sale:null}
+  {id:'dup1',day:'2026-12-12',amount:10000,kind:'income',method:'bank',category:'Income',label:'Overlap',pending:false,review_state:'reviewed',matched_sale:null,account_label:'Checking',account_mask:'1234'}
  ];
  const entries=buildLedgerEntries([sale,unverified,oldSale],[],bank,'2026-12-05');
  assert.equal(entries.some(e=>e.reference==='TMC-UNVERIFD'),false);
@@ -183,6 +183,8 @@ test('buildLedgerEntries and syncLedgerEntries append verified transactions auto
  assert.equal(buildLedgerEntries([sale,unverified,oldSale],rows,bank,'2026-12-05').length,0);
  assert.equal(ledgerReport([sale],rows,bank.filter(b=>b.id!=='dup1')).count,0);
  assert.equal(ledgerReport([sale],rows,bank).count,1,'overlapping unlinked bank deposit stays in review');
+ const detail=ledgerReport([sale],rows,bank).unlinkedDeposits[0];
+ assert.deepEqual([detail.id,detail.day,detail.amount,detail.label,detail.account,detail.mask],['dup1','2026-12-12',10000,'Overlap','Checking','1234']);
  // Verify syncLedgerEntries leaves unknown column D untouched and deduplicates against live rows (no developerMetadata quota limit).
  const requests=[],sheetValues=[['Date','Account','Type','Custom Col','Money in','Money out','Receipt / reference'],[date,'Cash','Donation','keep me',10,'','manual-1']];
  const ledgerId='1'.repeat(24);

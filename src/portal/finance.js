@@ -22,7 +22,7 @@ const schema=`
 
 function report(){
  const ends=fiscalPeriods(new Date().getUTCFullYear()+1);
- const data={periods:{},issues:[],count:0,linked:0};
+ const data={periods:{},issues:[],count:0,linked:0,unlinkedDeposits:[]};
  function issue(message){
   data.count++;
   if(data.issues.length<50)data.issues.push(message);
@@ -339,13 +339,16 @@ function ledgerReport(sales,rows,bank=[],history){
  }
  for(const sale of sales)if(sale.paid&&sale.status!=='void'&&!counts.has(sale.id))
   issue(sale.day+' · Missing verified ledger entry for '+sale.id);
- for(const tx of bank)if(tx.kind==='income'&&!tx.pending&&tx.review_state!=='ignored'&&!booked.has(tx.id))
+ for(const tx of bank)if(tx.kind==='income'&&!tx.pending&&tx.review_state!=='ignored'&&!booked.has(tx.id)){
   issue(tx.day+' · Bank deposit without a verified ledger link. Check for a transfer or batched payout.');
+  data.unlinkedDeposits.push({id:tx.id,day:tx.day,amount:tx.amount,label:tx.label,account:tx.account_label,mask:tx.account_mask,method:tx.method,category:tx.category,review_state:tx.review_state,note:tx.review_note});
+ }
  if(historical?.balance){
   const closing=entries.filter(r=>r.account==='Nonprofit checking'&&r.type==='Transfer'&&
    r.credit===historical.balance&&r.day>historical.lastDay);
   issue(closing.length===1?'Xpress · Missing closing withdrawal for '+closing[0].label+' (transfer excluded)':
    'Xpress · Check remaining balance and transfer to checking.');
+  if(closing.length===1)data.xpressClosing={row:closing[0].label,day:closing[0].day,amount:closing[0].credit,account:closing[0].account};
  }
  if(history===null)issue('Xpress · Connect the historical ledger to calculate lifetime proceeds.');
  if(uncertainRefund)issue('Resolve unlinked refunds before publishing the fundraising total.');
@@ -475,7 +478,8 @@ async function refreshFinance(db,sheet,env=process.env){
   await save('Donation log',async()=>donationReport(sales,await sheet.donationRows()));
   if(env.TMC_FINANCIAL_LEDGER_ID)await save('Current ledger',async()=>{
    const {rows:bank}=await db.query(`SELECT t.id,t.payment_ref,t.matched_sale,t.tx_date::text AS day,
-    t.amount,t.kind,t.method,t.category,t.label,t.fundraiser,t.pending,t.review_state,(${possibleCashBatch}) AS possible_cash_batch FROM pos_bank_transactions t
+    t.amount,t.kind,t.method,t.category,t.label,t.fundraiser,t.pending,t.review_state,t.review_note,
+    a.label AS account_label,a.mask AS account_mask,(${possibleCashBatch}) AS possible_cash_batch FROM pos_bank_transactions t
     JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
     WHERE t.matched_sale IS NOT NULL OR t.review_state<>'ignored'`);
    let history=null;

@@ -514,6 +514,8 @@
    const thresholds=(report.registration||[]).map(item=>'<p>Register gifts through FY ending '+e(item.end)+': '+money(item.gross)+
     (item.excess?'. Check NJ registration now (est. '+e(item.excess)+').':'. Approaching $10,000 threshold.')+'</p>').join('');
    const issues=report.issues.map(note=>'<li>'+e(note)+'</li>').join('');
+   const deposits=(report.unlinkedDeposits||[]).map(t=>`<button type="button" class="pos-line fin-tx-row" data-pos="bank-detail" data-id="${e(t.id)}"><span><strong>${e(t.label||'Unlinked bank deposit')}</strong><small>${e(t.day)} · ${e(t.account||'Bank account')}${t.mask?' ••••'+e(t.mask):''} · ${e(t.category||t.method||'Deposit')}</small>${t.note?`<small>${e(t.note)}</small>`:''}</span><strong class="fin-in">${money(t.amount)}</strong></button>`).join('');
+   const xpress=report.xpressClosing?`<div class="pos-sync-alert"><small>Historical ledger is read-only. Check the corresponding transfer in the current Transactions tab: ${e(report.xpressClosing.row)} · ${e(report.xpressClosing.day)} · ${money(report.xpressClosing.amount)}.</small></div>`:'';
    const picker=periods.length
     ?`<div class="fin-period-picker">
       ${years.length>1?`<label>Year<select data-summary-year="${e(source)}">${years.map(y=>`<option value="${e(y)}"${selected(y===year)}>${e(y)}</option>`).join('')}</select></label>`:''}
@@ -525,11 +527,11 @@
     (report.fundraising?'<p>Current '+money(report.fundraising.money_added)+' · Xpress '+money(report.fundraising.money_from_og_account)+'</p>':'')+
     (source!=='Register'?'<small>'+report.linked+' register links'+(report.manual?' · '+report.manual+' manual gifts excluded':'')+'</small>':'')+
     thresholds+
-    (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+
+    (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+deposits+xpress+
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
     picker+'</section>';
   });
-  return '<details class="fin-summaries"><summary>Monthly & annual summaries'+(count?': '+count+' to check':'')+'</summary>'+
+  return '<details class="fin-summaries" open><summary>Monthly & annual summaries'+(count?': '+count+' to check':'')+'</summary>'+
    '<div class="pos-stack">'+entries.join('')+'</div></details>';
  }
  function bankRowHtml(t){
