@@ -206,12 +206,14 @@
  const items=()=>Object.entries(cart.counts).filter(([,qty])=>qty).map(([i,quantity])=>({index:Number(i),quantity}));
  const total=()=>items().reduce((sum,p)=>sum+fund.products[p.index].price*p.quantity,cart.custom);
  const sandboxLabel='<p class="pos-test">Practice mode: No real payment</p>';
- function register(){
+ function register(preservePayment=false){
   const manage=registerTools()+(fund&&!info.preview?button('toggle-practice','Practice: '+(practiceMode?'On':'Off'),'small-btn','aria-pressed="'+practiceMode+'"'):'');
   if(!fund){
    layout('Register','<div class="pos-stack"><p class="portal-empty-state">Register unavailable</p><div class="pos-line">'+button('reload','Refresh')+button('recent','Recent payments')+'</div></div>',manage);
    return;
   }
+  const paymentOptions=preservePayment?panel.querySelector('.pos-pay'):null;
+  paymentOptions?.remove();
   const donation=cart.kind==='donation',contactLabel=donation?'Donor':'Customer';
   const products=fund.products.map((p,i)=>p.soldOut?`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span><small>Sold out</small></div>`:`<div class="pos-line"><span>${e(p.name)}: ${money(p.price)}</span>
    ${button('remove','−','small-btn',`data-index="${i}" aria-label="Remove ${e(p.name)}"`)}
@@ -233,7 +235,8 @@
      ${fund.methods.length?'':'<p>No payment methods enabled. Ask a manager to update settings.</p>'}
      ${button('recent','Recent payments')}
     </div>
-   </div>`,manage);
+   </div>`,manage,preservePayment);
+  if(paymentOptions)panel.querySelector('.pos-pay')?.replaceWith(paymentOptions);
   updateTotal();
  }
  function updateTotal(){
@@ -519,6 +522,8 @@
      <div data-summary-body="${e(source)}">${summaryTotalsHtml(report.periods[activePeriod])}</div>`
     :'<small>No periods recorded yet.</small>';
    return '<section class="fin-summary-source"><div class="fin-summary-head"><h4>'+e(source)+'</h4><small>Checked'+e(stamp)+'</small></div>'+
+    (report.fundraising?'<p>Current '+money(report.fundraising.money_added)+' · Xpress '+money(report.fundraising.money_from_og_account)+'</p>':'')+
+    (source!=='Register'?'<small>'+report.linked+' register links'+(report.manual?' · '+report.manual+' manual gifts excluded':'')+'</small>':'')+
     thresholds+
     (issues?'<details><summary>'+report.count+' to check</summary><ul>'+issues+'</ul>'+
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
@@ -537,7 +542,7 @@
  }
  function regRowHtml(row){
   return `<button type="button" class="pos-line fin-tx-row" data-pos="detail" data-id="${row.id}">
-   <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]||e(row.method)} · ${row.kind}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
+   <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.paid_at||row.created_at))} · ${names[row.method]||e(row.method)} · ${row.kind}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
    <span class="fin-tx-meta"><span class="fin-source fin-source-reg">Register</span><small class="sale-state sale-${row.status}">${states[row.status]||e(row.status)}</small></span>
    <strong>${money(row.amount)}</strong>
   </button>`;
@@ -545,6 +550,11 @@
  function renderOverview(){
   const b=fin.bank,r=fin.register,st=fin.status;
   const reviewCount=fin.review.totalCount;
+  const ledger=fin.reviews?.find(row=>row.source==='Current ledger');
+  const raised=ledger?.report?.fundraising;
+  const ledgerStatus=!st.ledgerConfigured?'Ledger not connected':!ledger?'Awaiting ledger sync':
+   ledger.unavailable?'Ledger unavailable':Date.now()-Date.parse(ledger.checked_at)>45*60_000?'Ledger out of date':
+   raised?'Verified proceeds · '+money(raised.total_raised):'Fundraising total unavailable';
   const syncFailed=r.donationSync?.failed||0,syncPending=r.donationSync?.pending||0;
   const acctPrompt=b.needsAccountSelection
    ?`<section class="fin-callout"><h3>Choose TMC’s bank account</h3><p>Fulton Bank returned ${b.accounts.length} checking accounts. Select which account(s) belong to The Moral Coalition before showing balances or transactions.</p>${accountChooser(b.accounts,b.pinnedAccount)}</section>`:'';
@@ -559,13 +569,14 @@
    ?`<div class="pos-sync-alert"><span><strong>${reviewCount}</strong> item${reviewCount===1?'':'s'} need review</span>${button('goto-review','Review now','primary')}</div>`:'';
   const recent=[
    ...b.recentTransactions.map(t=>({sort:t.tx_date+'T12:00:00Z',html:bankRowHtml(t)})),
-   ...r.recentSales.map(s=>({sort:s.created_at,html:regRowHtml(s)}))
+   ...r.recentSales.map(s=>({sort:s.paid_at||s.created_at,html:regRowHtml(s)}))
   ].sort((a,b)=>String(b.sort).localeCompare(String(a.sort))).slice(0,6);
   return `<div class="pos-stack">
    ${st.preview?sandboxLabel:''}
    ${acctPrompt}
    ${bankCard}
    ${reviewBanner}
+   ${st.preview?'':'<small>'+e(ledgerStatus)+'</small>'}
    <section class="pos-report-block">
     <div class="pos-line"><h3>Register & donations</h3>${button('goto-reg-tx','View all')}</div>
     <div class="pos-stats">
@@ -630,15 +641,17 @@
  function renderReview(){
   const {bankItems,emailItems,pendingActions,openSales}=fin.review;
   const syncFailed=fin.register.donationSync?.failed||0;
-  if(!bankItems.length&&!emailItems.length&&!pendingActions.length&&!syncFailed){
+  const unresolved=(fin.reviews||[]).filter(r=>r.unavailable||r.report?.count);
+  if(!bankItems.length&&!emailItems.length&&!pendingActions.length&&!syncFailed&&!unresolved.length){
    return '<div class="pos-report-block"><p class="portal-empty-state">All caught up — nothing needs review.</p></div>';
   }
   const bankHtml=bankItems.map(t=>{
-   const matches=t.amount>0&&['zelle','bank','cashapp'].includes(t.method)
-    ?openSales.filter(s=>s.amount===t.amount&&(t.method==='bank'||s.method===t.method)):[];
+   const matches=t.kind==='income'&&!t.matched_sale&&t.amount>0&&['zelle','bank','cashapp'].includes(t.method)
+    ?openSales.filter(s=>s.amount===t.amount&&(!t.payment_ref||t.payment_ref===s.payment_ref)&&(t.method==='bank'||s.method===t.method)):[];
    return `<div class="pos-event-card">
     <div class="pos-line"><strong>${e(t.label)}</strong><strong class="fin-in">${signedMoney(t.amount)}</strong></div>
     <small>${e(t.tx_date)} · ${e(t.account_label)}${t.account_mask?' ••••'+e(t.account_mask):''}${t.payment_ref?' · Ref: '+e(t.payment_ref):''}</small>
+    ${t.review_note?`<small>${e(t.review_note)}</small>`:''}
     ${matches.length?`<form class="pos-stack" data-bank-link="${e(t.id)}">
      <label>Match register payment<select name="saleId" required>${matches.map(s=>`<option value="${e(s.id)}">${e(s.title)} · ${money(s.amount)} · ${states[s.status]||s.status}${s.payment_ref?' · '+e(s.payment_ref):''}</option>`).join('')}</select></label>
      <button type="submit" class="primary small-btn">Link deposit</button>
@@ -651,7 +664,7 @@
    </div>`;
   }).join('');
   const emailHtml=emailItems.map(ev=>{
-   const matches=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.status==='awaiting_transfer'&&s.method===ev.method&&s.amount===ev.amount):[];
+   const matches=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.status==='awaiting_transfer'&&s.method===ev.method&&s.amount===ev.amount&&(!ev.payment_ref||s.payment_ref===ev.payment_ref)):[];
    return `<div class="pos-event-card">
     <div class="pos-line"><strong>${names[ev.method]||e(ev.method)} email${ev.amount?': '+money(ev.amount):''}</strong><small>${ev.match_state==='conflict'?'Needs check':'Unmatched'}</small></div>
     <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
@@ -679,7 +692,8 @@
     ${fin.status.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
    </div>
    ${syncFailed?`<div class="pos-sync-alert"><span><strong>${syncFailed}</strong> donation sheet update${syncFailed===1?'':'s'} failed</span>${button('retry-sync','Retry sync','primary')}</div>`:''}
-   ${bankItems.length?`<section class="pos-report-block"><h3>Bank deposits (${bankItems.length})</h3><div class="pos-stack">${bankHtml}</div></section>`:''}
+   ${financialReviews(unresolved)}
+   ${bankItems.length?`<section class="pos-report-block"><h3>Bank transactions (${bankItems.length})</h3><div class="pos-stack">${bankHtml}</div></section>`:''}
    ${emailItems.length?`<section class="pos-report-block"><h3>Payment emails (${emailItems.length})</h3><div class="pos-stack">${emailHtml}</div></section>`:''}
    ${pendingActions.length?`<section class="pos-report-block"><h3>Open checkouts & refunds (${pendingActions.length})</h3><div class="pos-history">${pendingHtml}</div></section>`:''}
   </div>`;
@@ -767,8 +781,8 @@
   }
   if(!row)throw Error('Transaction not found. Refresh and try again.');
   bankTx=row;
-  const matches=row.amount>0&&!row.matched_sale&&['zelle','bank','cashapp'].includes(row.method)
-   ?(fin.review.openSales||[]).filter(s=>s.amount===row.amount&&(row.method==='bank'||s.method===row.method)):[];
+  const matches=row.kind==='income'&&!row.pending&&row.amount>0&&!row.matched_sale&&['zelle','bank','cashapp'].includes(row.method)
+   ?(fin.review.openSales||[]).filter(s=>s.amount===row.amount&&(!row.payment_ref||row.payment_ref===s.payment_ref)&&(row.method==='bank'||s.method===row.method)):[];
   layout('Bank transaction',`<div class="pos-stack pos-narrow">
    <div class="pos-total"><span>${e(row.label)} · ${e(row.tx_date)}</span><strong class="${row.amount>0?'fin-in':'fin-out'}">${signedMoney(row.amount)}</strong></div>
    <small>${e(row.account_label)}${row.account_mask?' ••••'+e(row.account_mask):''} · ${e(row.category)} · ${bankStates[row.review_state]||e(row.review_state)}${row.pending?' · Pending':''}${row.payment_ref?' · Ref: '+e(row.payment_ref):''}</small>
@@ -917,7 +931,7 @@
   const current=epoch;
   const {rows}=await get('recent?practice='+practiceMode);
   if(current!==epoch)return;
-  layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
+  layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.paid_at||row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
  }
 
  panel.addEventListener('submit',event=>{
@@ -1027,7 +1041,7 @@
     case 'purchase':case 'donation':
      if(cart.kind===action)return;
      if(action==='donation'&&items().length&&!window.confirm('Remove the products to record a donation?'))return;
-     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register();
+     cart.kind=action;cart.counts={};if(action==='purchase'){delete cart.donor.date;delete cart.donor.restriction;delete cart.donor.acknowledge;}return register(true);
     case 'add':case 'remove':cart.counts[index]=(cart.counts[index]||0)+(action==='add'?1:-1);return updateTotal();
     case 'method':return payment(method);
     case 'toggle-practice':{

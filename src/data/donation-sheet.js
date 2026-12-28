@@ -3,13 +3,39 @@ const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
 const {createGoogleOwnerClient,OWNER_EMAIL}=require('./google-auth');
 // Fixed existing spreadsheet. No caller can select a different file or Google URL.
+const SHEETS_BASE='https://sheets.googleapis.com/v4/spreadsheets/';
 const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
-const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
+const BASE=SHEETS_BASE+SPREADSHEET_ID;
 const PAGE_SIZE=25;
+const EASTERN_DAY=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+const easternDay=(value=Date.now())=>EASTERN_DAY.format(new Date(value));
+const normalizeRef=v=>String(v??'').trim().replace(/^#+/,'').toLowerCase();
+function spreadsheetBase(id,label='ledger'){
+ if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid '+label+' configuration.');
+ return SHEETS_BASE+id;
+}
 function columnName(index){let result='';for(let i=index;i>0;i=Math.floor((i-1)/26))result=String.fromCharCode(65+(i-1)%26)+result;return result;}
 function sheetRange(sheet,range){
  const escapedTitle=sheet.title.replaceAll("'", "''");
  return "'" + escapedTitle + "'!" + range;
+}
+function dateSerial(day){
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw failure('Invalid financial ledger date.');
+ const serial=Math.round(Date.parse(day+'T00:00:00Z')/86400000)+25569;
+ if(!Number.isFinite(serial))throw failure('Invalid financial ledger date.');
+ return serial;
+}
+function checkLedgerHeaders(header){
+ if(!header||['Date','Account','Type'].some((label,i)=>header[i]!==label)||
+    ['Money in','Money out','Receipt / reference'].some((label,i)=>header[i+4]!==label))
+  throw failure('Financial ledger headers changed.');
+}
+// The sync worker and the read-only review must agree on corrected gifts.
+function donationValues(sale){
+ const gift=sale.kind==='donation'&&sale.status!=='void';
+ return {gift,cents:gift?sale.amount-sale.refunded:0,
+  method:{cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App',gofundme:'GoFundMe'}[sale.method],
+  status:sale.kind==='purchase'?'Corrected to purchase':sale.status};
 }
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
  const ownerClient=createGoogleOwnerClient({
@@ -113,32 +139,35 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(headers.slice(0,7).some((h,i)=>value(rows[0],i)!==h))throw failure('Donation log headers changed.');
   const extra=headers.slice(7),initialized=extra.every((h,i)=>value(rows[0],i+7)===h);
   if(!initialized&&rows.some(r=>r?.values?.slice(7,11).some(c=>c.userEnteredValue)))throw failure('Donation log register columns are occupied.');
-  const matches=rows.map((r,i)=>value(r,7)===sale.id?i:-1).filter(i=>i>0);
+  const matches=rows.map((r,i)=>value(r,7).trim().toLowerCase()===sale.id.toLowerCase()?i:-1).filter(i=>i>0);
   if(matches.length>1)throw failure('Duplicate register donation IDs.');
-  const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
-  if(!matches.length&&!eligible)return;
+  const {gift,cents,method,status}=donationValues(sale);
+  if(!matches.length&&(!gift||!sale.paid_at))return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
-  const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
-  const serial=Math.round(Date.parse(date)/86400000)+25569;
-  if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
-  const amount=eligible?(sale.amount-sale.refunded)/100:0;
-  const status=sale.kind!=='donation'?'Corrected to purchase':sale.status;
-  const method={cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method];
+  const date=sale.donor?.date||easternDay(sale.paid_at);
+  const serial=dateSerial(date);
+  const amount=cents/100;
   const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
   const update=(row,col,values)=>({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values:values.map(cell)}],fields:'userEnteredValue'}});
   const requests=[];
   if(!initialized)requests.push(update(0,7,extra));
   if(matches.length){
-   requests.push(update(matches[0],4,[amount]),update(matches[0],8,[method,status,sale.title]));
+   requests.push(update(matches[0],4,[amount,serial]),update(matches[0],8,[method,status,sale.title]));
   }else{
-   // The metadata ID is unique within the spreadsheet. Creating it atomically
-   // with the row prevents a delayed or lost append response from duplicating it.
-   const metadataId=(crypto.createHash('sha256').update(sale.id).digest().readUInt32BE(0)&0x7fffffff)||1;
+   // Avoid spreadsheet-level developerMetadata (30,000-char cap). Server lease
+   // + column H lookup prevent duplicates across retries without capping rows.
+   let lastNonEmpty=0;
+   for(let i=1;i<rows.length;i++){
+    if(rows[i]?.values?.slice(0,11).some(c=>c?.userEnteredValue&&Object.keys(c.userEnteredValue).length>0))lastNonEmpty=i;
+   }
+   const nextRow=lastNonEmpty+1;
+   if(nextRow>=sheet.gridProperties.rowCount){
+    requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:nextRow+1-sheet.gridProperties.rowCount}});
+   }
    const donor=sale.donor||{};
-   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title].map(cell);
-   values[5].userEnteredFormat={numberFormat:{type:'DATE',pattern:'M/d/yyyy'}};
-   requests.push({createDeveloperMetadata:{developerMetadata:{metadataId,metadataKey:'tmc_register_donation',metadataValue:sale.id,visibility:'DOCUMENT',location:{spreadsheet:true}}}},
-    {appendCells:{sheetId:sheet.sheetId,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title];
+   const dateFormatCell={userEnteredValue:{numberValue:serial},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}};
+   requests.push(update(nextRow,0,values),{updateCells:{start:{sheetId:sheet.sheetId,rowIndex:nextRow,columnIndex:5},rows:[{values:[dateFormatCell]}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
   }
   await request({url:BASE+':batchUpdate',method:'POST',data:{requests}});
  }
@@ -162,13 +191,69 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return rows;
  }
  async function ledgerRows(id){
-  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
-  const [header,...rows]=await columns('https://sheets.googleapis.com/v4/spreadsheets/'+id,
+  const [header,...rows]=await columns(spreadsheetBase(id),
    {title:'Transactions'},'A8:C','E8:G',3);
-  if(['Date','Account','Type','Money in','Money out','Receipt / reference'].some((label,i)=>header?.[i]!==label))
-   throw failure('Financial ledger headers changed.');
+  checkLedgerHeaders([header?.[0],header?.[1],header?.[2],null,header?.[3],header?.[4],header?.[5]]);
   return rows;
  }
- return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows};
+ async function syncLedgerEntries(id,entries){
+  const ledgerBase=spreadsheetBase(id);
+  if(!entries?.length)return {written:0};
+  const {data:meta}=await request({url:ledgerBase,method:'GET',
+   params:{fields:'sheets(properties(sheetId,title,gridProperties))'}});
+  const sheet=meta.sheets?.find(s=>s.properties?.title==='Transactions')?.properties;
+  if(!sheet?.gridProperties||sheet.gridProperties.columnCount<7)
+   throw failure('Financial ledger Transactions tab is unavailable.');
+  const {data:table}=await request({url:ledgerBase+'/values/'+encodeURIComponent("'Transactions'!A8:G"),
+   method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
+  const [header,...existing]=table.values||[];
+  checkLedgerHeaders(header);
+  // Deduplicate against live Transactions references rather than developerMetadata
+  // (Sheets caps spreadsheet-level developerMetadata at 30,000 chars total).
+  const existingRefs=new Set(existing.filter(r=>r?.[2]!=='Fee'&&r?.[2]!=='Refund').map(r=>normalizeRef(r?.[6])).filter(Boolean));
+  const seenBatch=new Set();
+  const toWrite=entries.filter(e=>{
+   if(!e?.key||!e.reference)return false;
+   if(e.type==='Fee'||e.type==='Refund')return true;
+   const ref=normalizeRef(e.reference);
+   if(existingRefs.has(ref)||seenBatch.has(ref))return false;
+   seenBatch.add(ref);
+   return true;
+  }).slice(0,50);
+  if(!toWrite.length)return {written:0};
+  const writeDesc=/^(description|details|memo|notes|item|summary|purpose)$/i.test(String(header[3]??'').trim());
+  let lastNonEmpty=-1;
+  for(let i=0;i<existing.length;i++){
+   if(existing[i]?.some(v=>v!=null&&v!==''))lastNonEmpty=i;
+  }
+  const startRow=lastNonEmpty===-1?8:8+lastNonEmpty+1;
+  const requests=[];
+  const overflow=startRow+toWrite.length-sheet.gridProperties.rowCount;
+  if(overflow>0)requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:overflow}});
+  const valCell=v=>v==null?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};
+  const dateCell=day=>({userEnteredValue:{numberValue:dateSerial(day)},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}});
+  const writeRange=(row,col,values,fields='userEnteredValue')=>({updateCells:{
+   start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values}],fields
+  }});
+  for(const [offset,entry] of toWrite.entries()){
+   const row=startRow+offset;
+   // Only touch numberFormat on column A (Date) so existing currency formats on E/F stay intact.
+   const right=[valCell(entry.moneyIn>0?entry.moneyIn:null),valCell(entry.moneyOut>0?entry.moneyOut:null),valCell(entry.reference)];
+   requests.push(writeRange(row,0,[dateCell(entry.day)],'userEnteredValue,userEnteredFormat.numberFormat'));
+   if(writeDesc){
+    requests.push(writeRange(row,1,[valCell(entry.account),valCell(entry.type),valCell(entry.description||''),...right]));
+   }else{
+    requests.push(writeRange(row,1,[valCell(entry.account),valCell(entry.type)]),writeRange(row,4,right));
+   }
+  }
+  await request({url:ledgerBase+':batchUpdate',method:'POST',data:{requests}});
+  return {written:toWrite.length};
+ }
+ async function historicalRows(id){
+  const {data}=await request({url:spreadsheetBase(id,'historical ledger')+'/values/'+encodeURIComponent("'Bank ledger'!A4:E"),
+   method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
+  return data.values;
+ }
+ return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,syncLedgerEntries,historicalRows};
 }
-module.exports={createDonationSheet,SPREADSHEET_ID};
+module.exports={createDonationSheet,donationValues,dateSerial,easternDay,normalizeRef,SPREADSHEET_ID};

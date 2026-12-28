@@ -1684,6 +1684,7 @@ automationForm.onsubmit=action('automation-status',async()=>{
 });
 const initializers={
  overview:action('website-overview-status',async()=>{
+  if(authenticated()&&canDo('website')&&!overview.hidden&&!loaded.has('analytics')){loaded.add('analytics');void analytics();}
   try{await api('/api/website/status');}catch{if(authenticated())$('website-overview-status').textContent='The website editor is currently unavailable.';}
  }),
  campaigns:action('campaign-status',campaigns),

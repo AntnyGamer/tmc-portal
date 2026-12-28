@@ -725,7 +725,7 @@
    (data.item.restricted?'<article id="hub-item-'+esc(data.item.id)+'" tabindex="-1" class="hub-entry"><p class="hub-state">Approved</p><p>Your opportunity was approved, but it is shared with a different audience.</p></article>':activityCard(data.item,true));
   const items=data.items;
   const editor=(!event||data.canManage)?details(event?'Create an event':data.canManage?'Post an opportunity':'Submit an opportunity',
-   (!event&&!data.canManage?'<p class="muted">Your opportunity will be reviewed before it appears to others.</p>':'')+activityEditor(null)):'';
+   (!event&&!data.canManage?'<p class="muted">Your opportunity will be reviewed before it appears to others.</p>':'')+activityEditor(null),false,'hub-centered-summary'):'';
   const submissions=!event&&!past&&data.submissions?.length?
    details((data.canManage?'Review submissions':'Your submissions')+' ('+data.submissions.length+(data.submissions.length===100?' shown':'')+')',
     data.submissions.map(item=>activityCard(item,false)).join(''),false,'hub-submissions'):'';
@@ -738,7 +738,7 @@
    <div class="hub-tools">${iconButton('copy-calendar','Copy calendar URL','copy')}
     <a class="small-btn" href="https://calendar.google.com/calendar/r/settings/addbyurl" target="_blank" rel="noopener noreferrer">Open Google Calendar</a>
     ${link(feedPath,'Download calendar file (.ics)')}
-   </div>`):'';
+   </div>`,false,'hub-centered-summary'):'';
   const controls=event?
    viewButton('activity-list','Upcoming',!month&&!past)+viewButton('activity-calendar','Calendar',Boolean(month))+
    (data.canManage?viewButton('event-archive','Past & cancelled',past&&!month):'') :
@@ -1478,7 +1478,7 @@
    '<p class="muted">Device readings are not sent to or stored by The Moral Coalition.</p>');
   return diagnosticsActions(iconButton('diagnostics','Refresh diagnostics','refresh'))+
    diagnosticPanel('Portal',release)+integrations+backups+details('Device information',local,false,'diagnostics-details')+
-   (server?details('Server performance',server,false,'diagnostics-details'):'')+(owner?details('Advanced controls',owner):'');
+   (server?details('Server performance',server,false,'diagnostics-details'):'')+(owner?details('Advanced controls',owner,false,'diagnostics-details'):'');
  }
  const renderers={socials:socialLinks,diagnostics,rules:memberRules,offers:memberOffers,applications,roster,events:activities,opportunities:activities,profile,onboarding,recruitment,engagement,resources:resourceShortcuts};
  function ruleEditorRow(item={label:'',text:''}){

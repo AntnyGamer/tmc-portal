@@ -24,8 +24,8 @@ for(const input of document.querySelectorAll('input[type=password]')){
 const state={stage:'locked',admin:false,personId:null,personName:null,otherLabel:null,gateType:'leadership',view:'current',overdueOnly:false,upcomingOnly:false,mineOnly:false,peopleFilter:'all',ranks:[],people:[],tasks:[]};
 const isSignedInStage=stage=>stage==='member'||stage==='admin';
 const authenticated=()=>isSignedInStage(state.stage);
-const portalPages={home:'Home',tasks:'Assignments',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
-const landingPages=["home","tasks","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
+const portalPages={home:'Home',tasks:'Assignments',deadlines:'Deadlines',announcements:'Announcements',events:'Events',opportunities:'Get involved',library:'Resources',resources:'Resources',recruitment:'Recruitment',engagement:'Polls & feedback',profile:'Membership history',onboarding:'Getting started',account:'Account overview',settings:'Settings',donations:'Donation log',notifications:'Notifications',applications:'Membership applications',website:'Website management',roster:'Member roster',rules:'Member Rules',offers:'Member offers',socials:'Socials',diagnostics:'Diagnostics',pos:'Register',financials:'Financials',fundraisers:'Fundraisers',more:'More'};
+const landingPages=["home","tasks","deadlines","events","opportunities","announcements","library","recruitment","engagement","profile","onboarding","account","settings","donations","notifications","applications","website","roster","rules","offers","socials","diagnostics"];
 const portalPanels=['announcementsDialog','resourcesDialog','hubDialog','settingsDialog','donationDialog','websiteManagementPanel','posPanel'].map($);
 const portalModalSelector='dialog[open]:not([data-active-page])';
 const portalLinks=new Map([...document.querySelectorAll('.portal-sidebar a[data-page-link]')].map(link=>[link.dataset.pageLink,link]));
@@ -204,7 +204,7 @@ for(const panel of portalPanels){
  });
 }
 function availableLandingPages(){
- return landingPages.filter(page=>portalLinks.has(page)&&!portalLinks.get(page).hidden);
+ return landingPages.filter(page=>{const link=portalLinks.get(page==='deadlines'?'tasks':page);return link&&!link.hidden;});
 }
 function populateLandingPages(){
  const select=$('settingsLandingPage'),pages=availableLandingPages();
@@ -938,7 +938,7 @@ async function loadOverview({background=false}={}){
    const page=settings?.landingPage;
    if(page!=='home'&&availableLandingPages().includes(page)){
     restoringInitialRoute=true;
-    try{portalLinks.get(page).click();}finally{restoringInitialRoute=false;}
+    try{if(page==='deadlines'){state.upcomingOnly=true;portalLinks.get('tasks').click();}else portalLinks.get(page).click();}finally{restoringInitialRoute=false;}
    }
   });
   refreshNotifications();refreshEmailStatus();maybePromptEmail();

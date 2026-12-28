@@ -1,8 +1,8 @@
 'use strict';
-const {createHash}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {createGoogleOwnerClient,OWNER_EMAIL,parseAuthorizedUser}=require('../data/google-auth');
 const {withTransaction}=require('../data/transaction');
-const {WINDOW_BEFORE_MS,WINDOW_AFTER_MS,check,audit,extractPaymentRefs,transferTargets}=require('./pos-store');
+const {generalId,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,check,audit,extractPaymentRefs,transferTargets,normalizeRef}=require('./pos-store');
 
 const GMAIL_BASE='https://gmail.googleapis.com/gmail/v1/users/me';
 const MAX_BODY_BYTES=200*1024;
@@ -116,7 +116,7 @@ function htmlToStructuredText(html){
   .replace(/<[^>]+>/g,' ')
   .replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>')
   .replace(/&reg;/gi,'®').replace(/&#36;/g,'$').replace(/&#x24;/gi,'$')
-  .replace(/&quot;/gi,'"').replace(/&#39;/g,"'")
+  .replace(/&quot;/gi,'"').replace(/&#39;|&#x27;|&apos;/gi,"'").replace(/&rsquo;|&#8217;/gi,'’')
   .replace(/[\u200b-\u200d\u2060\ufeff]/g,'')
   .replace(/[ \t]+/g,' ')
   .replace(/ *\n */g,'\n')
@@ -243,9 +243,15 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
  return receipt(amount,txPattern,section,destination);
 }
 
+function cleanDonorToken(raw,max=60){
+ return String(raw??'').replace(/[\x00-\x1f\x7f<>]/g,' ').replace(/\s+/g,' ').trim().replace(/^[=+\-@]+/,'').trim().slice(0,max);
+}
+
 function parseGoFundMeReceipt(subject,parts){
- // Opt-in fail-closed parser: real GoFundMe donation receipts have not yet been inspected in themoralcoalition@gmail.com.
- // Ignore marketing digests, account/security alerts, and non-donation notices; never extract donor names.
+ // Verified from real GoFundMe donation alert email:
+ // Subject: "<First Name> donated $50.00"
+ // Body: "$50.00 donation received" + "<First Name> donated $50.00 to <Campaign Title>"
+ // Ignore marketing digests, account/security alerts, payouts, and non-donation notices.
  const cleanSubject=subject.trim();
  if(/\b(?:year in review|looked like|newsletter|digest|tips|ideas|verify|verification|password|sign[- ]?in|security|bank|payout|withdrawal|transfer initiated|goal reached|comment|update|invite|team)\b/i.test(cleanSubject)){
   return {skip:true,reason:'Not a GoFundMe donation receipt'};
@@ -255,11 +261,30 @@ function parseGoFundMeReceipt(subject,parts){
  }
  const rawBody=parts.html||parts.plain;
  if(!rawBody)return {skip:true,reason:'Empty GoFundMe notification body'};
- const amount=centsFromTokens(cleanSubject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+ const bodyText=[parts.html,parts.plain].filter(Boolean).join('\n');
+ const subjectMatch=/^(.+?)\s+donated\s+\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?$/i.exec(cleanSubject);
+ const headingAmount=centsFromTokens(bodyText,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?\s+donation\s+received\b/gi);
+ const subjectAmount=subjectMatch
+  ?centsFromTokens('$'+subjectMatch[2]+(subjectMatch[3]?'.'+subjectMatch[3]:''),/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  :centsFromTokens(cleanSubject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
+ const lineMatch=/\bdonated\s+\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?\s+to\s+([^\n(]{1,120})/i.exec(bodyText);
+ const lineAmount=lineMatch
+  ?centsFromTokens('$'+lineMatch[1]+(lineMatch[2]?'.'+lineMatch[2]:''),/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  :null;
+ const distinct=new Set([subjectAmount,headingAmount,lineAmount].filter(v=>v!==null));
+ if(distinct.size>1){
+  return {skip:false,amount:null,providerTxId:null,refs:[],destination:null,parseIssue:'Conflicting GoFundMe donation amounts'};
+ }
+ const amount=subjectAmount??headingAmount??lineAmount
   ??centsFromTokens(rawBody,/\b(?:donation|amount|total|gave|donated)\b[^$\n]{0,30}\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
   ??centsFromTokens(rawBody,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g);
+ const templateMatched=Boolean(subjectMatch&&headingAmount!==null&&lineMatch&&amount!==null);
+ const rawName=cleanDonorToken(subjectMatch?.[1]||'');
+ const partsName=rawName&&!/^(?:someone|anonymous)$/i.test(rawName)?rawName.split(/\s+/):[];
+ const donor=templateMatched?{first:partsName[0]||'Anonymous',last:partsName.slice(1).join(' ').slice(0,60)}:{first:'Anonymous',last:''};
+ const campaign=cleanDonorToken(lineMatch?.[3]||'',90)||'GoFundMe donation';
  const txPattern=/\b(?:donation|confirmation|receipt|transaction|reference)\s*(?:id|number|no\.?|code|#)\s*[:|#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i;
- return receipt(amount,txPattern,rawBody,null,cleanSubject+'\n'+rawBody);
+ return {...receipt(amount,txPattern,rawBody,null,cleanSubject+'\n'+rawBody),donor,campaign,templateMatched};
 }
 
 function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[],gofundmeEnabled=false,gofundmeSenders=[]}={}){
@@ -307,7 +332,8 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
   authOk:auth.ok,
   authReason:auth.reason,
   parseIssue:parsed.parseIssue||null,
-  rawSha256
+  rawSha256,
+  ...(isGoFundMe?{donor:parsed.donor,campaign:parsed.campaign,templateMatched:parsed.templateMatched}:{})
  };
 }
 
@@ -360,96 +386,53 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   const conflict=matchReason=>({matchState:'conflict',matchReason});
   const unmatched=matchReason=>({matchState:'unmatched',matchReason});
   if(!event.authOk)return conflict(event.authReason||'Email failed authentication');
-  if(event.method==='gofundme')return unmatched('GoFundMe email detected; format pending live sample verification (confirm manually)');
+  if(event.method==='gofundme'){
+   if(!event.templateMatched||event.parseIssue||!event.amount){
+    return unmatched(event.parseIssue||'Unrecognized GoFundMe email format; confirm manually');
+   }
+   const reference='GMAIL-'+event.gmailMessageId;
+   const {rows:[fund]}=event.campaign
+    ?await db.query('SELECT id FROM pos_fundraisers WHERE lower(name)=lower($1) LIMIT 1',[event.campaign])
+    :{rows:[]};
+   const fundraiser=fund?.id||generalId;
+   const title=('GoFundMe · '+(event.campaign||'donation')).slice(0,120);
+   const donor={first:event.donor?.first||'Anonymous',last:event.donor?.last||'',contact:false};
+   const {rows:[inserted]}=await db.query(
+    `INSERT INTO pos_sales(id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,reference,sandbox,status,fee,paid_at,donor,provider,verification)
+     VALUES($1,$2,$3,$4,0,'Gmail monitor','donation','[]','gofundme',$5,$6,false,'paid',NULL,$7,$8,'gofundme','email_detected')
+     ON CONFLICT DO NOTHING RETURNING *`,
+    [randomUUID(),event.rawSha256,fundraiser,title,event.amount,reference,event.receivedAt,JSON.stringify(donor)]
+   );
+   if(!inserted)return unmatched('GoFundMe donation already recorded');
+   await audit(db,inserted,null,'GoFundMe donation detected (email)',
+    `gofundme · ${event.amount} cents · payout fee pending`,'Gmail monitor');
+   return {matchState:'matched',matchReason:'GoFundMe donation added to Donation Log (payout/fee pending)',matchedSale:inserted.id};
+  }
   if(event.parseIssue||!event.amount)return unmatched(event.parseIssue||'Could not confirm a single payment amount');
   const emails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
   if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');
   if(event.refs.length>1)return conflict('Multiple checkout references found in email');
-  if(!paymentRef){
-   if(event.method==='cashapp'||event.method==='zelle'){
-    // Auto-match by authenticated email, method, exact amount, and time window only when unambiguous.
-    const {rows:openCandidates}=await db.query(
-     `SELECT s.* FROM pos_sales s
-      WHERE s.sandbox=false AND s.method=$1 AND s.status='awaiting_transfer' AND s.amount=$2
-        AND s.created_at <= $3::timestamptz + interval '2 minutes'
-        AND s.created_at >= $3::timestamptz - interval '24 hours'
-        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
-      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
-     [event.method,event.amount,event.receivedAt]
-    );
-    if(openCandidates.length>1)return unmatched('Multiple open checkouts match this amount; review manually');
-    const {rows:competingEvents}=await db.query(
-     `SELECT id FROM pos_payment_events
-      WHERE method=$1 AND amount=$2 AND match_state IN ('unmatched','conflict')
-        AND received_at >= $3::timestamptz - interval '24 hours'
-        AND received_at <= $3::timestamptz + interval '2 minutes'
-      LIMIT 1`,
-     [event.method,event.amount,event.receivedAt]
-    );
-    if(competingEvents.length)return unmatched('Multiple notifications match this amount; review manually');
-    const {rows:paidCandidates}=await db.query(
-     `SELECT s.* FROM pos_sales s
-      WHERE s.sandbox=false AND s.method=$1 AND s.status IN ('paid','partial','refunded')
-        AND s.reconciled_at IS NULL AND s.amount=$2
-        AND s.created_at <= $3::timestamptz + interval '2 minutes'
-        AND s.created_at >= $3::timestamptz - interval '24 hours'
-        AND s.paid_at >= $3::timestamptz - interval '24 hours'
-        AND (s.reference IS NULL OR ($4::text IS NOT NULL AND lower(replace(s.reference,'#',''))=lower($4)))
-        AND NOT EXISTS(SELECT 1 FROM pos_payment_events e WHERE e.matched_sale=s.id)
-      ORDER BY s.id LIMIT 2 FOR UPDATE OF s`,
-     [event.method,event.amount,event.receivedAt,event.providerTxId||null]
-    );
-    if((openCandidates.length===1&&paidCandidates.length>0)||paidCandidates.length>1){
-     return unmatched('Multiple payments match this amount; review manually');
-    }
-    if(openCandidates.length===1){
-     const sale=openCandidates[0];
-     const reference=event.providerTxId||('EMAIL-'+(sale.payment_ref||event.gmailMessageId.slice(0,12)));
-     const {rows:[duplicate]}=await db.query(
-      "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
-      [event.method,reference,sale.id]
-     );
-     if(duplicate)return conflict('Transaction ID already linked to another sale');
-     const {rows:[updated]}=await db.query(
-      `UPDATE pos_sales SET status='paid',verification='email_detected',paid_at=$2,reference=$3,revision=revision+1
-       WHERE id=$1 AND status='awaiting_transfer' RETURNING *`,
-      [sale.id,event.receivedAt,reference]
-     );
-     if(!updated)return unmatched('Manual confirmation required');
-     await audit(db,updated,null,'Payment detected (email)',
-      `${event.method} · ${event.amount} cents · matched by method, amount & time${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
-     return {matchState:'matched',matchReason:'Matched by authenticated email, method, amount, and time',matchedSale:updated.id};
-    }
-    if(paidCandidates.length===1){
-     const sale=paidCandidates[0];
-     if(event.providerTxId){
-      const {rows:[duplicate]}=await db.query(
-       "SELECT id FROM pos_sales WHERE method=$1 AND sandbox=false AND lower(reference)=lower($2) AND status<>'void' AND id<>$3 LIMIT 1",
-       [event.method,event.providerTxId,sale.id]
-      );
-      if(duplicate)return conflict('Transaction ID already linked to another sale');
-     }
-     await db.query(
-      `UPDATE pos_sales SET reference=COALESCE(reference,$2),reconciled_at=now(),revision=revision+1 WHERE id=$1`,
-      [sale.id,event.providerTxId||null]
-     );
-     await audit(db,sale,null,'Statement reconciled',
-      `${event.method} · ${event.amount} cents · email reconciled${event.providerTxId?' · '+event.providerTxId:''}`,'Gmail monitor');
-     return {matchState:'reconciled',matchReason:'Reconciled with recorded payment by method, amount, and time',matchedSale:sale.id};
-    }
-   }
-   return unmatched('No matching open checkout');
-  }
-
-  const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
-  if(!sale)return unmatched('Checkout reference not found');
+  const providerTxNorm=event.providerTxId?normalizeRef(event.providerTxId):null;
+  if(!paymentRef&&!providerTxNorm)return unmatched('Missing checkout or transaction ID. Review manually.');
+  const {rows}=paymentRef
+   ?await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef])
+   :await db.query(
+    `SELECT * FROM pos_sales WHERE NOT sandbox AND method=$1 AND status IN ('paid','partial','refunded')
+      AND lower(ltrim(reference,'#'))=$2 FOR UPDATE`,[event.method,providerTxNorm]);
+  if(rows.length!==1)return unmatched(paymentRef?'Checkout reference not found':'No unique transaction ID. Review manually.');
+  const [sale]=rows;
   if(sale.method!==event.method)return conflict('Payment method does not match checkout');
-  if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&
-     sale.reference?.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
-   return {matchState:'reconciled',matchReason:'Already confirmed manually with same transaction ID',matchedSale:sale.id};
+  if(sale.amount!==event.amount)return conflict('Amount does not match recorded payment');
+  // A checkout reference narrows the lookup. A completed payment still needs its provider ID.
+  if(['paid','partial','refunded'].includes(sale.status)&&providerTxNorm&&
+     normalizeRef(sale.reference)===providerTxNorm){
+   if(!sale.reconciled_at){
+    await db.query('UPDATE pos_sales SET reconciled_at=now(),revision=revision+1 WHERE id=$1',[sale.id]);
+    await audit(db,sale,null,'Statement reconciled',event.method+' · transaction ID verified','Gmail monitor');
+   }
+   return {matchState:'reconciled',matchReason:'Verified transaction ID and amount',matchedSale:sale.id};
   }
   if(sale.status!=='awaiting_transfer')return conflict('Reference already used on another transaction');
-  if(sale.amount!==event.amount)return conflict('Amount does not match checkout');
   const elapsed=new Date(event.receivedAt)-new Date(sale.created_at);
   if(!Number.isFinite(elapsed)||elapsed< -WINDOW_BEFORE_MS||elapsed>WINDOW_AFTER_MS)
    return conflict('Email timestamp is outside the checkout window');
@@ -565,6 +548,7 @@ async function manualMatchEvent(db,user,eventId,saleId,reason){
  const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE id=$1 FOR UPDATE',[saleId]);
  check(sale&&!sale.sandbox&&sale.status==='awaiting_transfer'&&sale.method===event.method,'Select an open transfer checkout with the same payment method.',409);
  check(sale.amount===event.amount,'Email amount does not match this checkout amount.',409);
+ check(!event.payment_ref||event.payment_ref===sale.payment_ref,'Checkout reference does not match this payment.',409);
  const {rows:[already]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
  check(!already,'This checkout is already linked to a payment notification.',409);
  const reference=event.provider_tx_id||('EMAIL-'+(sale.payment_ref||event.gmail_message_id.slice(0,12)));

@@ -2,11 +2,9 @@
 const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
-const {acknowledgmentsEnabled}=require('./finance');
-const {liveDeployment}=require('./deployment-env');
-const practice=()=>!liveDeployment();
+const {acknowledgmentsEnabled,possibleCashBatch,disputedBankLink}=require('./finance');
 const {csvField}=require('./subscriber-management');
-const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
+const {practice,easternDay:etToday,uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
 const {createPlaidMonitor,updateBankTransaction}=require('./pos-plaid');
@@ -16,9 +14,6 @@ function checkDateParam(date){
  check(typeof date==='string'&&/^20\d\d-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&
   new Date(date).toISOString().slice(0,10)===date,'Check the selected dates.');
  return date;
-}
-function etToday(){
- return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 }
 function shiftDate(day,delta){
  return new Date(Date.parse(day+'T00:00:00Z')+delta*86400_000).toISOString().slice(0,10);
@@ -34,7 +29,7 @@ function reportFilter(query){
   if(!date)continue;
   values.push(date);
   const day='$'+values.length+'::date'+(key==='to'?' + 1':'');
-  conditions.push("created_at "+(key==='to'?'<':'>=')+" (("+day+")::timestamp AT TIME ZONE 'America/New_York')");
+  conditions.push("COALESCE(paid_at,created_at) "+(key==='to'?'<':'>=')+" (("+day+")::timestamp AT TIME ZONE 'America/New_York')");
  }
  check(!query.from||!query.to||query.from<=query.to,'End date must be on or after start date.');
  return {where:conditions.join(' AND '),values};
@@ -52,7 +47,7 @@ async function report(pool,req,res){
    count(*) FILTER(WHERE gross>0 AND fee IS NULL)::int AS unsettled,
    count(*) FILTER(WHERE status IN ('pending','awaiting_transfer','refund_pending'))::int AS pending
    FROM pos_ledger WHERE ${where} GROUP BY method ORDER BY method`,values);
-  const {rows}=await db.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY created_at DESC,id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40]);
+  const {rows}=await db.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40]);
   const cash=req.query.fundraiser&&req.query.from&&req.query.to?(await db.query(`SELECT COALESCE(sum(delta),0)::text AS amount FROM (
     SELECT amount AS delta FROM pos_sales WHERE fundraiser=$1 AND sandbox=$2 AND method='cash' AND status<>'void' AND paid_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND paid_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
     UNION ALL SELECT -s.refunded FROM pos_audit a JOIN pos_sales s ON s.id=a.sale WHERE s.fundraiser=$1 AND s.sandbox=$2 AND s.method='cash' AND a.action='refund' AND a.recorded_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND a.recorded_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
@@ -63,7 +58,7 @@ async function report(pool,req,res){
 }
 async function exportLedger(pool,req,res){
  const {where,values}=reportFilter(req.query);
- const {rows}=await pool.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY created_at,id LIMIT 10001`,values);
+ const {rows}=await pool.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY COALESCE(paid_at,created_at),id LIMIT 10001`,values);
  check(rows.length<=10000,'Select a smaller date range for the export.');
  const keys=columns.split(',');
  const header=keys.map(k=>['amount','gross','fee','refunded','net'].includes(k)?k+'_cents':k);
@@ -183,27 +178,35 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    pending:pending?await decorate(pending,req.user):null
   });
  });
+ async function financialSources(isPractice){
+  const sheets=Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON);
+  const ledgerConfigured=sheets&&Boolean(process.env.TMC_FINANCIAL_LEDGER_ID);
+  const [{rows:funds},{rows:operators},{rows:[donationSync]},{rows:reviews}]=await Promise.all([
+   pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]),
+   pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
+    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`),
+   pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
+     count(*) FILTER(WHERE d.revision<>s.revision AND d.last_error IS NOT NULL)::int AS failed
+    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
+   // Keep the current book visible without showing a cached lifetime total after Xpress is disconnected.
+   isPractice?{rows:[]}:pool.query(`SELECT source,checked_at,unavailable,
+     CASE WHEN $3 THEN report ELSE report-'fundraising' END AS report
+    FROM pos_financial_review WHERE source='Register' OR (source='Donation log' AND $1)
+     OR (source='Current ledger' AND $2) ORDER BY source DESC`,
+    [sheets,ledgerConfigured,Boolean(process.env.TMC_HISTORICAL_LEDGER_ID)])
+  ]);
+  return {funds,operators,donationSync,reviews,ledgerConfigured};
+ }
  app.get('/api/pos/fundraisers',...manage,async(req,res)=>{
-  const {rows:funds}=await pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]);
-  const {rows:operators}=await pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
-   AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`);
-  const {rows:[syncStats]}=await pool.query(
-   `SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
-     count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
-    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`
-  );
-  const {rows:[eventStats]}=await pool.query(
-   "SELECT count(*) FILTER(WHERE match_state IN ('unmatched','conflict'))::int AS open FROM pos_payment_events"
-  );
+  const preview=practice();
+  const [{funds,operators,donationSync,reviews},{rows:[eventStats]}]=await Promise.all([
+   financialSources(preview),
+   pool.query("SELECT count(*) FILTER(WHERE match_state IN ('unmatched','conflict'))::int AS open FROM pos_payment_events")
+  ]);
   res.json({
-   funds,operators,cardMode,gmailMode,plaidMode,
-   reviews:practice()?[]:(await pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
-     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
-    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])).rows,
+   funds,operators,donationSync,reviews,preview,cardMode,gmailMode,plaidMode,
    zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,
    gofundmeEnabled:gmail?.gofundmeEnabled??false,
-   preview:practice(),
-   donationSync:syncStats||{pending:0,failed:0},
    unmatchedEvents:eventStats?.open??0
   });
  });
@@ -232,7 +235,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  });
  app.get('/api/pos/recent',...operate,async(req,res)=>{
   const {rows}=await pool.query(
-   "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY created_at DESC,id LIMIT 10",
+   "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 10",
    [req.user.personId,practice()||req.query.practice==='true',cardMode==='sandbox']
   );
   res.json({rows:rows.map(receipt)});
@@ -376,13 +379,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   check(from<=to,'End date must be on or after start date.');
   const isPractice=practice();
   const [
-   fundsRes,operatorsRes,accountsRes,bankSumRes,bankRecentRes,
-   regSumRes,regRecentRes,fundRegRes,fundExpRes,syncRes,
-   reviewBankRes,reviewEmailRes,openSalesRes,pendingSalesRes,reviewsRes
+   {funds,operators,donationSync,reviews,ledgerConfigured},accountsRes,bankSumRes,bankRecentRes,
+   regSumRes,regRecentRes,fundRegRes,fundExpRes,
+   reviewBankRes,reviewEmailRes,openSalesRes,pendingSalesRes
   ]=await Promise.all([
-   pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]),
-   pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
-    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`),
+   financialSources(isPractice),
    pool.query(`SELECT account_id,label,subtype,mask,currency,available_cents::text AS available_cents,
     current_cents::text AS current_cents,included,is_business_hint,balance_updated_at FROM pos_plaid_accounts
     ORDER BY is_business_hint DESC,included DESC,label,account_id`),
@@ -406,27 +407,30 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      count(*) FILTER(WHERE gross>0)::int AS count,
      count(*) FILTER(WHERE gross>0 AND fee IS NULL)::int AS unsettled,
      count(*) FILTER(WHERE status IN ('pending','awaiting_transfer','refund_pending'))::int AS pending
-    FROM pos_ledger WHERE sandbox=$1 AND created_at>=($2::date::timestamp AT TIME ZONE 'America/New_York')
-     AND created_at<(($3::date+1)::timestamp AT TIME ZONE 'America/New_York')`,[isPractice,from,to]),
+    FROM pos_ledger WHERE sandbox=$1 AND COALESCE(paid_at,created_at)>=($2::date::timestamp AT TIME ZONE 'America/New_York')
+     AND COALESCE(paid_at,created_at)<(($3::date+1)::timestamp AT TIME ZONE 'America/New_York')`,[isPractice,from,to]),
    pool.query(`SELECT id,created_at,paid_at,fundraiser,title,operator_name,kind,method,provider,verification,
      status,amount,refunded,reconciled_at,sandbox FROM pos_ledger
-    WHERE sandbox=$1 ORDER BY created_at DESC,id LIMIT 6`,[isPractice]),
+    WHERE sandbox=$1 ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 6`,[isPractice]),
    pool.query(`SELECT fundraiser,count(*) FILTER(WHERE gross>0)::int AS count,
      COALESCE(sum(gross),0)::text AS gross,
      COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
      COALESCE(sum(refunded),0)::text AS refunds
-    FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
+    FROM pos_ledger s WHERE sandbox=$1 AND NOT ${disputedBankLink} GROUP BY fundraiser`,[isPractice]),
    pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
-     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed'),0)::text AS income,
-     count(*) FILTER(WHERE t.kind='income' AND t.amount>0 AND t.matched_sale IS NULL AND t.review_state='reviewed')::int AS count
+     COALESCE(sum(t.amount) FILTER(WHERE t.kind='income'),0)::text AS income,
+     count(*) FILTER(WHERE t.kind='income')::int AS count
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.fundraiser IS NOT NULL AND t.kind IN ('income','expense') AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+    WHERE t.fundraiser IS NOT NULL AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
+     AND (t.kind='expense' OR (t.kind='income' AND t.amount>0 AND t.review_state='reviewed'
+       AND t.matched_sale IS NULL AND t.method<>'square' AND t.payment_ref IS NULL
+       AND NOT (${possibleCashBatch})
+       AND NOT EXISTS(SELECT 1 FROM pos_sales s WHERE NOT s.sandbox AND s.status<>'void'
+        AND (lower(s.reference)=lower('PLAID-'||t.id) OR s.amount=t.amount AND (s.method=t.method OR t.method='bank')
+         AND abs(t.tx_date-(s.paid_at AT TIME ZONE 'America/New_York')::date)<=5))))
     GROUP BY t.fundraiser`,[isPractice]),
-   pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
-     count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
-    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
    pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
-     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note
+     t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note,t.matched_sale
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
     WHERE t.review_state='needs_review' AND NOT t.pending
     ORDER BY t.tx_date DESC,t.id LIMIT 50`),
@@ -444,10 +448,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     ORDER BY (status='awaiting_transfer') DESC,created_at DESC LIMIT 80`),
    pool.query(`SELECT id,title,method,amount,status,payment_ref,created_at FROM pos_sales
     WHERE sandbox=$1 AND status IN ('pending','awaiting_transfer','refund_pending')
-    ORDER BY created_at DESC LIMIT 30`,[isPractice]),
-   isPractice?{rows:[]}:pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
-     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
-    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])
+    ORDER BY created_at DESC LIMIT 30`,[isPractice])
   ]);
   const accounts=accountsRes.rows.map(a=>({
    ...a,
@@ -463,18 +464,17 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const rSum=regSumRes.rows[0]||{gross:'0',fees:'0',refunds:'0',net:'0',count:0,unsettled:0,pending:0};
   const regByFund=new Map(fundRegRes.rows.map(r=>[r.fundraiser,r]));
   const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,r]));
-  const fundraiserStats=fundsRes.rows.map(f=>{
+  const fundraiserStats=funds.map(f=>{
    const r=regByFund.get(f.id)||{count:0,gross:'0',fees:'0',refunds:'0'};
    const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),bank=expByFund.get(f.id),expenses=Number(bank?.expenses||0);
    const raised=gross-refunds+Number(bank?.income||0);
    return {id:f.id,count:r.count+(bank?.count||0),gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
   });
-  const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+(syncRes.rows[0]?.failed||0);
+  const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+
+   donationSync.failed+reviews.reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
   res.json({
    period:{from,to},
-   funds:fundsRes.rows,
-   operators:operatorsRes.rows,
-   fundraiserStats,
+   funds,operators,fundraiserStats,reviews,
    bank:{
     configured:Boolean(plaid),
     pinnedAccount:Boolean(plaid?.pinnedAccount),
@@ -489,7 +489,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    },
    register:{
     summary:{gross:Number(rSum.gross),fees:Number(rSum.fees),refunds:Number(rSum.refunds),net:Number(rSum.net),count:rSum.count,unsettled:rSum.unsettled,pending:rSum.pending},
-    donationSync:syncRes.rows[0]||{pending:0,failed:0},
+    donationSync,
     recentSales:regRecentRes.rows
    },
    review:{
@@ -499,8 +499,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     openSales:openSalesRes.rows,
     totalCount:totalReview
    },
-   status:{cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice},
-   reviews:reviewsRes.rows
+   status:{ledgerConfigured,cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice}
   });
  });
  app.post('/api/pos/transfer-events/scan',...manage,async(req,res)=>{
@@ -532,8 +531,9 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  app.post('/api/pos/donation-sync/retry',...manage,async(req,res)=>{
   const result=await write(req,async db=>{
    const r=await db.query(
-    `UPDATE pos_donation_sync d SET retry_at=now(),lease_until=NULL
-     FROM pos_sales s WHERE d.sale=s.id AND NOT s.sandbox AND d.revision<>s.revision`
+    `UPDATE pos_donation_sync d SET retry_at=now()
+     FROM pos_sales s WHERE d.sale=s.id AND NOT s.sandbox AND d.revision<>s.revision
+      AND d.last_error IS NOT NULL AND (d.lease_until IS NULL OR d.lease_until<now())`
    );
    return {queued:r.rowCount||0};
   });
