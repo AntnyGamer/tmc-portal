@@ -61,7 +61,7 @@ function registerReport(sales){
   if(s.status==='void')continue;
   if(['pending','awaiting_transfer','refund_pending'].includes(s.status))issue(label+' · Payment or refund pending');
   if(!s.paid)continue;
-  if(s.bank_disputed)issue(label+' · Check the bank link. The deposit changed or was removed.');
+  if(s.bank_disputed)issue(label+' · Check the linked deposit and any competing checkout references.');
   if(s.fee===null)issue(label+' · Fee pending');
   if(['zelle','cashapp'].includes(s.method)&&!s.reconciled_at)issue(label+' · Check against statement');
   add(s.day,s.kind==='donation'?'Donations':'Purchases',s.amount);
@@ -231,6 +231,7 @@ function ledgerReport(sales,rows,bank=[],history){
   const bankTx=links.find(Boolean);
   const ambiguous=candidates.some(s=>s!==undefined&&s!==sale)||links.some(t=>t!==undefined&&t!==bankTx)||
    (sale&&bankTx?.matched_sale&&bankTx.matched_sale!==sale.id)||
+   (sale&&bankTx?.method&&bankTx.method!=='bank'&&bankTx.method!==sale.method)||
    (sale&&bankTx?.payment_ref&&normalize(bankTx.payment_ref)!==normalize(sale.payment_ref));
   // Existing manual batches share a confirmation label, not a payment ID.
   const confirmed=key==='user-confirmed total';
@@ -338,8 +339,15 @@ function ledgerReport(sales,rows,bank=[],history){
 
 // Preserve the register history while withholding disputed receipts from
 // fundraising and acknowledgments until the linked deposit is verified.
-const disputedBankLink=`EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id
- AND (t.pending OR t.review_state<>'matched' OR t.kind<>'income' OR t.amount<>s.amount))`;
+// A later Plaid update can contradict a link even after a manager reviews
+// it. Another deposit with the same checkout must be resolved separately.
+const disputedBankLink=`(EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id
+ AND (t.pending OR t.review_state<>'matched' OR t.kind<>'income' OR t.amount<>s.amount
+  OR t.method NOT IN ('bank',s.method)
+  OR t.payment_ref IS NOT NULL AND t.payment_ref IS DISTINCT FROM s.payment_ref))
+ OR EXISTS(SELECT 1 FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
+  WHERE t.payment_ref=s.payment_ref AND t.matched_sale IS DISTINCT FROM s.id
+   AND t.amount>0 AND t.review_state<>'ignored'))`;
 
 async function refreshFinance(db,sheet,env=process.env){
  if(!liveDeployment(env))return;

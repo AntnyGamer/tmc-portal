@@ -128,7 +128,18 @@ test('refreshFinance surfaces config errors, skips ledger without Sheets creds, 
   INSERT INTO newsletter_consent(email,status,source,recorded_at) VALUES('sup@example.org','suppressed','test',NOW());
  `);
  const sent=[];
- assert.equal(await acknowledgeDonation(database,live,async mail=>{sent.push(mail);}),true);
+ // Reviewing a revised deposit must not override a conflicting method or checkout.
+ await database.exec(`
+  INSERT INTO pos_plaid_accounts(account_id,item_key,label,included) VALUES('test','test','Checking',true);
+  INSERT INTO pos_bank_transactions(id,account_id,tx_date,amount,kind,method,category,label,matched_sale,review_state,raw_sha256)
+  VALUES('deposit','test',current_date,5000,'income','zelle','Deposit','Deposit','22222222-2222-4222-8222-222222222222','matched','stub');
+ `);
+ const send=async mail=>{sent.push(mail);};
+ assert.equal(await acknowledgeDonation(database,live,send),false);
+ await database.exec("UPDATE pos_bank_transactions SET method='bank',payment_ref='TMC-ABCDEFGH' WHERE id='deposit'");
+ assert.equal(await acknowledgeDonation(database,live,send),false);
+ await database.exec("UPDATE pos_bank_transactions SET payment_ref=NULL WHERE id='deposit'");
+ assert.equal(await acknowledgeDonation(database,live,send),true);
  assert.equal(sent.length,1);
  assert.equal(sent[0].idempotencyKey,'tmc-donation-22222222-2222-4222-8222-222222222222');
  const {rows:[okRow]}=await database.query("SELECT ack_sent,ack_review FROM pos_donation_sync WHERE sale='22222222-2222-4222-8222-222222222222'");
