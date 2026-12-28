@@ -1747,7 +1747,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #dashboardOverdue{color:var(--status-neg)}
 #app .assignment-views{display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap}
 #app .assignment-views .tabs{flex:1;min-width:140px}
-#app .compact-filters{margin-bottom:12px}
+#app .compact-filters{margin:0 0 12px}
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
 #app .portal-panel .hub-diagnostic{margin:12px 0 18px}
