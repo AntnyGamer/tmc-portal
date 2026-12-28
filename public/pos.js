@@ -531,7 +531,7 @@
      (report.count>report.issues.length?'<small>First 50 shown</small>':'')+'</details>':'')+
     picker+'</section>';
   });
-  return '<details class="fin-summaries"><summary>Monthly & annual summaries'+(count?': '+count+' to check':'')+'</summary>'+
+  return '<details class="fin-summaries" open><summary>Monthly & annual summaries'+(count?': '+count+' to check':'')+'</summary>'+
    '<div class="pos-stack">'+entries.join('')+'</div></details>';
  }
  function bankRowHtml(t){
