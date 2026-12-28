@@ -2094,7 +2094,7 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 .fin-review-row>:is(select,input){flex:1 1 140px;min-height:40px}
 .fin-fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
 .fin-fund-card{gap:10px}
-.fin-fund-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:0!important;padding:12px!important}
+.fin-fund-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:-4px 0 0!important;padding:12px!important}
 #posPanel .fin-fund-stats strong{font-size:18px;white-space:nowrap}
 #posPanel .fin-fund-stats>div:last-child strong{color:var(--portal-text)}
 #posPanel .fin-fund-stats>div:nth-child(3) strong{color:var(--portal-accent)}
