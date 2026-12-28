@@ -182,16 +182,14 @@ const possibleCashBatch=`t.method='bank' AND t.kind='income' AND t.matched_sale 
   AND s.paid_at < ((t.tx_date+1)::timestamp AT TIME ZONE 'America/New_York')
   AND s.amount<=t.amount HAVING sum(s.amount)>=t.amount)`;
 
-function ledgerReport(sales,rows,bank=[],history){
- const {data,issue,add}=report();
- const historical=history?historicalFunds(history,issue):null;
- const today=new Date().toISOString().slice(0,10);
- const normalize=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
+const INCOME_TYPES=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
+const normalizeLedgerRef=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
+function indexLedger(sales,bank){
  const references=new Map(),returns=new Map(),deposits=new Map();
- function index(map,key,value){
-  key=normalize(key);
+ const index=(map,key,value)=>{
+  key=normalizeLedgerRef(key);
   if(key)map.set(key,map.has(key)&&map.get(key)!==value?null:value);
- }
+ };
  for(const sale of sales){
   for(const ref of [sale.id,sale.payment_ref,sale.reference,sale.square_order_id])index(references,ref,sale);
   index(returns,sale.refund_id,sale);
@@ -199,40 +197,51 @@ function ledgerReport(sales,rows,bank=[],history){
  for(const tx of bank){
   for(const ref of [tx.id,'PLAID-'+tx.id,tx.payment_ref,tx.matched_sale])index(deposits,ref,tx);
  }
+ return {references,returns,deposits};
+}
+function resolveLedgerRow(type,key,{references,returns,deposits}){
+ // All aliases must converge on one payment and at most one bank row.
+ // A refund ID identifies a return, never a new receipt.
+ const tx=deposits.get(key);
+ const candidates=[references.get(key)];
+ if(type==='Refund')candidates.push(returns.get(key));
+ if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalizeLedgerRef(ref)));
+ const sale=candidates.find(Boolean);
+ const links=[tx];
+ if(sale)for(const ref of [sale.id,sale.payment_ref,sale.reference])links.push(deposits.get(normalizeLedgerRef(ref)));
+ const bankTx=links.find(Boolean);
+ const ambiguous=candidates.some(s=>s!==undefined&&s!==sale)||links.some(t=>t!==undefined&&t!==bankTx)||
+  (sale&&bankTx?.matched_sale&&bankTx.matched_sale!==sale.id)||
+  (sale&&bankTx?.method&&bankTx.method!=='bank'&&bankTx.method!==sale.method)||
+  (sale&&bankTx?.payment_ref&&normalizeLedgerRef(bankTx.payment_ref)!==normalizeLedgerRef(sale.payment_ref));
+ return {sale,bankTx,ambiguous};
+}
+
+function ledgerReport(sales,rows,bank=[],history){
+ const {data,issue,add}=report();
+ const historical=history?historicalFunds(history,issue):null;
+ const today=new Date().toISOString().slice(0,10);
+ const ledgerIndex=indexLedger(sales,bank);
  const categories=new Map([
   ['Donation','Donations'],['Purchase','Purchases'],['Fundraising','Fundraising'],['Other income','Other income'],
   ['Restricted donation','Restricted donations'],['Expense','Expenses'],['Reimbursement','Reimbursements'],
   ['Fee','Fees'],['Refund','Refunds'],['Transfer','Transfers']
  ]);
- const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
  const entries=[],counts=new Map(),refunds=new Map(),fees=new Map(),booked=new Set();
  const batches=new Map(),cashReceipts=[],transfers=new Set(),bankRefunds=new Set();
  let uncertainRefund=false,money_added=0;
  for(const [i,[serial,account,type,incoming,outgoing,reference]] of rows.entries()){
   if(![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
-  const label='Transactions row '+(i+9),key=normalize(reference);
+  const label='Transactions row '+(i+9),key=normalizeLedgerRef(reference);
   const credit=cents(incoming),debit=cents(outgoing),day=sheetDate(serial);
-  const income=incomeTypes.has(type);
+  const income=INCOME_TYPES.has(type);
   if(!day||day>today||!String(account??'').trim()||!categories.has(type)||credit===null||debit===null||!!credit===!!debit||
      income&&!credit||['Fee','Refund','Expense','Reimbursement'].includes(type)&&!debit){
    issue(label+' · Check date, account, type or amounts');
    if(type==='Refund')uncertainRefund=true;
    continue;
   }
-  // All aliases must converge on one payment and at most one bank row.
-  // A refund ID identifies a return, never a new receipt.
-  const tx=deposits.get(key);
-  const candidates=[references.get(key)];
-  if(type==='Refund')candidates.push(returns.get(key));
-  if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalize(ref)));
-  const sale=candidates.find(Boolean);
-  const links=[tx];
-  if(sale)for(const ref of [sale.id,sale.payment_ref,sale.reference])links.push(deposits.get(normalize(ref)));
-  const bankTx=links.find(Boolean);
-  const ambiguous=candidates.some(s=>s!==undefined&&s!==sale)||links.some(t=>t!==undefined&&t!==bankTx)||
-   (sale&&bankTx?.matched_sale&&bankTx.matched_sale!==sale.id)||
-   (sale&&bankTx?.method&&bankTx.method!=='bank'&&bankTx.method!==sale.method)||
-   (sale&&bankTx?.payment_ref&&normalize(bankTx.payment_ref)!==normalize(sale.payment_ref));
+  const {sale,bankTx,ambiguous}=resolveLedgerRow(type,key,ledgerIndex);
   // Existing manual batches share a confirmation label, not a payment ID.
   const confirmed=key==='user-confirmed total';
   if(income&&account==='Cash'&&(confirmed||sale?.method==='cash'&&sale.paid&&sale.status!=='void'))
@@ -353,58 +362,39 @@ function ledgerReport(sales,rows,bank=[],history){
 // Manual entries and existing linked rows are never overwritten.
 function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  const today=new Date().toISOString().slice(0,10);
- const normalize=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
- const references=new Map(),returns=new Map(),deposits=new Map();
- const index=(map,key,value)=>{
-  key=normalize(key);
-  if(key)map.set(key,map.has(key)&&map.get(key)!==value?null:value);
- };
- for(const sale of sales){
-  for(const ref of [sale.id,sale.payment_ref,sale.reference,sale.square_order_id])index(references,ref,sale);
-  index(returns,sale.refund_id,sale);
- }
- for(const tx of bank){
-  for(const ref of [tx.id,'PLAID-'+tx.id,tx.payment_ref,tx.matched_sale])index(deposits,ref,tx);
- }
- const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
+ const ledgerIndex=indexLedger(sales,bank),{references,returns}=ledgerIndex;
  const existingIncome=new Set(),existingRefunds=new Map(),existingFees=new Map();
  const existingBank=new Set(),existingKeys=new Set(),batchDates=new Map();
  for(const [serial,,type,incoming,outgoing,reference] of rows){
   if(![serial,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
-  const key=normalize(reference),credit=cents(incoming),debit=cents(outgoing);
+  const key=normalizeLedgerRef(reference),credit=cents(incoming),debit=cents(outgoing);
   if(key)existingKeys.add(key);
-  if(credit&&(incomeTypes.has(type)&&key==='user-confirmed total'||type==='Transfer')){
+  if(credit&&(INCOME_TYPES.has(type)&&key==='user-confirmed total'||type==='Transfer')){
    if(!batchDates.has(credit))batchDates.set(credit,[]);
    batchDates.get(credit).push(serial);
   }
-  const tx=deposits.get(key);
-  const candidates=[references.get(key)];
-  if(type==='Refund')candidates.push(returns.get(key));
-  if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalize(ref)));
-  const sale=candidates.find(Boolean);
-  const bankTx=tx||(sale&&[sale.id,sale.payment_ref,sale.reference].map(r=>deposits.get(normalize(r))).find(Boolean));
+  const {sale,bankTx}=resolveLedgerRow(type,key,ledgerIndex);
   const id=sale?.id||bankTx?.id||key;
   if(bankTx?.id)existingBank.add(bankTx.id);
-  if(incomeTypes.has(type)&&id&&credit)existingIncome.add(id);
+  if(INCOME_TYPES.has(type)&&id&&credit)existingIncome.add(id);
   if(type==='Refund'&&id&&debit)existingRefunds.set(id,(existingRefunds.get(id)||0)+debit);
   if(type==='Fee'&&id&&debit)existingFees.set(id,(existingFees.get(id)||0)+debit);
  }
  const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&day<=today&&(!historicalLastDay||day>historicalLastDay);
- const entries=[],addedIncome=new Set();
+ const entries=[];
  for(const sale of [...sales].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
   const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
    ['zelle','cashapp'].includes(sale.method)&&Boolean(sale.reconciled_at);
   if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||!validDay(sale.day))continue;
-  const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalize(r))===sale)||sale.id;
+  const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalizeLedgerRef(r))===sale)||sale.id;
   const account=sale.method==='cash'?'Cash':'Nonprofit checking';
   const type=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
   const title=String(sale.title||'Register entry').slice(0,120);
-  if(!existingIncome.has(sale.id)&&!existingKeys.has(normalize(ref))&&sale.amount>0){
+  if(!existingIncome.has(sale.id)&&!existingKeys.has(normalizeLedgerRef(ref))&&sale.amount>0){
    entries.push({key:'sale:'+sale.id,day:sale.day,account,type,description:title,moneyIn:sale.amount/100,moneyOut:0,reference:ref});
    existingIncome.add(sale.id);
-   addedIncome.add(sale.id);
   }
-  if(!existingIncome.has(sale.id)&&!addedIncome.has(sale.id))continue;
+  if(!existingIncome.has(sale.id))continue;
   const missingFee=(sale.fee||0)-(existingFees.get(sale.id)||0);
   if(sale.fee>0&&missingFee>0){
    entries.push({key:'fee:'+sale.id+':'+sale.fee,day:sale.day,account,type:'Fee',
@@ -412,7 +402,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   }
   const missingRefund=(sale.refunded||0)-(existingRefunds.get(sale.id)||0);
   if(sale.refunded>0&&missingRefund>0){
-   const refundRef=sale.refund_id&&returns.get(normalize(sale.refund_id))===sale&&!references.has(normalize(sale.refund_id))?sale.refund_id:ref;
+   const refundRef=sale.refund_id&&returns.get(normalizeLedgerRef(sale.refund_id))===sale&&!references.has(normalizeLedgerRef(sale.refund_id))?sale.refund_id:ref;
    entries.push({key:'refund:'+sale.id+':'+sale.refunded,day:sale.day,account,type:'Refund',
     description:'Refund · '+title,moneyIn:0,moneyOut:missingRefund/100,reference:refundRef});
   }
@@ -420,7 +410,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  for(const tx of [...bank].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
   if(tx.pending||tx.review_state==='ignored'||tx.matched_sale||existingBank.has(tx.id)||!validDay(tx.day))continue;
   const ref='PLAID-'+tx.id;
-  if(existingKeys.has(normalize(ref)))continue;
+  if(existingKeys.has(normalizeLedgerRef(ref)))continue;
   const desc=[tx.category,tx.label].filter(Boolean).join(' · ').slice(0,120)||'Bank transaction';
   if(tx.kind==='expense'&&tx.amount<0){
    entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',type:'Expense',
@@ -510,6 +500,7 @@ async function refreshFinance(db,sheet,env=process.env){
    if(syncWarning){
     result.count++;
     result.issues.unshift(syncWarning);
+    if(result.issues.length>50)result.issues.length=50;
    }
    return result;
   });

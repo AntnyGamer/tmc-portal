@@ -11,6 +11,17 @@ function sheetRange(sheet,range){
  const escapedTitle=sheet.title.replaceAll("'", "''");
  return "'" + escapedTitle + "'!" + range;
 }
+function dateSerial(day){
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw failure('Invalid financial ledger date.');
+ const serial=Math.round(Date.parse(day+'T00:00:00Z')/86400000)+25569;
+ if(!Number.isFinite(serial))throw failure('Invalid financial ledger date.');
+ return serial;
+}
+function checkLedgerHeaders(header){
+ if(!header||['Date','Account','Type'].some((label,i)=>header[i]!==label)||
+    ['Money in','Money out','Receipt / reference'].some((label,i)=>header[i+4]!==label))
+  throw failure('Financial ledger headers changed.');
+}
 // The sync worker and the read-only review must agree on corrected gifts.
 function donationValues(sale){
  const gift=sale.kind==='donation'&&sale.status!=='void';
@@ -126,8 +137,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(!matches.length&&(!gift||!sale.paid_at))return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
   const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
-  const serial=Math.round(Date.parse(date)/86400000)+25569;
-  if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
+  const serial=dateSerial(date);
   const amount=cents/100;
   const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
   const update=(row,col,values)=>({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values:values.map(cell)}],fields:'userEnteredValue'}});
@@ -170,8 +180,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
   const [header,...rows]=await columns('https://sheets.googleapis.com/v4/spreadsheets/'+id,
    {title:'Transactions'},'A8:C','E8:G',3);
-  if(['Date','Account','Type','Money in','Money out','Receipt / reference'].some((label,i)=>header?.[i]!==label))
-   throw failure('Financial ledger headers changed.');
+  checkLedgerHeaders([header?.[0],header?.[1],header?.[2],null,header?.[3],header?.[4],header?.[5]]);
   return rows;
  }
  async function syncLedgerEntries(id,entries){
@@ -186,9 +195,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const {data:table}=await request({url:ledgerBase+'/values/'+encodeURIComponent("'Transactions'!A8:G"),
    method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
   const [header,...existing]=table.values||[];
-  if(!header||['Date','Account','Type'].some((label,i)=>header[i]!==label)||
-     ['Money in','Money out','Receipt / reference'].some((label,i)=>header[i+4]!==label))
-   throw failure('Financial ledger headers changed.');
+  checkLedgerHeaders(header);
   const existingKeys=new Set((meta.developerMetadata||[])
    .filter(m=>m.metadataKey==='tmc_ledger_entry'&&typeof m.metadataValue==='string')
    .map(m=>m.metadataValue));
@@ -204,12 +211,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const overflow=startRow+toWrite.length-sheet.gridProperties.rowCount;
   if(overflow>0)requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:overflow}});
   const valCell=v=>v==null?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};
-  const dateCell=day=>{
-   if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw failure('Invalid financial ledger date.');
-   const serial=Math.round(Date.parse(day+'T00:00:00Z')/86400000)+25569;
-   if(!Number.isFinite(serial))throw failure('Invalid financial ledger date.');
-   return {userEnteredValue:{numberValue:serial},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}};
-  };
+  const dateCell=day=>({userEnteredValue:{numberValue:dateSerial(day)},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}});
   const writeRange=(row,col,values,fields='userEnteredValue')=>({updateCells:{
    start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values}],fields
   }});

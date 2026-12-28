@@ -325,7 +325,9 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
        (pos_bank_transactions.pending OR EXCLUDED.kind='transfer' OR sign(EXCLUDED.amount)<>sign(pos_bank_transactions.amount))
       THEN EXCLUDED.kind ELSE pos_bank_transactions.kind END,
      method=EXCLUDED.method,raw_sha256=EXCLUDED.raw_sha256,
-     category=CASE WHEN pos_bank_transactions.kind='transfer' THEN 'Transfer' ELSE EXCLUDED.category END,
+     category=CASE WHEN pos_bank_transactions.kind='transfer' AND
+       (pos_bank_transactions.resolved_at IS NOT NULL OR (NOT pos_bank_transactions.pending AND sign(EXCLUDED.amount)=sign(pos_bank_transactions.amount)))
+      THEN 'Transfer' ELSE EXCLUDED.category END,
      label=EXCLUDED.label,payment_ref=EXCLUDED.payment_ref,
      matched_sale=COALESCE(pos_bank_transactions.matched_sale,EXCLUDED.matched_sale),
      fundraiser=COALESCE(pos_bank_transactions.fundraiser,EXCLUDED.fundraiser),
