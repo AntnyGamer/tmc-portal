@@ -198,9 +198,60 @@ test('buildLedgerEntries and syncLedgerEntries append verified transactions auto
  const batch=requests.find(r=>r.method==='POST').data.requests;
  assert.equal(batch[0].appendDimension.length,2);
  const updates=batch.filter(r=>r.updateCells);
- assert.equal(updates.length,4,'unknown column D must be skipped by writing A:C and E:G separately');
+ assert.equal(updates.length,6,'date cell is formatted alone and unknown column D is skipped');
  assert.equal(updates[0].updateCells.start.rowIndex,9);
- assert.deepEqual(updates[1].updateCells.rows[0].values.slice(0,2),[{userEnteredValue:{numberValue:100}},{}]);
+ assert.equal(updates[0].updateCells.fields,'userEnteredValue,userEnteredFormat.numberFormat');
+ assert.equal(updates[1].updateCells.fields,'userEnteredValue');
+ assert.equal(updates[2].updateCells.fields,'userEnteredValue');
+ assert.deepEqual(updates[2].updateCells.rows[0].values.slice(0,2),[{userEnteredValue:{numberValue:100}},{}]);
  const second=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,2));
  assert.equal(second.written,0);
+ // Verify Description header writes column D without wiping number formats on B:G.
+ const descCalls=[];
+ const descSheet=createDonationSheet({signingKey:'test',request:async opts=>{
+  descCalls.push(opts);
+  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:20,columnCount:8}}}],developerMetadata:[]}};
+  if(opts.method==='GET')return {data:{values:[['Date','Account','Type','Description','Money in','Money out','Receipt / reference']]}};
+  return {data:{}};
+ }});
+ await descSheet.syncLedgerEntries(ledgerId,entries.slice(0,1));
+ const descUpdates=descCalls.find(r=>r.method==='POST').data.requests.filter(r=>r.updateCells);
+ assert.equal(descUpdates.length,2);
+ assert.equal(descUpdates[0].updateCells.fields,'userEnteredValue,userEnteredFormat.numberFormat');
+ assert.equal(descUpdates[1].updateCells.start.columnIndex,1);
+ assert.equal(descUpdates[1].updateCells.fields,'userEnteredValue');
+ assert.equal(descUpdates[1].updateCells.rows[0].values[2].userEnteredValue.stringValue,'Holiday Gift');
+ // Manual Transfer row of the same amount within 5 days blocks auto-posting standalone income.
+ assert.equal(buildLedgerEntries([],[[date,'Nonprofit checking','Transfer',33,'','manual-trf']],bank,'2026-12-05').some(e=>e.reference==='PLAID-inc1'),false);
+ // Refund ID colliding with another sale reference falls back to the sale's own reference.
+ const colliding=[sale,{...gift,id:'66666666-6666-4666-8666-666666666666',payment_ref:'return-1',refunded:0,fee:0,status:'paid'}];
+ assert.equal(buildLedgerEntries(colliding,[],[],'2026-12-05').find(e=>e.type==='Refund').reference,'TMC-ABCDEFGH');
+});
+
+test('refreshFinance syncs s.title into ledger entries and re-reads the updated ledger',async t=>{
+ database=await PGlite.create();
+ t.after(()=>database.close());
+ await initializeDatabase();
+ await database.exec(`
+  INSERT INTO pos_sales(id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,tendered,fee,status,paid_at,sandbox,payment_ref)
+  VALUES('77777777-7777-4777-8777-777777777777','h3','00000000-0000-4000-8000-000000000001','Bake Sale','1','Op','donation','[]','cash',2000,2000,0,'paid',NOW()-INTERVAL '10 minutes',false,'TMC-BAKESALE');
+ `);
+ const live={NODE_ENV:'production',TMC_DEPLOYMENT_BRANCH:'main',TMC_DEPLOYMENT_PREVIEW:'false',
+  GOOGLE_SHEETS_CREDENTIALS_JSON:'{}',TMC_FINANCIAL_LEDGER_ID:'1'.repeat(24)};
+ const sheetRows=[],synced=[];
+ await refreshFinance(database,{
+  donationRows:async()=>[],
+  ledgerRows:async()=>sheetRows,
+  syncLedgerEntries:async(_id,entries)=>{
+   synced.push(...entries);
+   for(const e of entries)sheetRows.push([Date.parse(e.day+'T00:00:00Z')/86400000+25569,e.account,e.type,e.moneyIn||'',e.moneyOut||'',e.reference]);
+   return {written:entries.length};
+  }
+ },live);
+ assert.equal(synced.length,1);
+ assert.equal(synced[0].description,'Bake Sale');
+ const {rows:[row]}=await database.query("SELECT unavailable,report FROM pos_financial_review WHERE source='Current ledger'");
+ assert.equal(row.unavailable,false);
+ assert.equal(row.report.linked,1);
+ assert.equal(row.report.issues.filter(i=>i.includes('Missing verified ledger entry')).length,0);
 });

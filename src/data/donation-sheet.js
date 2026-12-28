@@ -205,6 +205,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(overflow>0)requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:overflow}});
   const valCell=v=>v==null?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};
   const dateCell=day=>{
+   if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))throw failure('Invalid financial ledger date.');
    const serial=Math.round(Date.parse(day+'T00:00:00Z')/86400000)+25569;
    if(!Number.isFinite(serial))throw failure('Invalid financial ledger date.');
    return {userEnteredValue:{numberValue:serial},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}};
@@ -218,12 +219,13 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    requests.push({createDeveloperMetadata:{developerMetadata:{
     metadataId,metadataKey:'tmc_ledger_entry',metadataValue:entry.key,visibility:'DOCUMENT',location:{spreadsheet:true}
    }}});
-   const left=[dateCell(entry.day),valCell(entry.account),valCell(entry.type)];
+   // Only touch numberFormat on column A (Date) so existing currency formats on E/F stay intact.
    const right=[valCell(entry.moneyIn>0?entry.moneyIn:null),valCell(entry.moneyOut>0?entry.moneyOut:null),valCell(entry.reference)];
+   requests.push(writeRange(row,0,[dateCell(entry.day)],'userEnteredValue,userEnteredFormat.numberFormat'));
    if(writeDesc){
-    requests.push(writeRange(row,0,[...left,valCell(entry.description||''),...right],'userEnteredValue,userEnteredFormat.numberFormat'));
+    requests.push(writeRange(row,1,[valCell(entry.account),valCell(entry.type),valCell(entry.description||''),...right]));
    }else{
-    requests.push(writeRange(row,0,left,'userEnteredValue,userEnteredFormat.numberFormat'),writeRange(row,4,right));
+    requests.push(writeRange(row,1,[valCell(entry.account),valCell(entry.type)]),writeRange(row,4,right));
    }
   }
   await request({url:ledgerBase+':batchUpdate',method:'POST',data:{requests}});

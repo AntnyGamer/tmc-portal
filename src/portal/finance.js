@@ -368,11 +368,15 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  }
  const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
  const existingIncome=new Set(),existingRefunds=new Map(),existingFees=new Map();
- const existingBank=new Set(),existingKeys=new Set();
+ const existingBank=new Set(),existingKeys=new Set(),batchDates=new Map();
  for(const [serial,,type,incoming,outgoing,reference] of rows){
   if(![serial,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
   const key=normalize(reference),credit=cents(incoming),debit=cents(outgoing);
   if(key)existingKeys.add(key);
+  if(credit&&(incomeTypes.has(type)&&key==='user-confirmed total'||type==='Transfer')){
+   if(!batchDates.has(credit))batchDates.set(credit,[]);
+   batchDates.get(credit).push(serial);
+  }
   const tx=deposits.get(key);
   const candidates=[references.get(key)];
   if(type==='Refund')candidates.push(returns.get(key));
@@ -408,7 +412,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   }
   const missingRefund=(sale.refunded||0)-(existingRefunds.get(sale.id)||0);
   if(sale.refunded>0&&missingRefund>0){
-   const refundRef=sale.refund_id&&returns.get(normalize(sale.refund_id))===sale?sale.refund_id:ref;
+   const refundRef=sale.refund_id&&returns.get(normalize(sale.refund_id))===sale&&!references.has(normalize(sale.refund_id))?sale.refund_id:ref;
    entries.push({key:'refund:'+sale.id+':'+sale.refunded,day:sale.day,account,type:'Refund',
     description:'Refund · '+title,moneyIn:0,moneyOut:missingRefund/100,reference:refundRef});
   }
@@ -427,9 +431,11 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   }else if(tx.kind==='income'&&tx.amount>0&&tx.review_state==='reviewed'&&!tx.payment_ref&&
            !['square','gofundme'].includes(tx.method)&&!tx.possible_cash_batch){
    const txMs=Date.parse(tx.day);
+   const txSerial=Math.round(txMs/86400000)+25569;
    const saleOverlap=sales.some(s=>s.paid&&s.status!=='void'&&s.amount===tx.amount&&Math.abs(txMs-Date.parse(s.day))<=5*86400000);
    const bankOverlap=bank.some(b=>b.id!==tx.id&&b.amount===tx.amount&&Math.abs(txMs-Date.parse(b.day))<=5*86400000);
-   if(saleOverlap||bankOverlap)continue;
+   const batchOverlap=batchDates.get(tx.amount)?.some(d=>Math.abs(d-txSerial)<=5);
+   if(saleOverlap||bankOverlap||batchOverlap)continue;
    entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',
     type:tx.fundraiser?'Fundraising':'Other income',description:desc,moneyIn:tx.amount/100,moneyOut:0,reference:ref});
   }
@@ -452,7 +458,7 @@ const disputedBankLink=`(EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.ma
 async function refreshFinance(db,sheet,env=process.env){
  if(!liveDeployment(env))return;
  const {generalId}=require('./pos-store');
- const {rows:sales}=await db.query(`SELECT s.id,s.payment_ref,s.reference,s.refund_id,s.square_order_id,s.verification,
+ const {rows:sales}=await db.query(`SELECT s.id,s.title,s.payment_ref,s.reference,s.refund_id,s.square_order_id,s.verification,
   s.fundraiser<>$1 AS fundraising,s.kind,s.method,s.amount,s.refunded,s.fee,s.status,s.reconciled_at,
   ${disputedBankLink} AS bank_disputed,s.paid_at IS NOT NULL AS paid,COALESCE(s.donor->>'restriction','')<>'' AS restricted,
   to_char(COALESCE(s.paid_at,s.created_at) AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS day,
