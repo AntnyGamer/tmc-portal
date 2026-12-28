@@ -55,6 +55,7 @@ function toCents(amount){
  return Number.isSafeInteger(value)&&Math.abs(value)<=99999999?value:null;
 }
 
+const isIsoDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''));
 function dayDiff(fromDay,toDay){
  return Math.round((Date.parse(toDay+'T00:00:00Z')-Date.parse(fromDay+'T00:00:00Z'))/86400_000);
 }
@@ -104,7 +105,7 @@ function classifyDeposit(tx,accountId,nowMs){
  const method=isGoFundMe?'gofundme':isZelle?'zelle':(isCashApp&&refs.length)?'cashapp':null;
  if(!method)return null;
  const timestamp=tx.authorized_datetime||tx.datetime;
- const dateOnly=!timestamp&&/^\d{4}-\d{2}-\d{2}$/.test(String(tx.date||''));
+ const dateOnly=!timestamp&&isIsoDay(tx.date);
  const receivedAt=timestamp&&Number.isFinite(Date.parse(timestamp))
   ?new Date(timestamp).toISOString()
   :dateOnly?`${tx.date}T23:59:59Z`:new Date(nowMs).toISOString();
@@ -113,7 +114,7 @@ function classifyDeposit(tx,accountId,nowMs){
  return {
   eventId:'plaid:'+tx.transaction_id,
   method,amount,providerTxId,refs,receivedAt,dateOnly,
-  txDate:/^\d{4}-\d{2}-\d{2}$/.test(String(tx.date||''))?tx.date:etDay(receivedAt),
+  txDate:isIsoDay(tx.date)?tx.date:etDay(receivedAt),
   rawSha256
  };
 }
@@ -150,7 +151,7 @@ function classifyBankTransaction(tx,nowMs){
  else if(method==='square')label=isInflow?'Square deposit':'Square charge';
  else if(kind==='transfer')label=isInflow?'Internal transfer in':'Internal transfer out';
  else label=cleanMerchant(tx.merchant_name)||(isInflow?category+' deposit':category+' expense');
- const txDate=/^\d{4}-\d{2}-\d{2}$/.test(String(tx.date||''))?tx.date:etDay(nowMs);
+ const txDate=isIsoDay(tx.date)?tx.date:etDay(nowMs);
  const rawSha256=createHash('sha256').update(JSON.stringify([tx.transaction_id,tx.account_id,txDate,signed,method,kind,refs])).digest('hex');
  return {
   id:tx.transaction_id,

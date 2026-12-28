@@ -1,6 +1,7 @@
 'use strict';
 
 const {createHmac,timingSafeEqual}=require('node:crypto');
+const {UUID_INSENSITIVE}=require('./member-hub-common');
 const express=require('express');
 const {productionMain}=require('./deployment-env');
 const {emailAddress}=require('../notifications/email-delivery');
@@ -46,7 +47,7 @@ function registerNewsletterExclusions(app,{getDatabase,env=process.env}){
     const provider=event.data.email_id;
     if(typeof provider!=='string'||!/^[a-z0-9-]{1,100}$/i.test(provider))return res.sendStatus(400);
     const tag=event.data.tags?.tmc_campaign_delivery;
-    const id=typeof tag==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tag)?tag:null;
+    const id=typeof tag==='string'&&UUID_INSENSITIVE.test(tag)?tag:null;
     const result=await db.query(`UPDATE newsletter_delivery SET ${column}=COALESCE(${column},$4),provider_id=COALESCE(provider_id,$1)
      WHERE (provider_id=$1 OR (provider_id IS NULL AND id=$2)) AND email=$3`,[provider,id,email,new Date(time)]);
     if(!result.rowCount||!['email.complained','email.suppressed'].includes(type))return res.sendStatus(200);
