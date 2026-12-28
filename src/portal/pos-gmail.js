@@ -1,8 +1,8 @@
 'use strict';
-const {createHash}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {createGoogleOwnerClient,OWNER_EMAIL,parseAuthorizedUser}=require('../data/google-auth');
 const {withTransaction}=require('../data/transaction');
-const {WINDOW_BEFORE_MS,WINDOW_AFTER_MS,check,audit,extractPaymentRefs,transferTargets,normalizeRef}=require('./pos-store');
+const {generalId,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,check,audit,extractPaymentRefs,transferTargets,normalizeRef}=require('./pos-store');
 
 const GMAIL_BASE='https://gmail.googleapis.com/gmail/v1/users/me';
 const MAX_BODY_BYTES=200*1024;
@@ -243,9 +243,15 @@ function parseZelleReceipt(subject,parts,{fulton=false}={}){
  return receipt(amount,txPattern,section,destination);
 }
 
+function cleanDonorToken(raw,max=60){
+ return String(raw??'').replace(/[\x00-\x1f\x7f<>]/g,' ').replace(/\s+/g,' ').trim().replace(/^[=+\-@]+/,'').trim().slice(0,max);
+}
+
 function parseGoFundMeReceipt(subject,parts){
- // Opt-in fail-closed parser: real GoFundMe donation receipts have not yet been inspected in themoralcoalition@gmail.com.
- // Ignore marketing digests, account/security alerts, and non-donation notices; never extract donor names.
+ // Verified from real GoFundMe donation alert email:
+ // Subject: "<First Name> donated $50.00"
+ // Body: "$50.00 donation received" + "<First Name> donated $50.00 to <Campaign Title>"
+ // Ignore marketing digests, account/security alerts, payouts, and non-donation notices.
  const cleanSubject=subject.trim();
  if(/\b(?:year in review|looked like|newsletter|digest|tips|ideas|verify|verification|password|sign[- ]?in|security|bank|payout|withdrawal|transfer initiated|goal reached|comment|update|invite|team)\b/i.test(cleanSubject)){
   return {skip:true,reason:'Not a GoFundMe donation receipt'};
@@ -255,11 +261,30 @@ function parseGoFundMeReceipt(subject,parts){
  }
  const rawBody=parts.html||parts.plain;
  if(!rawBody)return {skip:true,reason:'Empty GoFundMe notification body'};
- const amount=centsFromTokens(cleanSubject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+ const bodyText=[parts.plain,parts.html].filter(Boolean).join('\n');
+ const subjectMatch=/^(.+?)\s+donated\s+\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?$/i.exec(cleanSubject);
+ const headingAmount=centsFromTokens(bodyText,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?\s+donation\s+received\b/gi);
+ const subjectAmount=subjectMatch
+  ?centsFromTokens('$'+subjectMatch[2]+(subjectMatch[3]?'.'+subjectMatch[3]:''),/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  :centsFromTokens(cleanSubject,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g);
+ const lineMatch=/\bdonated\s+\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?\s+to\s+([^\n(]{1,120})/i.exec(bodyText);
+ const lineAmount=lineMatch
+  ?centsFromTokens('$'+lineMatch[1]+(lineMatch[2]?'.'+lineMatch[2]:''),/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/g)
+  :null;
+ const distinct=new Set([subjectAmount,headingAmount,lineAmount].filter(v=>v!==null));
+ if(distinct.size>1){
+  return {skip:false,amount:null,providerTxId:null,refs:[],destination:null,parseIssue:'Conflicting GoFundMe donation amounts'};
+ }
+ const amount=subjectAmount??headingAmount??lineAmount
   ??centsFromTokens(rawBody,/\b(?:donation|amount|total|gave|donated)\b[^$\n]{0,30}\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?(?![0-9.])/gi)
   ??centsFromTokens(rawBody,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9.])/g);
+ const templateMatched=Boolean(subjectMatch&&headingAmount!==null&&lineMatch&&amount!==null);
+ const rawName=cleanDonorToken(subjectMatch?.[1]||'');
+ const partsName=rawName&&!/^(?:someone|anonymous)$/i.test(rawName)?rawName.split(/\s+/):[];
+ const donor=templateMatched?{first:partsName[0]||'Anonymous',last:partsName.slice(1).join(' ').slice(0,60)}:{first:'Anonymous',last:''};
+ const campaign=cleanDonorToken(lineMatch?.[3]||'',90)||'GoFundMe donation';
  const txPattern=/\b(?:donation|confirmation|receipt|transaction|reference)\s*(?:id|number|no\.?|code|#)\s*[:|#]?\s*([A-Z0-9][A-Z0-9-]{4,39})\b/i;
- return receipt(amount,txPattern,rawBody,null,cleanSubject+'\n'+rawBody);
+ return {...receipt(amount,txPattern,rawBody,null,cleanSubject+'\n'+rawBody),donor,campaign,templateMatched};
 }
 
 function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelleSenders=DEFAULT_ZELLE_SENDERS,zelleDomains=[],gofundmeEnabled=false,gofundmeSenders=[]}={}){
@@ -307,7 +332,8 @@ function parsePaymentEmail(message,{cashappSenders=DEFAULT_CASHAPP_SENDERS,zelle
   authOk:auth.ok,
   authReason:auth.reason,
   parseIssue:parsed.parseIssue||null,
-  rawSha256
+  rawSha256,
+  ...(isGoFundMe?{donor:parsed.donor,campaign:parsed.campaign,templateMatched:parsed.templateMatched}:{})
  };
 }
 
@@ -360,7 +386,28 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   const conflict=matchReason=>({matchState:'conflict',matchReason});
   const unmatched=matchReason=>({matchState:'unmatched',matchReason});
   if(!event.authOk)return conflict(event.authReason||'Email failed authentication');
-  if(event.method==='gofundme')return unmatched('GoFundMe email detected; format pending live sample verification (confirm manually)');
+  if(event.method==='gofundme'){
+   if(!event.templateMatched||event.parseIssue||!event.amount){
+    return unmatched(event.parseIssue||'Unrecognized GoFundMe email format; confirm manually');
+   }
+   const reference='GMAIL-'+event.gmailMessageId;
+   const {rows:[fund]}=event.campaign
+    ?await db.query('SELECT id FROM pos_fundraisers WHERE lower(name)=lower($1) LIMIT 1',[event.campaign])
+    :{rows:[]};
+   const fundraiser=fund?.id||generalId;
+   const title=('GoFundMe · '+(event.campaign||'donation')).slice(0,120);
+   const donor={first:event.donor?.first||'Anonymous',last:event.donor?.last||'',contact:false};
+   const {rows:[inserted]}=await db.query(
+    `INSERT INTO pos_sales(id,request_hash,fundraiser,title,operator_id,operator_name,kind,items,method,amount,reference,sandbox,status,fee,paid_at,donor,provider,verification)
+     VALUES($1,$2,$3,$4,0,'Gmail monitor','donation','[]','gofundme',$5,$6,false,'paid',NULL,$7,$8,'gofundme','email_detected')
+     ON CONFLICT DO NOTHING RETURNING *`,
+    [randomUUID(),event.rawSha256,fundraiser,title,event.amount,reference,event.receivedAt,JSON.stringify(donor)]
+   );
+   if(!inserted)return unmatched('GoFundMe donation already recorded');
+   await audit(db,inserted,null,'GoFundMe donation detected (email)',
+    `gofundme · ${event.amount} cents · payout fee pending`,'Gmail monitor');
+   return {matchState:'matched',matchReason:'GoFundMe donation added to Donation Log (payout/fee pending)',matchedSale:inserted.id};
+  }
   if(event.parseIssue||!event.amount)return unmatched(event.parseIssue||'Could not confirm a single payment amount');
   const emails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
   if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');

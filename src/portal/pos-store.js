@@ -29,7 +29,7 @@ const schema=`
   fundraiser UUID NOT NULL REFERENCES pos_fundraisers, title TEXT NOT NULL,
   operator_id BIGINT NOT NULL, operator_name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   kind TEXT NOT NULL CHECK(kind IN ('purchase','donation')), items JSONB NOT NULL,
-  method TEXT NOT NULL CHECK(method IN ('cash','zelle','cashapp','card')),
+  method TEXT NOT NULL CHECK(method IN ('cash','zelle','cashapp','card','gofundme')),
   amount INTEGER NOT NULL CHECK(amount BETWEEN 1 AND 99999999),
   tendered INTEGER CHECK(tendered>=amount),
   reference TEXT, reader TEXT, sandbox BOOLEAN NOT NULL,
@@ -37,9 +37,15 @@ const schema=`
   fee INTEGER CHECK(fee>=0), refunded INTEGER NOT NULL DEFAULT 0 CHECK(refunded BETWEEN 0 AND amount),
   paid_at TIMESTAMPTZ, refund_key UUID, refund_id TEXT, revision INTEGER NOT NULL DEFAULT 1,
   donor JSONB, provider TEXT, payment_ref TEXT, verification TEXT, square_order_id TEXT, reconciled_at TIMESTAMPTZ,
-  CHECK(method='card' OR fee IS NOT NULL),
+  CHECK(method IN ('card','gofundme') OR fee IS NOT NULL),
   CHECK(status NOT IN ('paid','partial','refunded','refund_pending') OR paid_at IS NOT NULL)
  );
+ ALTER TABLE pos_sales DROP CONSTRAINT IF EXISTS pos_sales_method_check;
+ ALTER TABLE pos_sales ADD CONSTRAINT pos_sales_method_check
+  CHECK(method IN ('cash','zelle','cashapp','card','gofundme'));
+ ALTER TABLE pos_sales DROP CONSTRAINT IF EXISTS pos_sales_check;
+ ALTER TABLE pos_sales ADD CONSTRAINT pos_sales_check
+  CHECK(method IN ('card','gofundme') OR fee IS NOT NULL);
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS donor JSONB;
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS provider TEXT;
  ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS payment_ref TEXT;

@@ -34,7 +34,7 @@ function checkLedgerHeaders(header){
 function donationValues(sale){
  const gift=sale.kind==='donation'&&sale.status!=='void';
  return {gift,cents:gift?sale.amount-sale.refunded:0,
-  method:{cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method],
+  method:{cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App',gofundme:'GoFundMe'}[sale.method],
   status:sale.kind==='purchase'?'Corrected to purchase':sale.status};
 }
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){

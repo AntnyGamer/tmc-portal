@@ -288,3 +288,58 @@ test('syncDonation avoids developerMetadata, Cash App Plaid requires checkout re
  assert.equal(reqs[2].updateCells.start.columnIndex,5);
  assert.equal(reqs[2].updateCells.fields,'userEnteredValue,userEnteredFormat.numberFormat');
 });
+
+test('GoFundMe donation emails parse verified template, queue Donation Log, and keep payout fee pending',async t=>{
+ const {parsePaymentEmail,createGmailMonitor}=require('../src/portal/pos-gmail');
+ const encode=s=>Buffer.from(s,'utf8').toString('base64url');
+ const msg={
+  id:'gfm-msg-1',
+  internalDate:String(Date.parse('2026-12-20T17:45:12Z')),
+  labelIds:['INBOX'],
+  payload:{
+   headers:[
+    {name:'Delivered-To',value:'themoralcoalition@gmail.com'},
+    {name:'From',value:'GoFundMe <support@messages.gofundme.com>'},
+    {name:'Subject',value:'Alex donated $25.00'},
+    {name:'Authentication-Results',value:'mx.google.com; dkim=pass header.i=@messages.gofundme.com; spf=pass smtp.mailfrom=bounces@abmail.messages.gofundme.com; dmarc=pass header.from=gofundme.com'}
+   ],
+   parts:[
+    {mimeType:'text/plain',body:{data:encode('$25.00 donation received\nAlex donated $25.00 to\nSupport Example Org (\nhttps://example.org )')}},
+    {mimeType:'text/html',body:{data:encode('<h1>$25.00 donation received</h1><p>Alex donated $25.00 to <a>Support Example Org</a></p>')}}
+   ]
+  }
+ };
+ const parsed=parsePaymentEmail(msg,{gofundmeEnabled:true,gofundmeSenders:['support@messages.gofundme.com']});
+ assert.equal(parsed.skip,false);
+ assert.equal(parsed.authOk,true);
+ assert.equal(parsed.templateMatched,true);
+ assert.equal(parsed.amount,2500);
+ assert.deepEqual(parsed.donor,{first:'Alex',last:''});
+ assert.equal(parsed.campaign,'Support Example Org');
+ // Conflicting amounts fail closed.
+ const bad=parsePaymentEmail({...msg,payload:{...msg.payload,headers:msg.payload.headers.map(h=>h.name==='Subject'?{...h,value:'Alex donated $30.00'}:h)}},
+  {gofundmeEnabled:true,gofundmeSenders:['support@messages.gofundme.com']});
+ assert.equal(bad.amount,null);
+ assert.equal(bad.parseIssue,'Conflicting GoFundMe donation amounts');
+ // End-to-end ingest writes pos_sales with NULL fee and triggers pos_donation_sync.
+ database=await PGlite.create();
+ t.after(()=>database.close());
+ await initializeDatabase();
+ const monitor=createGmailMonitor(createPool(database),{credentialJson:'{}',cashappSenders:[],zelleSenders:[],zelleDomains:[],gofundmeEnabled:true,gofundmeSenders:['support@messages.gofundme.com']},{request:async()=>({data:{}})});
+ const res=await monitor.ingestEvent(parsed);
+ assert.equal(res.outcome,'matched');
+ const {rows:[sale]}=await database.query("SELECT method,amount,fee,status,verification,donor,title FROM pos_sales WHERE id=$1",[res.matchedSale]);
+ assert.equal(sale.method,'gofundme');
+ assert.equal(sale.amount,2500);
+ assert.equal(sale.fee,null);
+ assert.equal(sale.status,'paid');
+ assert.equal(sale.verification,'email_detected');
+ assert.deepEqual(sale.donor,{first:'Alex',last:'',contact:false});
+ assert.equal(sale.title,'GoFundMe · Support Example Org');
+ const {rows:queued}=await database.query('SELECT sale FROM pos_donation_sync WHERE sale=$1',[res.matchedSale]);
+ assert.equal(queued.length,1);
+ // Duplicate message ID is ignored.
+ assert.equal((await monitor.ingestEvent(parsed)).outcome,'duplicate');
+ // Unverified ledger rule keeps email-only GoFundMe gift out of Transactions auto-posting.
+ assert.equal(buildLedgerEntries([{...sale,id:res.matchedSale,paid:true,day:'2026-12-20',refunded:0}],[],[],null).length,0);
+});

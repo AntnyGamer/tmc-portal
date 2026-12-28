@@ -2,7 +2,7 @@
 (()=>{
  const panel=$('posPanel'),e=escapeHtml;
  const generalId='00000000-0000-4000-8000-000000000001';
- const paymentMethods={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'};
+ const paymentMethods={cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card',gofundme:'GoFundMe'};
  const names={...paymentMethods,gofundme:'GoFundMe',square:'Square',bank:'Bank'};
  const verificationLabels={
   provider_verified:'Square-verified',

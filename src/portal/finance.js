@@ -301,7 +301,7 @@ function ledgerReport(sales,rows,bank=[],history){
   }
   let refunded=refunds.get(id)||0;
   if(sale){
-   const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
+   const verified=sale.method==='cash'||['card','gofundme'].includes(sale.method)&&sale.verification==='provider_verified'||
     ['zelle','cashapp'].includes(sale.method)&&sale.reconciled_at;
    const expected=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
    if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||credit!==sale.amount||day!==sale.day||
@@ -382,7 +382,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&day<=today&&(!historicalLastDay||day>historicalLastDay);
  const entries=[];
  for(const sale of [...sales].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
-  const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
+  const verified=sale.method==='cash'||['card','gofundme'].includes(sale.method)&&sale.verification==='provider_verified'||
    ['zelle','cashapp'].includes(sale.method)&&Boolean(sale.reconciled_at);
   if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||!validDay(sale.day))continue;
   const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalizeRef(r))===sale)||sale.id;
