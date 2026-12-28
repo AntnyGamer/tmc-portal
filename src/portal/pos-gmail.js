@@ -365,30 +365,26 @@ function createGmailMonitor(pool,config,{request:providedRequest,now=Date.now}={
   const emails=event.method==='zelle'?await configuredZelleEmails(db):new Set();
   if(!destinationMatches(event,emails))return conflict('Payment destination does not match configured TMC account');
   if(event.refs.length>1)return conflict('Multiple checkout references found in email');
-  if(!paymentRef){
-   if(!event.providerTxId)return unmatched('Missing checkout or transaction ID. Review manually.');
-   const {rows}=await db.query(
+  if(!paymentRef&&!event.providerTxId)return unmatched('Missing checkout or transaction ID. Review manually.');
+  const {rows}=paymentRef
+   ?await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef])
+   :await db.query(
     `SELECT * FROM pos_sales WHERE NOT sandbox AND method=$1 AND status IN ('paid','partial','refunded')
       AND lower(ltrim(reference,'#'))=lower($2) FOR UPDATE`,[event.method,event.providerTxId]);
-   if(rows.length!==1)return unmatched('No unique transaction ID. Review manually.');
-   const [sale]=rows;
-   if(sale.amount!==event.amount)return conflict('Amount does not match recorded payment');
+  if(rows.length!==1)return unmatched(paymentRef?'Checkout reference not found':'No unique transaction ID. Review manually.');
+  const [sale]=rows;
+  if(sale.method!==event.method)return conflict('Payment method does not match checkout');
+  if(sale.amount!==event.amount)return conflict('Amount does not match recorded payment');
+  // A checkout reference narrows the lookup. A completed payment still needs its provider ID.
+  if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&
+     sale.reference?.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
    if(!sale.reconciled_at){
     await db.query('UPDATE pos_sales SET reconciled_at=now(),revision=revision+1 WHERE id=$1',[sale.id]);
     await audit(db,sale,null,'Statement reconciled',event.method+' · transaction ID verified','Gmail monitor');
    }
    return {matchState:'reconciled',matchReason:'Verified transaction ID and amount',matchedSale:sale.id};
   }
-  const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
-  if(!sale)return unmatched('Checkout reference not found');
-  if(sale.method!==event.method)return conflict('Payment method does not match checkout');
-  if(['paid','partial','refunded'].includes(sale.status)&&event.providerTxId&&
-     sale.reference?.replace(/^#/,'').toLowerCase()===event.providerTxId.toLowerCase()){
-   if(sale.amount!==event.amount)return conflict('Amount does not match recorded payment');
-   return {matchState:'reconciled',matchReason:'Already confirmed manually with same transaction ID',matchedSale:sale.id};
-  }
   if(sale.status!=='awaiting_transfer')return conflict('Reference already used on another transaction');
-  if(sale.amount!==event.amount)return conflict('Amount does not match checkout');
   const elapsed=new Date(event.receivedAt)-new Date(sale.created_at);
   if(!Number.isFinite(elapsed)||elapsed< -WINDOW_BEFORE_MS||elapsed>WINDOW_AFTER_MS)
    return conflict('Email timestamp is outside the checkout window');

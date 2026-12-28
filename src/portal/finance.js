@@ -206,7 +206,7 @@ function ledgerReport(sales,rows,bank=[],history){
  ]);
  const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
  const entries=[],counts=new Map(),refunds=new Map(),fees=new Map(),booked=new Set();
- const batches=new Map(),cashReceipts=[],transfers=new Set();
+ const batches=new Map(),cashReceipts=[],transfers=new Set(),bankRefunds=new Set();
  let uncertainRefund=false,money_added=0;
  for(const [i,[serial,account,type,incoming,outgoing,reference]] of rows.entries()){
   if(![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
@@ -244,6 +244,17 @@ function ledgerReport(sales,rows,bank=[],history){
   const id=sale?.id||bankTx?.id||(confirmed?[day,credit].join('|'):key);
   if(type==='Transfer'&&id)transfers.add(id);
   if(income&&id)counts.set(id,(counts.get(id)||0)+1);
+  // Two equal returns on one day need independent proof if the register
+  // cannot confirm their combined amount. Bank ID aliases identify one deposit.
+  if(type==='Refund'&&bankTx&&!sale){
+   const key=[bankTx.id,day,debit].join('|');
+   if(bankRefunds.has(key)){
+    issue(label+' · Possible duplicate refund. Check both returns.');
+    uncertainRefund=true;
+    continue;
+   }
+   bankRefunds.add(key);
+  }
   if((type==='Refund'||type==='Fee')&&id){
    const sums=type==='Refund'?refunds:fees;
    sums.set(id,(sums.get(id)||0)+debit);
@@ -300,10 +311,11 @@ function ledgerReport(sales,rows,bank=[],history){
    const overlap=sales.some(s=>s.paid&&s.status!=='void'&&
     (confirmed?s.day===day:s.amount===credit&&Math.abs(Date.parse(day)-Date.parse(s.day))<=5*86400000));
    const possibleBatch=batches.get(credit)?.some(date=>Math.abs(date-serial)<=5);
-   if(bankTx?.possible_cash_batch||bankTx?.method==='bank'&&cashReceipts.reduce((sum,r)=>
+   const deposit=bankTx?.method==='bank'||confirmed&&account==='Nonprofit checking';
+   if(bankTx?.possible_cash_batch||deposit&&cashReceipts.reduce((sum,r)=>
      r.serial<=serial&&serial-r.serial<=5&&r.credit<=credit?sum+r.credit:sum,0)>=credit){
     issue(label+' · Possible cash deposit. Confirm the source or record it as a transfer.');
-    booked.add(bankTx.id);
+    if(bankTx)booked.add(bankTx.id);
     continue;
    }
    const direct=bankTx&&!bankTx.matched_sale&&!bankTx.payment_ref&&bankTx.day===day&&
