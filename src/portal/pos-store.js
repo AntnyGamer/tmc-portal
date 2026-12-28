@@ -2,6 +2,7 @@
 const {createHash,randomBytes}=require('node:crypto');
 const {httpError}=require('../http-error');
 const {acknowledgmentsEnabled}=require('./finance');
+const {easternDay,normalizeRef}=require('../data/donation-sheet');
 const {emailAddress}=require('../notifications/email-delivery');
 const {allowed}=require('./permissions');
 const {liveDeployment}=require('./deployment-env');
@@ -338,7 +339,7 @@ async function checkout(db,user,body,square){
    check(!isPractice,'Practice payments cannot send donation acknowledgments.');
    check(acknowledgmentsEnabled(process.env)&&(!card||square.live),'Donation email is unavailable for this checkout.');
    check(donor.email&&donor.contact,'Confirm the donor’s email address and permission to contact them.');
-   check(!donor.date||donor.date<=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()),'Check the donation date before requesting an acknowledgment.');
+   check(!donor.date||donor.date<=easternDay(),'Check the donation date before requesting an acknowledgment.');
    donor.acknowledge=true;
   }
   if(!Object.values(donor).some(Boolean))donor=null;
@@ -380,7 +381,7 @@ async function checkout(db,user,body,square){
  return sale;
 }
 module.exports={
- generalId,CARD_MIN_CENTS,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,uniqueConflict,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
+ generalId,CARD_MIN_CENTS,WINDOW_BEFORE_MS,WINDOW_AFTER_MS,practice,easternDay,normalizeRef,uniqueConflict,schema,check,id,field,transferId,cents,generatePaymentRef,extractPaymentRefs,
  transferPaymentUrl,transferTargets,configuration,canSell,catalog,transferDisplay,
  paymentQR,audit,findSale,receipt,checkout
 };

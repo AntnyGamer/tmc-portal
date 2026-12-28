@@ -2,7 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {emailAddress,emailAttemptDigest,emailBackoffSeconds,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
-const {donationValues}=require('../data/donation-sheet');
+const {donationValues,dateSerial,normalizeRef}=require('../data/donation-sheet');
 const {fiscalPeriods}=require('./obligations');
 const {UUID_INSENSITIVE:uuid}=require('./member-hub-common');
 const {liveDeployment}=require('./deployment-env');
@@ -183,11 +183,10 @@ const possibleCashBatch=`t.method='bank' AND t.kind='income' AND t.matched_sale 
   AND s.amount<=t.amount HAVING sum(s.amount)>=t.amount)`;
 
 const INCOME_TYPES=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
-const normalizeLedgerRef=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
 function indexLedger(sales,bank){
  const references=new Map(),returns=new Map(),deposits=new Map();
  const index=(map,key,value)=>{
-  key=normalizeLedgerRef(key);
+  key=normalizeRef(key);
   if(key)map.set(key,map.has(key)&&map.get(key)!==value?null:value);
  };
  for(const sale of sales){
@@ -205,15 +204,15 @@ function resolveLedgerRow(type,key,{references,returns,deposits}){
  const tx=deposits.get(key);
  const candidates=[references.get(key)];
  if(type==='Refund')candidates.push(returns.get(key));
- if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalizeLedgerRef(ref)));
+ if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalizeRef(ref)));
  const sale=candidates.find(Boolean);
  const links=[tx];
- if(sale)for(const ref of [sale.id,sale.payment_ref,sale.reference])links.push(deposits.get(normalizeLedgerRef(ref)));
+ if(sale)for(const ref of [sale.id,sale.payment_ref,sale.reference])links.push(deposits.get(normalizeRef(ref)));
  const bankTx=links.find(Boolean);
  const ambiguous=candidates.some(s=>s!==undefined&&s!==sale)||links.some(t=>t!==undefined&&t!==bankTx)||
   (sale&&bankTx?.matched_sale&&bankTx.matched_sale!==sale.id)||
   (sale&&bankTx?.method&&bankTx.method!=='bank'&&bankTx.method!==sale.method)||
-  (sale&&bankTx?.payment_ref&&normalizeLedgerRef(bankTx.payment_ref)!==normalizeLedgerRef(sale.payment_ref));
+  (sale&&bankTx?.payment_ref&&normalizeRef(bankTx.payment_ref)!==normalizeRef(sale.payment_ref));
  return {sale,bankTx,ambiguous};
 }
 
@@ -232,7 +231,7 @@ function ledgerReport(sales,rows,bank=[],history){
  let uncertainRefund=false,money_added=0;
  for(const [i,[serial,account,type,incoming,outgoing,reference]] of rows.entries()){
   if(![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
-  const label='Transactions row '+(i+9),key=normalizeLedgerRef(reference);
+  const label='Transactions row '+(i+9),key=normalizeRef(reference);
   const credit=cents(incoming),debit=cents(outgoing),day=sheetDate(serial);
   const income=INCOME_TYPES.has(type);
   if(!day||day>today||!String(account??'').trim()||!categories.has(type)||credit===null||debit===null||!!credit===!!debit||
@@ -367,7 +366,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  const existingBank=new Set(),existingKeys=new Set(),batchDates=new Map();
  for(const [serial,,type,incoming,outgoing,reference] of rows){
   if(![serial,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
-  const key=normalizeLedgerRef(reference),credit=cents(incoming),debit=cents(outgoing);
+  const key=normalizeRef(reference),credit=cents(incoming),debit=cents(outgoing);
   if(key)existingKeys.add(key);
   if(credit&&(INCOME_TYPES.has(type)&&key==='user-confirmed total'||type==='Transfer')){
    if(!batchDates.has(credit))batchDates.set(credit,[]);
@@ -386,11 +385,11 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
    ['zelle','cashapp'].includes(sale.method)&&Boolean(sale.reconciled_at);
   if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||!validDay(sale.day))continue;
-  const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalizeLedgerRef(r))===sale)||sale.id;
+  const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalizeRef(r))===sale)||sale.id;
   const account=sale.method==='cash'?'Cash':'Nonprofit checking';
   const type=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
   const title=String(sale.title||'Register entry').slice(0,120);
-  if(!existingIncome.has(sale.id)&&!existingKeys.has(normalizeLedgerRef(ref))&&sale.amount>0){
+  if(!existingIncome.has(sale.id)&&!existingKeys.has(normalizeRef(ref))&&sale.amount>0){
    entries.push({key:'sale:'+sale.id,day:sale.day,account,type,description:title,moneyIn:sale.amount/100,moneyOut:0,reference:ref});
    existingIncome.add(sale.id);
   }
@@ -402,7 +401,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   }
   const missingRefund=(sale.refunded||0)-(existingRefunds.get(sale.id)||0);
   if(sale.refunded>0&&missingRefund>0){
-   const refundRef=sale.refund_id&&returns.get(normalizeLedgerRef(sale.refund_id))===sale&&!references.has(normalizeLedgerRef(sale.refund_id))?sale.refund_id:ref;
+   const refundRef=sale.refund_id&&returns.get(normalizeRef(sale.refund_id))===sale&&!references.has(normalizeRef(sale.refund_id))?sale.refund_id:ref;
    entries.push({key:'refund:'+sale.id+':'+sale.refunded,day:sale.day,account,type:'Refund',
     description:'Refund · '+title,moneyIn:0,moneyOut:missingRefund/100,reference:refundRef});
   }
@@ -410,7 +409,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
  for(const tx of [...bank].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
   if(tx.pending||tx.review_state==='ignored'||tx.matched_sale||existingBank.has(tx.id)||!validDay(tx.day))continue;
   const ref='PLAID-'+tx.id;
-  if(existingKeys.has(normalizeLedgerRef(ref)))continue;
+  if(existingKeys.has(normalizeRef(ref)))continue;
   const desc=[tx.category,tx.label].filter(Boolean).join(' · ').slice(0,120)||'Bank transaction';
   if(tx.kind==='expense'&&tx.amount<0){
    entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',type:'Expense',
@@ -421,7 +420,7 @@ function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
   }else if(tx.kind==='income'&&tx.amount>0&&tx.review_state==='reviewed'&&!tx.payment_ref&&
            !['square','gofundme'].includes(tx.method)&&!tx.possible_cash_batch){
    const txMs=Date.parse(tx.day);
-   const txSerial=Math.round(txMs/86400000)+25569;
+   const txSerial=dateSerial(tx.day);
    const saleOverlap=sales.some(s=>s.paid&&s.status!=='void'&&s.amount===tx.amount&&Math.abs(txMs-Date.parse(s.day))<=5*86400000);
    const bankOverlap=bank.some(b=>b.id!==tx.id&&b.amount===tx.amount&&Math.abs(txMs-Date.parse(b.day))<=5*86400000);
    const batchOverlap=batchDates.get(tx.amount)?.some(d=>Math.abs(d-txSerial)<=5);

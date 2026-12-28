@@ -3,10 +3,8 @@ const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
 const {acknowledgmentsEnabled,possibleCashBatch,disputedBankLink}=require('./finance');
-const {liveDeployment}=require('./deployment-env');
-const practice=()=>!liveDeployment();
 const {csvField}=require('./subscriber-management');
-const {uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
+const {practice,easternDay:etToday,uniqueConflict,generalId,check,id,field,transferId,cents,configuration,canSell,catalog,transferDisplay,paymentQR,audit,findSale,receipt,checkout}=require('./pos-store');
 const {createSquare,squareRequest}=require('./pos-square');
 const {createGmailMonitor,manualMatchEvent,dismissEvent}=require('./pos-gmail');
 const {createPlaidMonitor,updateBankTransaction}=require('./pos-plaid');
@@ -16,9 +14,6 @@ function checkDateParam(date){
  check(typeof date==='string'&&/^20\d\d-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&
   new Date(date).toISOString().slice(0,10)===date,'Check the selected dates.');
  return date;
-}
-function etToday(){
- return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 }
 function shiftDate(day,delta){
  return new Date(Date.parse(day+'T00:00:00Z')+delta*86400_000).toISOString().slice(0,10);

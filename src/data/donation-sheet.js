@@ -3,9 +3,17 @@ const {unavailableError:failure}=require('../http-error');
 const crypto=require('node:crypto');
 const {createGoogleOwnerClient,OWNER_EMAIL}=require('./google-auth');
 // Fixed existing spreadsheet. No caller can select a different file or Google URL.
+const SHEETS_BASE='https://sheets.googleapis.com/v4/spreadsheets/';
 const SPREADSHEET_ID='1aJjW9wov5oIn80H73anxmWot3S-R7EcysenSODGyyJc';
-const BASE='https://sheets.googleapis.com/v4/spreadsheets/'+SPREADSHEET_ID;
+const BASE=SHEETS_BASE+SPREADSHEET_ID;
 const PAGE_SIZE=25;
+const EASTERN_DAY=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+const easternDay=(value=Date.now())=>EASTERN_DAY.format(new Date(value));
+const normalizeRef=v=>String(v??'').trim().replace(/^#+/,'').toLowerCase();
+function spreadsheetBase(id,label='ledger'){
+ if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid '+label+' configuration.');
+ return SHEETS_BASE+id;
+}
 function columnName(index){let result='';for(let i=index;i>0;i=Math.floor((i-1)/26))result=String.fromCharCode(65+(i-1)%26)+result;return result;}
 function sheetRange(sheet,range){
  const escapedTitle=sheet.title.replaceAll("'", "''");
@@ -136,7 +144,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   const {gift,cents,method,status}=donationValues(sale);
   if(!matches.length&&(!gift||!sale.paid_at))return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
-  const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
+  const date=sale.donor?.date||easternDay(sale.paid_at);
   const serial=dateSerial(date);
   const amount=cents/100;
   const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
@@ -183,16 +191,14 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return rows;
  }
  async function ledgerRows(id){
-  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
-  const [header,...rows]=await columns('https://sheets.googleapis.com/v4/spreadsheets/'+id,
+  const [header,...rows]=await columns(spreadsheetBase(id),
    {title:'Transactions'},'A8:C','E8:G',3);
   checkLedgerHeaders([header?.[0],header?.[1],header?.[2],null,header?.[3],header?.[4],header?.[5]]);
   return rows;
  }
  async function syncLedgerEntries(id,entries){
-  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
+  const ledgerBase=spreadsheetBase(id);
   if(!entries?.length)return {written:0};
-  const ledgerBase='https://sheets.googleapis.com/v4/spreadsheets/'+id;
   const {data:meta}=await request({url:ledgerBase,method:'GET',
    params:{fields:'sheets(properties(sheetId,title,gridProperties))'}});
   const sheet=meta.sheets?.find(s=>s.properties?.title==='Transactions')?.properties;
@@ -204,13 +210,12 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   checkLedgerHeaders(header);
   // Deduplicate against live Transactions references rather than developerMetadata
   // (Sheets caps spreadsheet-level developerMetadata at 30,000 chars total).
-  const normRef=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
-  const existingRefs=new Set(existing.filter(r=>r?.[2]!=='Fee'&&r?.[2]!=='Refund').map(r=>normRef(r?.[6])).filter(Boolean));
+  const existingRefs=new Set(existing.filter(r=>r?.[2]!=='Fee'&&r?.[2]!=='Refund').map(r=>normalizeRef(r?.[6])).filter(Boolean));
   const seenBatch=new Set();
   const toWrite=entries.filter(e=>{
    if(!e?.key||!e.reference)return false;
    if(e.type==='Fee'||e.type==='Refund')return true;
-   const ref=normRef(e.reference);
+   const ref=normalizeRef(e.reference);
    if(existingRefs.has(ref)||seenBatch.has(ref))return false;
    seenBatch.add(ref);
    return true;
@@ -245,11 +250,10 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   return {written:toWrite.length};
  }
  async function historicalRows(id){
-  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid historical ledger configuration.');
-  const {data}=await request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+id+'/values/'+encodeURIComponent("'Bank ledger'!A4:E"),
+  const {data}=await request({url:spreadsheetBase(id,'historical ledger')+'/values/'+encodeURIComponent("'Bank ledger'!A4:E"),
    method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
   return data.values;
  }
  return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,syncLedgerEntries,historicalRows};
 }
-module.exports={createDonationSheet,donationValues,SPREADSHEET_ID};
+module.exports={createDonationSheet,donationValues,dateSerial,easternDay,normalizeRef,SPREADSHEET_ID};

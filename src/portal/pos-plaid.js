@@ -2,7 +2,7 @@
 const {createHash}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {liveDeployment}=require('./deployment-env');
-const {check,id:validUuid,field,audit,extractPaymentRefs}=require('./pos-store');
+const {check,id:validUuid,field,audit,extractPaymentRefs,easternDay:etDay}=require('./pos-store');
 
 const PLAID_HOSTS=Object.freeze({
  production:'https://production.plaid.com',
@@ -53,10 +53,6 @@ function toCents(amount){
  if(!Number.isFinite(amount))return null;
  const value=Math.round(amount*100);
  return Number.isSafeInteger(value)&&Math.abs(value)<=99999999?value:null;
-}
-
-function etDay(value){
- return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 }
 
 function dayDiff(fromDay,toDay){
