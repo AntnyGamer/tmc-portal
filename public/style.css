@@ -1763,6 +1763,9 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .hub-application-card,#app .website-table-wrap{border-width:1px;border-radius:8px}
 #app .portal-panel :is(.hub-entry,.hub-details)>summary{line-height:1.55}
 #app .portal-panel .hub-details{padding:9px 12px}
+#app .portal-panel .hub-details.hub-centered-summary>summary,#app .portal-panel .diagnostics-details>summary{display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;list-style:none}
+#app .portal-panel .hub-details.hub-centered-summary>summary::before,#app .portal-panel .diagnostics-details>summary::before{content:"▶";font-size:.78em;flex:none;transition:transform .12s}
+#app .portal-panel .hub-details.hub-centered-summary[open]>summary::before,#app .portal-panel .diagnostics-details[open]>summary::before{transform:rotate(90deg)}
 #app .portal-panel .diagnostics-details:not([open])>summary{padding-bottom:0}
 #app .portal-panel .diagnostics-details[open]>summary{padding-bottom:10px}
 #app .portal-panel .hub-form>:is(.hub-event-photo,.hub-activity-settings){padding:0 12px;margin:0}
