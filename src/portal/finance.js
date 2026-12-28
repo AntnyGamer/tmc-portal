@@ -125,7 +125,7 @@ function historicalFunds(rows,issue){
  if(!rows.length){issue('Xpress · Check historical ledger access and the Bank ledger tab.');return null;}
  const fail=()=>{issue('Xpress · Check historical balances and proceeds breakdown');return null;};
  if(summary?.[0]!=='Bank credits'||header?.join('|')!=='Date|Description|In|Out|Balance')return fail();
- let incoming=0,outgoing=0,lastDay='',payouts=0,lemonade=0,founder=0,cashApp=0,presentation=0,shirt=0;
+ let incoming=0,outgoing=0,lastDay='',payouts=0,lemonade=0,founder=0,presentation=0,shirt=0;
  const seen=new Set(),totals=new Map();
  for(const [i,[date,label,inflow,outflow,balance]] of body.entries()){
   if(!date&&label){
@@ -150,11 +150,10 @@ function historicalFunds(rows,issue){
    case 'GoFundMe payout': payouts+=credit;break;
    case 'Lemonade stand proceeds':
    case 'Lemonade stand — Cash App transfer': lemonade+=credit;break;
-   case 'Founder contribution': founder+=credit;break;
-   case 'Founder contribution — Cash App transfer':
-    cashApp+=credit;
-    issue('Xpress row '+(i+9)+' · Excluded Cash App transfer. Confirm the original receipts.');
-    break;
+   // Both entries are confirmed gifts in the closed book. Only the gift
+   // entering TMC belongs here, never the donor's source of funds.
+   case 'Founder contribution':
+   case 'Founder contribution — Cash App transfer': founder+=credit;break;
    case 'Presentation donations': presentation+=credit;break;
    case 'Shirt proceeds and reimbursement adjustment': shirt+=credit;break;
    case 'Bank fee refund': break;
@@ -167,10 +166,10 @@ function historicalFunds(rows,issue){
     !gross||!payouts||gross<payouts||payouts!==totals.get('GoFundMe payouts')||
     gross-payouts!==totals.get('GoFundMe gross-to-net difference')||
     lemonade!==totals.get('Lemonade stand total')||presentation!==totals.get('Presentation donations')||
-    founder+cashApp!==totals.get('Founder cash funding (incl. Cash App)')||
+    founder!==totals.get('Founder cash funding (incl. Cash App)')||
     !proceeds||proceeds>shirt)return fail();
  const amount=gross+lemonade+presentation+founder+proceeds;
- if(amount+cashApp!==totals.get('Total identified cash receipts'))return fail();
+ if(amount!==totals.get('Total identified cash receipts'))return fail();
  return {amount,lastDay,balance:incoming-outgoing};
 }
 
@@ -178,13 +177,16 @@ function ledgerReport(sales,rows,bank=[],history){
  const {data,issue,add}=report();
  const historical=history?historicalFunds(history,issue):null;
  const today=new Date().toISOString().slice(0,10);
- const normalize=v=>String(v??'').trim().toLowerCase();
- const references=new Map(),deposits=new Map();
+ const normalize=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
+ const references=new Map(),returns=new Map(),deposits=new Map();
  function index(map,key,value){
   key=normalize(key);
   if(key)map.set(key,map.has(key)&&map.get(key)!==value?null:value);
  }
- for(const sale of sales)for(const ref of [sale.id,sale.payment_ref,sale.reference])index(references,ref,sale);
+ for(const sale of sales){
+  for(const ref of [sale.id,sale.payment_ref,sale.reference,sale.square_order_id])index(references,ref,sale);
+  index(returns,sale.refund_id,sale);
+ }
  for(const tx of bank){
   for(const ref of [tx.id,'PLAID-'+tx.id,tx.payment_ref,tx.matched_sale])index(deposits,ref,tx);
  }
@@ -195,7 +197,7 @@ function ledgerReport(sales,rows,bank=[],history){
  ]);
  const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
  const entries=[],counts=new Map(),refunds=new Map(),fees=new Map(),booked=new Set();
- const batches=new Map();
+ const batches=new Map(),transfers=new Set();
  let uncertainRefund=false,money_added=0;
  for(const [i,[serial,account,type,incoming,outgoing,reference]] of rows.entries()){
   if(![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
@@ -208,11 +210,17 @@ function ledgerReport(sales,rows,bank=[],history){
    if(type==='Refund')uncertainRefund=true;
    continue;
   }
+  // All aliases must converge on one payment and at most one bank row.
+  // A refund ID identifies a return, never a new receipt.
   const tx=deposits.get(key);
-  const sale=references.get(key)??references.get(normalize(tx?.matched_sale))??references.get(normalize(tx?.payment_ref));
-  const bySale=deposits.get(normalize(sale?.id)),byRef=deposits.get(normalize(sale?.payment_ref));
-  const bankTx=tx??bySale??byRef;
-  const ambiguous=references.get(key)===null||[tx,bySale,byRef].some(t=>t===null||t&&t!==bankTx)||
+  const candidates=[references.get(key)];
+  if(type==='Refund')candidates.push(returns.get(key));
+  if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalize(ref)));
+  const sale=candidates.find(Boolean);
+  const links=[tx];
+  if(sale)for(const ref of [sale.id,sale.payment_ref,sale.reference])links.push(deposits.get(normalize(ref)));
+  const bankTx=links.find(Boolean);
+  const ambiguous=candidates.some(s=>s!==undefined&&s!==sale)||links.some(t=>t!==undefined&&t!==bankTx)||
    (sale&&bankTx?.matched_sale&&bankTx.matched_sale!==sale.id)||
    (sale&&bankTx?.payment_ref&&normalize(bankTx.payment_ref)!==normalize(sale.payment_ref));
   // Existing manual batches share a confirmation label, not a payment ID.
@@ -222,6 +230,7 @@ function ledgerReport(sales,rows,bank=[],history){
    batches.get(credit).push(serial);
   }
   const id=sale?.id||bankTx?.id||(confirmed?[day,credit].join('|'):key);
+  if(type==='Transfer'&&id)transfers.add(id);
   if(income&&id)counts.set(id,(counts.get(id)||0)+1);
   if((type==='Refund'||type==='Fee')&&id){
    const sums=type==='Refund'?refunds:fees;
@@ -230,7 +239,7 @@ function ledgerReport(sales,rows,bank=[],history){
   entries.push({label,key,serial,day,account,type,credit,debit,income,id,sale,bankTx,ambiguous,confirmed});
  }
  for(const {label,key,serial,day,account,type,credit,debit,income,id,sale,bankTx,ambiguous,confirmed} of entries){
-  if(ambiguous||income&&counts.get(id)>1){
+  if(ambiguous||income&&(counts.get(id)>1||transfers.has(id))){
    issue(label+' · Repeated or conflicting payment reference, excluded');
    if(type==='Refund')uncertainRefund=true;
    continue;
@@ -261,10 +270,11 @@ function ledgerReport(sales,rows,bank=[],history){
   }
   let refunded=refunds.get(id)||0;
   if(sale){
+   const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
+    ['zelle','cashapp'].includes(sale.method)&&sale.reconciled_at;
    const expected=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
-   if(!sale.paid||!['paid','partial','refunded'].includes(sale.status)||credit!==sale.amount||day!==sale.day||
-      (type!==expected&&!(expected==='Purchase'&&type==='Fundraising'))||
-      !(sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||sale.reconciled_at)){
+   if(!verified||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||credit!==sale.amount||day!==sale.day||
+      (type!==expected&&!(expected==='Purchase'&&type==='Fundraising'))){
     issue(label+' · Check register date, amount, type or payment state');continue;
    }
    data.linked++;
@@ -312,7 +322,7 @@ function ledgerReport(sales,rows,bank=[],history){
 async function refreshFinance(db,sheet,env=process.env){
  if(!liveDeployment(env))return;
  const {generalId}=require('./pos-store');
- const {rows:sales}=await db.query(`SELECT s.id,s.payment_ref,s.reference,s.verification,
+ const {rows:sales}=await db.query(`SELECT s.id,s.payment_ref,s.reference,s.refund_id,s.square_order_id,s.verification,
   s.fundraiser<>$1 AS fundraising,s.kind,s.method,s.amount,s.refunded,s.fee,s.status,s.reconciled_at,
   s.paid_at IS NOT NULL AS paid,COALESCE(s.donor->>'restriction','')<>'' AS restricted,
   to_char(COALESCE(s.paid_at,s.created_at) AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS day,
@@ -343,7 +353,7 @@ async function refreshFinance(db,sheet,env=process.env){
    const {rows:bank}=await db.query(`SELECT t.id,t.payment_ref,t.matched_sale,t.tx_date::text AS day,
     t.amount,t.kind,t.method,t.pending,t.review_state FROM pos_bank_transactions t
     JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.amount>0 AND (t.review_state<>'ignored' OR t.matched_sale IS NOT NULL)`);
+    WHERE t.matched_sale IS NOT NULL OR t.amount>0 AND t.review_state<>'ignored'`);
    let history=null;
    if(env.TMC_HISTORICAL_LEDGER_ID){
     try{history=await sheet.historicalRows(env.TMC_HISTORICAL_LEDGER_ID)??[];}
@@ -359,6 +369,8 @@ const eligible=`NOT s.sandbox AND s.kind='donation' AND s.status='paid' AND s.re
  AND s.donor->>'contact'='true' AND s.donor->>'acknowledge'='true' AND s.items='[]'::jsonb
  AND (s.method='cash' OR s.method='card' AND s.verification='provider_verified'
       OR s.method IN ('cashapp','zelle') AND s.reconciled_at IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id
+    AND (t.pending OR t.review_state<>'matched' OR t.kind<>'income' OR t.amount<>s.amount))
  AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=lower(s.donor->>'email') AND n.status IN ('suppressed','unsubscribed'))`;
 async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  if(!acknowledgmentsEnabled(env))return false;

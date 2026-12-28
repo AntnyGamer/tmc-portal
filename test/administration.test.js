@@ -53,10 +53,14 @@ test('a duplicate or ambiguous reference never counts as a matched gift',()=>{
  assert.equal(duplicate.linked,0);
  assert.equal(duplicate.count,2);
  assert.deepEqual(duplicate.periods,{});
- const refunded={...gift,status:'partial',refunded:2500,fee:500};
+ const refunded={...gift,status:'partial',refunded:2500,fee:500,reference:'provider-1',refund_id:'return-1'};
+ const alias=[...row,'#PROVIDER-1'];
+ assert.equal(ledgerReport([refunded],[alias,[...row,gift.id]]).linked,0);
+ assert.equal(ledgerReport([gift],[[...row,gift.id],[date,'Cash','Transfer',0,10000,gift.payment_ref]]).linked,0);
+ assert.equal(ledgerReport([{...gift,method:'card',reconciled_at:gift.day}],[[...row,gift.id]]).linked,0);
  const withRefundAndFee=ledgerReport([refunded],[
   [...row,refunded.payment_ref],
-  [date,'Cash','Refund',0,25,refunded.payment_ref],
+  [date,'Cash','Refund',0,25,refunded.refund_id],
   [date,'Cash','Fee',0,5,refunded.payment_ref]
  ]);
  assert.equal(withRefundAndFee.linked,1);

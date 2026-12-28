@@ -248,8 +248,11 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
   if(!sale)return unmatched('Checkout reference not found for bank deposit');
   if(sale.method!=='zelle')return conflict('Bank deposit method does not match checkout');
-  const {rows:[other]}=await db.query('SELECT id FROM pos_bank_transactions WHERE matched_sale=$1 AND id<>$2 LIMIT 1',[sale.id,deposit.eventId.slice(6)]);
-  if(other)return conflict('Checkout already linked to another bank deposit');
+  const {rows:[other]}=await db.query(
+   `SELECT id FROM pos_bank_transactions WHERE matched_sale=$1
+     OR NOT pending AND (id=$3 OR payment_ref=$2 AND review_state<>'ignored') LIMIT 1`,
+   [sale.id,paymentRef,deposit.eventId.slice(6)]);
+  if(other)return conflict('Previously recorded deposit or checkout. Check the link manually.');
   const days=dayDiff(etDay(sale.paid_at||sale.created_at),deposit.txDate);
   if(!Number.isFinite(days)||days< -DEPOSIT_DAY_BEFORE||days>DEPOSIT_DAY_AFTER)return conflict('Bank deposit date is outside the checkout window');
   if(['paid','partial','refunded'].includes(sale.status)){
@@ -285,51 +288,51 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
  }
 
- async function ingestDeposit(deposit){
-  return withTransaction(pool,async db=>{
-   const {rows:[existing]}=await db.query('SELECT id,match_state,matched_sale FROM pos_payment_events WHERE gmail_message_id=$1',[deposit.eventId]);
-   if(existing)return {outcome:'duplicate',saleId:existing.matched_sale,fundraiser:null};
-   const {rows:[dupTx]}=await db.query(
-    'SELECT id FROM pos_payment_events WHERE method=$1 AND lower(provider_tx_id)=lower($2) LIMIT 1',
-    [deposit.method,deposit.providerTxId]
-   );
-   if(dupTx){
-    await db.query(
-     `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,match_reason,raw_sha256)
-      VALUES($1,$2,$3,NULL,$4,$5,$6,true,'ignored','Duplicate Plaid transaction ID',$7) ON CONFLICT DO NOTHING`,
-     [deposit.eventId,deposit.method,deposit.amount,deposit.refs.length===1?deposit.refs[0]:null,config.accountId?'acct:plaid':null,deposit.receivedAt,deposit.rawSha256]
-    );
-    return {outcome:'duplicate_tx',saleId:null,fundraiser:null};
-   }
-   const paymentRef=deposit.refs.length===1?deposit.refs[0]:null;
-   const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef);
+ async function ingestDeposit(db,deposit){
+  const {rows:[existing]}=await db.query('SELECT id,match_state,matched_sale FROM pos_payment_events WHERE gmail_message_id=$1',[deposit.eventId]);
+  if(existing)return {outcome:'duplicate',saleId:existing.matched_sale,fundraiser:null};
+  const {rows:[dupTx]}=await db.query(
+   'SELECT id FROM pos_payment_events WHERE method=$1 AND lower(provider_tx_id)=lower($2) LIMIT 1',
+   [deposit.method,deposit.providerTxId]
+  );
+  if(dupTx){
    await db.query(
-    `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
-     VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-    [deposit.eventId,deposit.method,deposit.amount,deposit.providerTxId,paymentRef,config.accountId?'acct:plaid':null,deposit.receivedAt,matchState,matchedSale,matchReason,deposit.rawSha256]
+    `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,match_reason,raw_sha256)
+     VALUES($1,$2,$3,NULL,$4,$5,$6,true,'ignored','Duplicate Plaid transaction ID',$7) ON CONFLICT DO NOTHING`,
+    [deposit.eventId,deposit.method,deposit.amount,deposit.refs.length===1?deposit.refs[0]:null,config.accountId?'acct:plaid':null,deposit.receivedAt,deposit.rawSha256]
    );
-   return {outcome:matchState,matchedSale,saleId,fundraiser};
-  });
+   return {outcome:'duplicate_tx',saleId:null,fundraiser:null};
+  }
+  const paymentRef=deposit.refs.length===1?deposit.refs[0]:null;
+  const {matchState,matchReason,matchedSale,fundraiser=null,saleId=matchedSale}=await matchDeposit(db,deposit,paymentRef);
+  await db.query(
+   `INSERT INTO pos_payment_events(gmail_message_id,method,amount,provider_tx_id,payment_ref,destination,received_at,auth_ok,match_state,matched_sale,match_reason,raw_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
+   [deposit.eventId,deposit.method,deposit.amount,deposit.providerTxId,paymentRef,config.accountId?'acct:plaid':null,deposit.receivedAt,matchState,matchedSale,matchReason,deposit.rawSha256]
+  );
+  return {outcome:matchState,matchedSale,saleId,fundraiser};
  }
 
- async function upsertBankTx(tx,link){
+ async function upsertBankTx(db,tx,link){
   const defaultState=link?.saleId?'matched':(tx.kind==='income'&&!tx.pending?'needs_review':'reviewed');
   const note=link?.outcome==='reconciled'?'Matched to existing register payment':null;
-  await pool.query(
+  await db.query(
    `INSERT INTO pos_bank_transactions(id,account_id,tx_date,amount,pending,kind,method,category,label,payment_ref,matched_sale,fundraiser,review_state,review_note,raw_sha256,updated_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now())
     ON CONFLICT(id) DO UPDATE SET
      tx_date=EXCLUDED.tx_date,amount=EXCLUDED.amount,pending=EXCLUDED.pending,
-     kind=CASE WHEN pos_bank_transactions.resolved_at IS NULL AND EXCLUDED.kind='transfer'
-      THEN 'transfer' ELSE pos_bank_transactions.kind END,
-     category=CASE WHEN pos_bank_transactions.kind='transfer' THEN 'Transfer' ELSE EXCLUDED.category END,label=EXCLUDED.label,payment_ref=COALESCE(pos_bank_transactions.payment_ref,EXCLUDED.payment_ref),
+     kind=CASE WHEN pos_bank_transactions.resolved_at IS NULL AND
+       (pos_bank_transactions.pending OR EXCLUDED.kind='transfer' OR sign(EXCLUDED.amount)<>sign(pos_bank_transactions.amount))
+      THEN EXCLUDED.kind ELSE pos_bank_transactions.kind END,
+     method=EXCLUDED.method,raw_sha256=EXCLUDED.raw_sha256,
+     category=CASE WHEN pos_bank_transactions.kind='transfer' THEN 'Transfer' ELSE EXCLUDED.category END,
+     label=EXCLUDED.label,payment_ref=EXCLUDED.payment_ref,
      matched_sale=COALESCE(pos_bank_transactions.matched_sale,EXCLUDED.matched_sale),
      fundraiser=COALESCE(pos_bank_transactions.fundraiser,EXCLUDED.fundraiser),
      review_state=CASE
-      WHEN pos_bank_transactions.amount<>EXCLUDED.amount OR pos_bank_transactions.matched_sale IS NOT NULL AND EXCLUDED.kind='transfer' THEN 'needs_review'
-      WHEN pos_bank_transactions.matched_sale IS NOT NULL OR EXCLUDED.matched_sale IS NOT NULL THEN 'matched'
-      WHEN pos_bank_transactions.resolved_at IS NOT NULL THEN pos_bank_transactions.review_state
-      WHEN pos_bank_transactions.pending AND NOT EXCLUDED.pending AND EXCLUDED.kind='income' THEN 'needs_review'
+      WHEN pos_bank_transactions.review_state='ignored' THEN 'ignored'
+      WHEN NOT pos_bank_transactions.pending AND pos_bank_transactions.raw_sha256<>EXCLUDED.raw_sha256 THEN 'needs_review'
+      WHEN pos_bank_transactions.pending AND NOT EXCLUDED.pending THEN EXCLUDED.review_state
       ELSE pos_bank_transactions.review_state END,
      review_note=COALESCE(pos_bank_transactions.review_note,EXCLUDED.review_note),
      updated_at=now()`,
@@ -363,18 +366,20 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
  async function fetchUpdates(originalCursor){
   let cursor=originalCursor,restarted=false;
   for(let attempt=0;attempt<2;attempt++){
-   const added=[],removed=[];
+   // Apply the last revision across all pages before attempting to pay a sale.
+   const added=new Map(),removed=new Set();
    try{
     let hasMore=true,pages=0;
     while(hasMore&&pages<MAX_SYNC_PAGES){
      const data=await post('/transactions/sync',{count:100,...(cursor?{cursor}:{})});
-     for(const tx of [...(data.added||[]),...(data.modified||[])])added.push(tx);
-     for(const r of data.removed||[])if(typeof r?.transaction_id==='string')removed.push(r.transaction_id);
+     for(const tx of [...(data.added||[]),...(data.modified||[])])if(typeof tx?.transaction_id==='string')added.set(tx.transaction_id,tx);
+     for(const r of data.removed||[])if(typeof r?.transaction_id==='string')removed.add(r.transaction_id);
      cursor=typeof data.next_cursor==='string'?data.next_cursor:cursor;
      hasMore=data.has_more===true;
      pages++;
     }
-    return {added,removed,nextCursor:cursor,truncated:hasMore};
+    for(const id of removed)added.delete(id);
+    return {added:added.values(),removed:[...removed],nextCursor:cursor,truncated:hasMore};
    }catch(error){
     if(error.plaidCode==='TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION'&&!restarted){
      cursor=originalCursor;
@@ -402,25 +407,28 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    const originalCursor=state?.cursor||null;
    const {added,removed,nextCursor,truncated}=await fetchUpdates(originalCursor);
    let scanned=0,matched=0,reconciled=0,unmatched=0;
-   const seen=new Set(),prepared=[];
+   const prepared=[],counts=new Map();
    for(const raw of added){
-    if(!raw||typeof raw.transaction_id!=='string'||seen.has(raw.transaction_id))continue;
     if(!includedIds.has(raw.account_id))continue;
-    seen.add(raw.transaction_id);
-    const bankTx=classifyBankTransaction(raw,now());
-    const deposit=classifyDeposit(raw,config.accountId,now());
-    prepared.push({bankTx,deposit});
+    const tx=classifyBankTransaction(raw,now());
+    if(!tx)continue;
+    if(!tx.pending&&tx.kind==='income')for(const ref of tx.refs)counts.set(ref,(counts.get(ref)||0)+1);
+    prepared.push({tx,deposit:tx.kind==='income'&&classifyDeposit(raw,config.accountId,now())});
    }
-   for(const {bankTx,deposit} of prepared){
-    let link=null;
-    if(deposit&&bankTx?.kind==='income'){
-     scanned++;
-     link=await ingestDeposit(deposit);
-     if(link.outcome==='matched')matched++;
-     else if(link.outcome==='reconciled')reconciled++;
-     else if(link.outcome==='unmatched'||link.outcome==='conflict')unmatched++;
-    }
-    if(bankTx)await upsertBankTx(bankTx,link);
+   for(const {tx,deposit} of prepared){
+    if(!deposit){await upsertBankTx(pool,tx,null);continue;}
+    scanned++;
+    // Never credit the first of two competing deposits. Keep the event,
+    // register update and bank link together if a sync must be retried.
+    const link=await withTransaction(pool,async db=>{
+     const conflict=truncated||deposit.refs.some(ref=>counts.get(ref)>1);
+     const result=conflict?{outcome:'conflict'}:await ingestDeposit(db,deposit);
+     await upsertBankTx(db,tx,result);
+     return result;
+    });
+    if(link.outcome==='matched')matched++;
+    else if(link.outcome==='reconciled')reconciled++;
+    else if(link.outcome==='unmatched'||link.outcome==='conflict')unmatched++;
    }
    if(removed.length){
     await pool.query(
@@ -448,7 +456,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
 async function updateBankTransaction(db,user,txId,body){
  check(typeof txId==='string'&&txId.length>=4&&txId.length<=160,'Invalid bank transaction ID.');
  const {rows:[tx]}=await db.query(
-  `SELECT t.* FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included WHERE t.id=$1 FOR UPDATE`,
+  `SELECT t.*,t.tx_date::text AS posted_day FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included WHERE t.id=$1 FOR UPDATE`,
   [txId]
  );
  check(tx,'Bank transaction not found.',404);
@@ -475,7 +483,7 @@ async function updateBankTransaction(db,user,txId,body){
    await db.query(
     `UPDATE pos_sales SET status='paid',verification='provider_verified',paid_at=COALESCE(paid_at,$2::timestamptz),reference=$3,reconciled_at=now(),revision=revision+1
      WHERE id=$1 AND status='awaiting_transfer'`,
-    [sale.id,tx.tx_date+'T23:59:59Z',ref]
+    [sale.id,tx.posted_day+'T23:59:59Z',ref]
    );
    await audit(db,sale,user,'Bank deposit linked (Plaid)',`${ref}${note?' · '+note:''}`);
   }else if(!sale.reconciled_at){

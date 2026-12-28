@@ -552,7 +552,6 @@
   const reviewCount=fin.review.totalCount;
   const ledger=fin.reviews?.find(row=>row.source==='Current ledger');
   const raised=ledger?.report?.fundraising;
-  const checks=(fin.reviews||[]).reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
   const ledgerStatus=!st.ledgerConfigured?'Ledger not connected':!ledger?'Awaiting ledger sync':
    ledger.unavailable?'Ledger unavailable':Date.now()-Date.parse(ledger.checked_at)>45*60_000?'Ledger out of date':
    raised?'Verified proceeds · '+money(raised.total_raised):'Fundraising total unavailable';
@@ -577,7 +576,7 @@
    ${acctPrompt}
    ${bankCard}
    ${reviewBanner}
-   ${st.preview?'':'<small>'+e(ledgerStatus)+(checks?' · '+checks+' to check in More tools &amp; reports':'')+'</small>'}
+   ${st.preview?'':'<small>'+e(ledgerStatus)+'</small>'}
    <section class="pos-report-block">
     <div class="pos-line"><h3>Register & donations</h3>${button('goto-reg-tx','View all')}</div>
     <div class="pos-stats">
@@ -642,7 +641,8 @@
  function renderReview(){
   const {bankItems,emailItems,pendingActions,openSales}=fin.review;
   const syncFailed=fin.register.donationSync?.failed||0;
-  if(!bankItems.length&&!emailItems.length&&!pendingActions.length&&!syncFailed){
+  const unresolved=(fin.reviews||[]).filter(r=>r.unavailable||r.report?.count);
+  if(!bankItems.length&&!emailItems.length&&!pendingActions.length&&!syncFailed&&!unresolved.length){
    return '<div class="pos-report-block"><p class="portal-empty-state">All caught up — nothing needs review.</p></div>';
   }
   const bankHtml=bankItems.map(t=>{
@@ -664,7 +664,7 @@
    </div>`;
   }).join('');
   const emailHtml=emailItems.map(ev=>{
-   const matches=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.status==='awaiting_transfer'&&s.method===ev.method&&s.amount===ev.amount):[];
+   const matches=ev.amount&&['zelle','cashapp'].includes(ev.method)?openSales.filter(s=>s.status==='awaiting_transfer'&&s.method===ev.method&&s.amount===ev.amount&&(!ev.payment_ref||s.payment_ref===ev.payment_ref)):[];
    return `<div class="pos-event-card">
     <div class="pos-line"><strong>${names[ev.method]||e(ev.method)} email${ev.amount?': '+money(ev.amount):''}</strong><small>${ev.match_state==='conflict'?'Needs check':'Unmatched'}</small></div>
     <small>${e(dateTimeString(ev.received_at))}${ev.payment_ref?' · Ref: '+e(ev.payment_ref):''}${ev.provider_tx_id?' · ID: '+e(ev.provider_tx_id):''}</small>
@@ -692,7 +692,8 @@
     ${fin.status.cardMode!=='disabled'?button('reconcile-square','Reconcile Square'):''}
    </div>
    ${syncFailed?`<div class="pos-sync-alert"><span><strong>${syncFailed}</strong> donation sheet update${syncFailed===1?'':'s'} failed</span>${button('retry-sync','Retry sync','primary')}</div>`:''}
-   ${bankItems.length?`<section class="pos-report-block"><h3>Bank deposits (${bankItems.length})</h3><div class="pos-stack">${bankHtml}</div></section>`:''}
+   ${financialReviews(unresolved)}
+   ${bankItems.length?`<section class="pos-report-block"><h3>Bank transactions (${bankItems.length})</h3><div class="pos-stack">${bankHtml}</div></section>`:''}
    ${emailItems.length?`<section class="pos-report-block"><h3>Payment emails (${emailItems.length})</h3><div class="pos-stack">${emailHtml}</div></section>`:''}
    ${pendingActions.length?`<section class="pos-report-block"><h3>Open checkouts & refunds (${pendingActions.length})</h3><div class="pos-history">${pendingHtml}</div></section>`:''}
   </div>`;

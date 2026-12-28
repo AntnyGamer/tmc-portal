@@ -474,7 +474,8 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    const raised=gross-refunds+Number(bank?.income||0);
    return {id:f.id,count:r.count+(bank?.count||0),gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
   });
-  const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+(syncRes.rows[0]?.failed||0);
+  const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+
+   (syncRes.rows[0]?.failed||0)+reviewsRes.rows.reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
   res.json({
    period:{from,to},
    funds:fundsRes.rows,
