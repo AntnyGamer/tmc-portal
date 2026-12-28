@@ -61,6 +61,7 @@ function registerReport(sales){
   if(s.status==='void')continue;
   if(['pending','awaiting_transfer','refund_pending'].includes(s.status))issue(label+' · Payment or refund pending');
   if(!s.paid)continue;
+  if(s.bank_disputed)issue(label+' · Check the bank link. The deposit changed or was removed.');
   if(s.fee===null)issue(label+' · Fee pending');
   if(['zelle','cashapp'].includes(s.method)&&!s.reconciled_at)issue(label+' · Check against statement');
   add(s.day,s.kind==='donation'?'Donations':'Purchases',s.amount);
@@ -173,6 +174,14 @@ function historicalFunds(rows,issue){
  return {amount,lastDay,balance:incoming-outgoing};
 }
 
+// A deposit can settle several register receipts. A plausible batch is a
+// reason to review an unlinked deposit, never a reason to link a payment.
+const possibleCashBatch=`t.method='bank' AND t.kind='income' AND t.matched_sale IS NULL
+ AND EXISTS(SELECT 1 FROM pos_sales s WHERE NOT s.sandbox AND s.method='cash' AND s.status<>'void'
+  AND s.paid_at >= ((t.tx_date-5)::timestamp AT TIME ZONE 'America/New_York')
+  AND s.paid_at < ((t.tx_date+1)::timestamp AT TIME ZONE 'America/New_York')
+  AND s.amount<=t.amount HAVING sum(s.amount)>=t.amount)`;
+
 function ledgerReport(sales,rows,bank=[],history){
  const {data,issue,add}=report();
  const historical=history?historicalFunds(history,issue):null;
@@ -197,7 +206,7 @@ function ledgerReport(sales,rows,bank=[],history){
  ]);
  const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
  const entries=[],counts=new Map(),refunds=new Map(),fees=new Map(),booked=new Set();
- const batches=new Map(),transfers=new Set();
+ const batches=new Map(),cashReceipts=[],transfers=new Set();
  let uncertainRefund=false,money_added=0;
  for(const [i,[serial,account,type,incoming,outgoing,reference]] of rows.entries()){
   if(![serial,account,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
@@ -225,6 +234,8 @@ function ledgerReport(sales,rows,bank=[],history){
    (sale&&bankTx?.payment_ref&&normalize(bankTx.payment_ref)!==normalize(sale.payment_ref));
   // Existing manual batches share a confirmation label, not a payment ID.
   const confirmed=key==='user-confirmed total';
+  if(income&&account==='Cash'&&(confirmed||sale?.method==='cash'&&sale.paid&&sale.status!=='void'))
+   cashReceipts.push({serial,credit});
   if(credit&&(income&&confirmed||type==='Transfer')){
    if(!batches.has(credit))batches.set(credit,[]);
    batches.get(credit).push(serial);
@@ -273,7 +284,7 @@ function ledgerReport(sales,rows,bank=[],history){
    const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
     ['zelle','cashapp'].includes(sale.method)&&sale.reconciled_at;
    const expected=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
-   if(!verified||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||credit!==sale.amount||day!==sale.day||
+   if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||credit!==sale.amount||day!==sale.day||
       (type!==expected&&!(expected==='Purchase'&&type==='Fundraising'))){
     issue(label+' · Check register date, amount, type or payment state');continue;
    }
@@ -288,6 +299,12 @@ function ledgerReport(sales,rows,bank=[],history){
    const overlap=sales.some(s=>s.paid&&s.status!=='void'&&
     (confirmed?s.day===day:s.amount===credit&&Math.abs(Date.parse(day)-Date.parse(s.day))<=5*86400000));
    const possibleBatch=batches.get(credit)?.some(date=>Math.abs(date-serial)<=5);
+   if(bankTx?.possible_cash_batch||bankTx?.method==='bank'&&cashReceipts.reduce((sum,r)=>
+     r.serial<=serial&&serial-r.serial<=5&&r.credit<=credit?sum+r.credit:sum,0)>=credit){
+    issue(label+' · Possible cash deposit. Confirm the source or record it as a transfer.');
+    booked.add(bankTx.id);
+    continue;
+   }
    const direct=bankTx&&!bankTx.matched_sale&&!bankTx.payment_ref&&bankTx.day===day&&
     !['square','gofundme'].includes(bankTx.method)&&!possibleBatch;
    if(overlap||!confirmed&&!direct){
@@ -319,12 +336,17 @@ function ledgerReport(sales,rows,bank=[],history){
  return data;
 }
 
+// Preserve the register history while withholding disputed receipts from
+// fundraising and acknowledgments until the linked deposit is verified.
+const disputedBankLink=`EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id
+ AND (t.pending OR t.review_state<>'matched' OR t.kind<>'income' OR t.amount<>s.amount))`;
+
 async function refreshFinance(db,sheet,env=process.env){
  if(!liveDeployment(env))return;
  const {generalId}=require('./pos-store');
  const {rows:sales}=await db.query(`SELECT s.id,s.payment_ref,s.reference,s.refund_id,s.square_order_id,s.verification,
   s.fundraiser<>$1 AS fundraising,s.kind,s.method,s.amount,s.refunded,s.fee,s.status,s.reconciled_at,
-  s.paid_at IS NOT NULL AS paid,COALESCE(s.donor->>'restriction','')<>'' AS restricted,
+  ${disputedBankLink} AS bank_disputed,s.paid_at IS NOT NULL AS paid,COALESCE(s.donor->>'restriction','')<>'' AS restricted,
   to_char(COALESCE(s.paid_at,s.created_at) AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS day,
   COALESCE(NULLIF(s.donor->>'date',''),to_char(s.paid_at AT TIME ZONE 'America/New_York','YYYY-MM-DD')) AS gift_day,
   d.ack_sent,d.ack_review FROM pos_sales s LEFT JOIN pos_donation_sync d ON d.sale=s.id
@@ -351,7 +373,7 @@ async function refreshFinance(db,sheet,env=process.env){
   if(env.TMC_FINANCIAL_LEDGER_ID)await save('Current ledger',async()=>{
    const rows=await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID);
    const {rows:bank}=await db.query(`SELECT t.id,t.payment_ref,t.matched_sale,t.tx_date::text AS day,
-    t.amount,t.kind,t.method,t.pending,t.review_state FROM pos_bank_transactions t
+    t.amount,t.kind,t.method,t.pending,t.review_state,(${possibleCashBatch}) AS possible_cash_batch FROM pos_bank_transactions t
     JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
     WHERE t.matched_sale IS NOT NULL OR t.amount>0 AND t.review_state<>'ignored'`);
    let history=null;
@@ -369,8 +391,7 @@ const eligible=`NOT s.sandbox AND s.kind='donation' AND s.status='paid' AND s.re
  AND s.donor->>'contact'='true' AND s.donor->>'acknowledge'='true' AND s.items='[]'::jsonb
  AND (s.method='cash' OR s.method='card' AND s.verification='provider_verified'
       OR s.method IN ('cashapp','zelle') AND s.reconciled_at IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM pos_bank_transactions t WHERE t.matched_sale=s.id
-    AND (t.pending OR t.review_state<>'matched' OR t.kind<>'income' OR t.amount<>s.amount))
+ AND NOT ${disputedBankLink}
  AND NOT EXISTS(SELECT 1 FROM newsletter_consent n WHERE lower(n.email)=lower(s.donor->>'email') AND n.status IN ('suppressed','unsubscribed'))`;
 async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  if(!acknowledgmentsEnabled(env))return false;
@@ -412,4 +433,4 @@ async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  FROM sent JOIN pos_sales s ON s.id=sent.sale`,[gift.id,claim]);
  return true;
 }
-module.exports={schema,refreshFinance,registerReport,donationReport,ledgerReport,acknowledgeDonation,acknowledgmentsEnabled};
+module.exports={schema,possibleCashBatch,disputedBankLink,refreshFinance,registerReport,donationReport,ledgerReport,acknowledgeDonation,acknowledgmentsEnabled};

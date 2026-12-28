@@ -2194,22 +2194,22 @@ if(require.main===module)initDb().then(()=>{
     UPDATE pos_donation_sync d SET lease_until=now()+interval '45 seconds',attempts=d.attempts+1
     FROM candidate c JOIN pos_sales s ON s.id=c.sale
     WHERE d.sale=c.sale
-    RETURNING s.*,d.attempts AS sync_attempts`);
+    RETURNING s.*,d.attempts AS sync_attempts,d.lease_until::text AS sync_lease`);
    return row||null;
   });
   if(!sale)return;
   try{
    await donationSheet.syncDonation(sale);
    await pool.query(
-    'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1',
-    [sale.id,sale.revision]
+    'UPDATE pos_donation_sync SET revision=$2,attempts=0,last_error=NULL,retry_at=now(),lease_until=NULL WHERE sale=$1 AND lease_until=$3::timestamptz',
+    [sale.id,sale.revision,sale.sync_lease]
    );
    donationChange=crypto.randomUUID();
   }catch(error){
    const delayMins=Math.min(60,2**Math.max(0,(sale.sync_attempts||1)-1));
    await pool.query(
-    "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1",
-    [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160)]
+    "UPDATE pos_donation_sync SET retry_at=now()+make_interval(mins=>$2),last_error=$3,lease_until=NULL WHERE sale=$1 AND lease_until=$4::timestamptz",
+    [sale.id,delayMins,String(error.message||'Sync failed').slice(0,160),sale.sync_lease]
    );
    console.error('Register donation synchronization failed:',error.code||error.name);
   }

@@ -542,7 +542,7 @@
  }
  function regRowHtml(row){
   return `<button type="button" class="pos-line fin-tx-row" data-pos="detail" data-id="${row.id}">
-   <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]||e(row.method)} · ${row.kind}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
+   <span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.paid_at||row.created_at))} · ${names[row.method]||e(row.method)} · ${row.kind}${verifyLabel(row)?' · '+e(verifyLabel(row)):''}</small></span>
    <span class="fin-tx-meta"><span class="fin-source fin-source-reg">Register</span><small class="sale-state sale-${row.status}">${states[row.status]||e(row.status)}</small></span>
    <strong>${money(row.amount)}</strong>
   </button>`;
@@ -569,7 +569,7 @@
    ?`<div class="pos-sync-alert"><span><strong>${reviewCount}</strong> item${reviewCount===1?'':'s'} need review</span>${button('goto-review','Review now','primary')}</div>`:'';
   const recent=[
    ...b.recentTransactions.map(t=>({sort:t.tx_date+'T12:00:00Z',html:bankRowHtml(t)})),
-   ...r.recentSales.map(s=>({sort:s.created_at,html:regRowHtml(s)}))
+   ...r.recentSales.map(s=>({sort:s.paid_at||s.created_at,html:regRowHtml(s)}))
   ].sort((a,b)=>String(b.sort).localeCompare(String(a.sort))).slice(0,6);
   return `<div class="pos-stack">
    ${st.preview?sandboxLabel:''}
@@ -931,7 +931,7 @@
   const current=epoch;
   const {rows}=await get('recent?practice='+practiceMode);
   if(current!==epoch)return;
-  layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
+  layout('Recent payments',`<div class="pos-stack pos-narrow"><div class="pos-history">${rows.map(row=>`<button type="button" class="pos-line" data-pos="recent-receipt" data-id="${row.id}"><span><strong>${e(row.title)}</strong><small>${e(dateTimeString(row.paid_at||row.created_at))} · ${names[row.method]} · ${states[row.status]}${row.sandbox?' · Practice':''}</small></span><strong>${money(row.amount)}</strong></button>`).join('')||'<p class="portal-empty-state">No recent payments.</p>'}</div>${button('back','Back to register')}</div>`);
  }
 
  panel.addEventListener('submit',event=>{

@@ -2,7 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {allowed,permissionSql}=require('./permissions');
-const {acknowledgmentsEnabled}=require('./finance');
+const {acknowledgmentsEnabled,possibleCashBatch,disputedBankLink}=require('./finance');
 const {liveDeployment}=require('./deployment-env');
 const practice=()=>!liveDeployment();
 const {csvField}=require('./subscriber-management');
@@ -34,7 +34,7 @@ function reportFilter(query){
   if(!date)continue;
   values.push(date);
   const day='$'+values.length+'::date'+(key==='to'?' + 1':'');
-  conditions.push("created_at "+(key==='to'?'<':'>=')+" (("+day+")::timestamp AT TIME ZONE 'America/New_York')");
+  conditions.push("COALESCE(paid_at,created_at) "+(key==='to'?'<':'>=')+" (("+day+")::timestamp AT TIME ZONE 'America/New_York')");
  }
  check(!query.from||!query.to||query.from<=query.to,'End date must be on or after start date.');
  return {where:conditions.join(' AND '),values};
@@ -52,7 +52,7 @@ async function report(pool,req,res){
    count(*) FILTER(WHERE gross>0 AND fee IS NULL)::int AS unsettled,
    count(*) FILTER(WHERE status IN ('pending','awaiting_transfer','refund_pending'))::int AS pending
    FROM pos_ledger WHERE ${where} GROUP BY method ORDER BY method`,values);
-  const {rows}=await db.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY created_at DESC,id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40]);
+  const {rows}=await db.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 41 OFFSET $${values.length+1}`,[...values,page*40]);
   const cash=req.query.fundraiser&&req.query.from&&req.query.to?(await db.query(`SELECT COALESCE(sum(delta),0)::text AS amount FROM (
     SELECT amount AS delta FROM pos_sales WHERE fundraiser=$1 AND sandbox=$2 AND method='cash' AND status<>'void' AND paid_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND paid_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
     UNION ALL SELECT -s.refunded FROM pos_audit a JOIN pos_sales s ON s.id=a.sale WHERE s.fundraiser=$1 AND s.sandbox=$2 AND s.method='cash' AND a.action='refund' AND a.recorded_at >= ($3::date::timestamp AT TIME ZONE 'America/New_York') AND a.recorded_at < (($4::date+1)::timestamp AT TIME ZONE 'America/New_York')
@@ -63,7 +63,7 @@ async function report(pool,req,res){
 }
 async function exportLedger(pool,req,res){
  const {where,values}=reportFilter(req.query);
- const {rows}=await pool.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY created_at,id LIMIT 10001`,values);
+ const {rows}=await pool.query(`SELECT ${columns} FROM pos_ledger WHERE ${where} ORDER BY COALESCE(paid_at,created_at),id LIMIT 10001`,values);
  check(rows.length<=10000,'Select a smaller date range for the export.');
  const keys=columns.split(',');
  const header=keys.map(k=>['amount','gross','fee','refunded','net'].includes(k)?k+'_cents':k);
@@ -189,7 +189,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`);
   const {rows:[syncStats]}=await pool.query(
    `SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
-     count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
+     count(*) FILTER(WHERE d.revision<>s.revision AND d.last_error IS NOT NULL)::int AS failed
     FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`
   );
   const {rows:[eventStats]}=await pool.query(
@@ -232,7 +232,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  });
  app.get('/api/pos/recent',...operate,async(req,res)=>{
   const {rows}=await pool.query(
-   "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY created_at DESC,id LIMIT 10",
+   "SELECT * FROM pos_sales WHERE operator_id=$1 AND status NOT IN ('pending','awaiting_transfer','void') AND (sandbox=$2 OR ($3 AND method='card' AND sandbox)) ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 10",
    [req.user.personId,practice()||req.query.practice==='true',cardMode==='sandbox']
   );
   res.json({rows:rows.map(receipt)});
@@ -406,16 +406,16 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
      count(*) FILTER(WHERE gross>0)::int AS count,
      count(*) FILTER(WHERE gross>0 AND fee IS NULL)::int AS unsettled,
      count(*) FILTER(WHERE status IN ('pending','awaiting_transfer','refund_pending'))::int AS pending
-    FROM pos_ledger WHERE sandbox=$1 AND created_at>=($2::date::timestamp AT TIME ZONE 'America/New_York')
-     AND created_at<(($3::date+1)::timestamp AT TIME ZONE 'America/New_York')`,[isPractice,from,to]),
+    FROM pos_ledger WHERE sandbox=$1 AND COALESCE(paid_at,created_at)>=($2::date::timestamp AT TIME ZONE 'America/New_York')
+     AND COALESCE(paid_at,created_at)<(($3::date+1)::timestamp AT TIME ZONE 'America/New_York')`,[isPractice,from,to]),
    pool.query(`SELECT id,created_at,paid_at,fundraiser,title,operator_name,kind,method,provider,verification,
      status,amount,refunded,reconciled_at,sandbox FROM pos_ledger
-    WHERE sandbox=$1 ORDER BY created_at DESC,id LIMIT 6`,[isPractice]),
+    WHERE sandbox=$1 ORDER BY COALESCE(paid_at,created_at) DESC,id LIMIT 6`,[isPractice]),
    pool.query(`SELECT fundraiser,count(*) FILTER(WHERE gross>0)::int AS count,
      COALESCE(sum(gross),0)::text AS gross,
      COALESCE(sum(fee) FILTER(WHERE gross>0),0)::text AS fees,
      COALESCE(sum(refunded),0)::text AS refunds
-    FROM pos_ledger WHERE sandbox=$1 GROUP BY fundraiser`,[isPractice]),
+    FROM pos_ledger s WHERE sandbox=$1 AND NOT ${disputedBankLink} GROUP BY fundraiser`,[isPractice]),
    pool.query(`SELECT t.fundraiser,COALESCE(-sum(t.amount) FILTER(WHERE t.kind='expense'),0)::text AS expenses,
      COALESCE(sum(t.amount) FILTER(WHERE t.kind='income'),0)::text AS income,
      count(*) FILTER(WHERE t.kind='income')::int AS count
@@ -423,12 +423,13 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     WHERE t.fundraiser IS NOT NULL AND NOT t.pending AND t.review_state<>'ignored' AND NOT $1
      AND (t.kind='expense' OR (t.kind='income' AND t.amount>0 AND t.review_state='reviewed'
        AND t.matched_sale IS NULL AND t.method<>'square' AND t.payment_ref IS NULL
+       AND NOT (${possibleCashBatch})
        AND NOT EXISTS(SELECT 1 FROM pos_sales s WHERE NOT s.sandbox AND s.status<>'void'
         AND (lower(s.reference)=lower('PLAID-'||t.id) OR s.amount=t.amount AND (s.method=t.method OR t.method='bank')
-         AND abs(t.tx_date-(s.paid_at AT TIME ZONE 'America/New_York')::date)<=3))))
+         AND abs(t.tx_date-(s.paid_at AT TIME ZONE 'America/New_York')::date)<=5))))
     GROUP BY t.fundraiser`,[isPractice]),
    pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
-     count(*) FILTER(WHERE d.revision<>s.revision AND d.attempts>0)::int AS failed
+     count(*) FILTER(WHERE d.revision<>s.revision AND d.last_error IS NOT NULL)::int AS failed
     FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
    pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
      t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note,t.matched_sale
@@ -538,8 +539,9 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
  app.post('/api/pos/donation-sync/retry',...manage,async(req,res)=>{
   const result=await write(req,async db=>{
    const r=await db.query(
-    `UPDATE pos_donation_sync d SET retry_at=now(),lease_until=NULL
-     FROM pos_sales s WHERE d.sale=s.id AND NOT s.sandbox AND d.revision<>s.revision`
+    `UPDATE pos_donation_sync d SET retry_at=now()
+     FROM pos_sales s WHERE d.sale=s.id AND NOT s.sandbox AND d.revision<>s.revision
+      AND d.last_error IS NOT NULL AND (d.lease_until IS NULL OR d.lease_until<now())`
    );
    return {queued:r.rowCount||0};
   });
