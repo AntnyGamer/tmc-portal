@@ -304,8 +304,8 @@ test('GoFundMe donation emails parse verified template, queue Donation Log, and 
     {name:'Authentication-Results',value:'mx.google.com; dkim=pass header.i=@messages.gofundme.com; spf=pass smtp.mailfrom=bounces@abmail.messages.gofundme.com; dmarc=pass header.from=gofundme.com'}
    ],
    parts:[
-    {mimeType:'text/plain',body:{data:encode('$25.00 donation received\nAlex donated $25.00 to\nSupport Example Org (\nhttps://example.org )')}},
-    {mimeType:'text/html',body:{data:encode('<h1>$25.00 donation received</h1><p>Alex donated $25.00 to <a>Support Example Org</a></p>')}}
+    {mimeType:'text/plain',body:{data:encode('$25.00 donation received\nAlex donated $25.00 to\nSupport Example\nOrg (\nhttps://example.org )')}},
+    {mimeType:'text/html',body:{data:encode('<h1>$25.00 donation received</h1><p>Alex donated $25.00 to <a>Support Example&#x27;s Org</a></p>')}}
    ]
   }
  };
@@ -315,7 +315,7 @@ test('GoFundMe donation emails parse verified template, queue Donation Log, and 
  assert.equal(parsed.templateMatched,true);
  assert.equal(parsed.amount,2500);
  assert.deepEqual(parsed.donor,{first:'Alex',last:''});
- assert.equal(parsed.campaign,'Support Example Org');
+ assert.equal(parsed.campaign,"Support Example's Org");
  // Conflicting amounts fail closed.
  const bad=parsePaymentEmail({...msg,payload:{...msg.payload,headers:msg.payload.headers.map(h=>h.name==='Subject'?{...h,value:'Alex donated $30.00'}:h)}},
   {gofundmeEnabled:true,gofundmeSenders:['support@messages.gofundme.com']});
@@ -335,7 +335,7 @@ test('GoFundMe donation emails parse verified template, queue Donation Log, and 
  assert.equal(sale.status,'paid');
  assert.equal(sale.verification,'email_detected');
  assert.deepEqual(sale.donor,{first:'Alex',last:'',contact:false});
- assert.equal(sale.title,'GoFundMe · Support Example Org');
+ assert.equal(sale.title,"GoFundMe · Support Example's Org");
  const {rows:queued}=await database.query('SELECT sale FROM pos_donation_sync WHERE sale=$1',[res.matchedSale]);
  assert.equal(queued.length,1);
  // Duplicate message ID is ignored.

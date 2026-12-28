@@ -116,7 +116,7 @@ function htmlToStructuredText(html){
   .replace(/<[^>]+>/g,' ')
   .replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>')
   .replace(/&reg;/gi,'®').replace(/&#36;/g,'$').replace(/&#x24;/gi,'$')
-  .replace(/&quot;/gi,'"').replace(/&#39;/g,"'")
+  .replace(/&quot;/gi,'"').replace(/&#39;|&#x27;|&apos;/gi,"'").replace(/&rsquo;|&#8217;/gi,'’')
   .replace(/[\u200b-\u200d\u2060\ufeff]/g,'')
   .replace(/[ \t]+/g,' ')
   .replace(/ *\n */g,'\n')
@@ -261,7 +261,7 @@ function parseGoFundMeReceipt(subject,parts){
  }
  const rawBody=parts.html||parts.plain;
  if(!rawBody)return {skip:true,reason:'Empty GoFundMe notification body'};
- const bodyText=[parts.plain,parts.html].filter(Boolean).join('\n');
+ const bodyText=[parts.html,parts.plain].filter(Boolean).join('\n');
  const subjectMatch=/^(.+?)\s+donated\s+\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?$/i.exec(cleanSubject);
  const headingAmount=centsFromTokens(bodyText,/\$([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{2}))?\s+donation\s+received\b/gi);
  const subjectAmount=subjectMatch
