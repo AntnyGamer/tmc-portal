@@ -174,12 +174,67 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    throw failure('Financial ledger headers changed.');
   return rows;
  }
+ async function syncLedgerEntries(id,entries){
+  if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid ledger configuration.');
+  if(!entries?.length)return {written:0};
+  const ledgerBase='https://sheets.googleapis.com/v4/spreadsheets/'+id;
+  const {data:meta}=await request({url:ledgerBase,method:'GET',
+   params:{fields:'sheets(properties(sheetId,title,gridProperties)),developerMetadata(metadataKey,metadataValue)'}});
+  const sheet=meta.sheets?.find(s=>s.properties?.title==='Transactions')?.properties;
+  if(!sheet?.gridProperties||sheet.gridProperties.columnCount<7)
+   throw failure('Financial ledger Transactions tab is unavailable.');
+  const {data:table}=await request({url:ledgerBase+'/values/'+encodeURIComponent("'Transactions'!A8:G"),
+   method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
+  const [header,...existing]=table.values||[];
+  if(!header||['Date','Account','Type'].some((label,i)=>header[i]!==label)||
+     ['Money in','Money out','Receipt / reference'].some((label,i)=>header[i+4]!==label))
+   throw failure('Financial ledger headers changed.');
+  const existingKeys=new Set((meta.developerMetadata||[])
+   .filter(m=>m.metadataKey==='tmc_ledger_entry'&&typeof m.metadataValue==='string')
+   .map(m=>m.metadataValue));
+  const toWrite=entries.filter(e=>e?.key&&!existingKeys.has(e.key)).slice(0,50);
+  if(!toWrite.length)return {written:0};
+  const writeDesc=/^(description|details|memo|notes|item|summary|purpose)$/i.test(String(header[3]??'').trim());
+  let lastNonEmpty=-1;
+  for(let i=0;i<existing.length;i++){
+   if(existing[i]?.some(v=>v!=null&&v!==''))lastNonEmpty=i;
+  }
+  const startRow=lastNonEmpty===-1?8:8+lastNonEmpty+1;
+  const requests=[];
+  const overflow=startRow+toWrite.length-sheet.gridProperties.rowCount;
+  if(overflow>0)requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:overflow}});
+  const valCell=v=>v==null?{}:{userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v)}};
+  const dateCell=day=>{
+   const serial=Math.round(Date.parse(day+'T00:00:00Z')/86400000)+25569;
+   if(!Number.isFinite(serial))throw failure('Invalid financial ledger date.');
+   return {userEnteredValue:{numberValue:serial},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}};
+  };
+  const writeRange=(row,col,values,fields='userEnteredValue')=>({updateCells:{
+   start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values}],fields
+  }});
+  for(const [offset,entry] of toWrite.entries()){
+   const row=startRow+offset;
+   const metadataId=(crypto.createHash('sha256').update('tmc_ledger_entry:'+entry.key).digest().readUInt32BE(0)&0x7fffffff)||1;
+   requests.push({createDeveloperMetadata:{developerMetadata:{
+    metadataId,metadataKey:'tmc_ledger_entry',metadataValue:entry.key,visibility:'DOCUMENT',location:{spreadsheet:true}
+   }}});
+   const left=[dateCell(entry.day),valCell(entry.account),valCell(entry.type)];
+   const right=[valCell(entry.moneyIn>0?entry.moneyIn:null),valCell(entry.moneyOut>0?entry.moneyOut:null),valCell(entry.reference)];
+   if(writeDesc){
+    requests.push(writeRange(row,0,[...left,valCell(entry.description||''),...right],'userEnteredValue,userEnteredFormat.numberFormat'));
+   }else{
+    requests.push(writeRange(row,0,left,'userEnteredValue,userEnteredFormat.numberFormat'),writeRange(row,4,right));
+   }
+  }
+  await request({url:ledgerBase+':batchUpdate',method:'POST',data:{requests}});
+  return {written:toWrite.length};
+ }
  async function historicalRows(id){
   if(!/^[a-zA-Z0-9_-]{20,100}$/.test(id))throw failure('Invalid historical ledger configuration.');
   const {data}=await request({url:'https://sheets.googleapis.com/v4/spreadsheets/'+id+'/values/'+encodeURIComponent("'Bank ledger'!A4:E"),
    method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
   return data.values;
  }
- return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,historicalRows};
+ return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,syncLedgerEntries,historicalRows};
 }
 module.exports={createDonationSheet,donationValues,SPREADSHEET_ID};

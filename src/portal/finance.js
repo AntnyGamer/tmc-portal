@@ -349,6 +349,94 @@ function ledgerReport(sales,rows,bank=[],history){
  return data;
 }
 
+// Build missing, verified, non-duplicate rows for the Transactions tab.
+// Manual entries and existing linked rows are never overwritten.
+function buildLedgerEntries(sales,rows,bank=[],historicalLastDay=null){
+ const today=new Date().toISOString().slice(0,10);
+ const normalize=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
+ const references=new Map(),returns=new Map(),deposits=new Map();
+ const index=(map,key,value)=>{
+  key=normalize(key);
+  if(key)map.set(key,map.has(key)&&map.get(key)!==value?null:value);
+ };
+ for(const sale of sales){
+  for(const ref of [sale.id,sale.payment_ref,sale.reference,sale.square_order_id])index(references,ref,sale);
+  index(returns,sale.refund_id,sale);
+ }
+ for(const tx of bank){
+  for(const ref of [tx.id,'PLAID-'+tx.id,tx.payment_ref,tx.matched_sale])index(deposits,ref,tx);
+ }
+ const incomeTypes=new Set(['Donation','Purchase','Restricted donation','Fundraising']);
+ const existingIncome=new Set(),existingRefunds=new Map(),existingFees=new Map();
+ const existingBank=new Set(),existingKeys=new Set();
+ for(const [serial,,type,incoming,outgoing,reference] of rows){
+  if(![serial,type,incoming,outgoing,reference].some(v=>v!=null&&v!==''))continue;
+  const key=normalize(reference),credit=cents(incoming),debit=cents(outgoing);
+  if(key)existingKeys.add(key);
+  const tx=deposits.get(key);
+  const candidates=[references.get(key)];
+  if(type==='Refund')candidates.push(returns.get(key));
+  if(tx)for(const ref of [tx.matched_sale,tx.payment_ref,'PLAID-'+tx.id])candidates.push(references.get(normalize(ref)));
+  const sale=candidates.find(Boolean);
+  const bankTx=tx||(sale&&[sale.id,sale.payment_ref,sale.reference].map(r=>deposits.get(normalize(r))).find(Boolean));
+  const id=sale?.id||bankTx?.id||key;
+  if(bankTx?.id)existingBank.add(bankTx.id);
+  if(incomeTypes.has(type)&&id&&credit)existingIncome.add(id);
+  if(type==='Refund'&&id&&debit)existingRefunds.set(id,(existingRefunds.get(id)||0)+debit);
+  if(type==='Fee'&&id&&debit)existingFees.set(id,(existingFees.get(id)||0)+debit);
+ }
+ const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&day<=today&&(!historicalLastDay||day>historicalLastDay);
+ const entries=[],addedIncome=new Set();
+ for(const sale of [...sales].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
+  const verified=sale.method==='cash'||sale.method==='card'&&sale.verification==='provider_verified'||
+   ['zelle','cashapp'].includes(sale.method)&&Boolean(sale.reconciled_at);
+  if(!verified||sale.bank_disputed||!sale.paid||!['paid','partial','refunded'].includes(sale.status)||!validDay(sale.day))continue;
+  const ref=[sale.payment_ref,sale.id,sale.reference].find(r=>r&&references.get(normalize(r))===sale)||sale.id;
+  const account=sale.method==='cash'?'Cash':'Nonprofit checking';
+  const type=sale.kind==='purchase'?'Purchase':sale.restricted?'Restricted donation':'Donation';
+  const title=String(sale.title||'Register entry').slice(0,120);
+  if(!existingIncome.has(sale.id)&&!existingKeys.has(normalize(ref))&&sale.amount>0){
+   entries.push({key:'sale:'+sale.id,day:sale.day,account,type,description:title,moneyIn:sale.amount/100,moneyOut:0,reference:ref});
+   existingIncome.add(sale.id);
+   addedIncome.add(sale.id);
+  }
+  if(!existingIncome.has(sale.id)&&!addedIncome.has(sale.id))continue;
+  const missingFee=(sale.fee||0)-(existingFees.get(sale.id)||0);
+  if(sale.fee>0&&missingFee>0){
+   entries.push({key:'fee:'+sale.id+':'+sale.fee,day:sale.day,account,type:'Fee',
+    description:'Processing fee · '+title,moneyIn:0,moneyOut:missingFee/100,reference:ref});
+  }
+  const missingRefund=(sale.refunded||0)-(existingRefunds.get(sale.id)||0);
+  if(sale.refunded>0&&missingRefund>0){
+   const refundRef=sale.refund_id&&returns.get(normalize(sale.refund_id))===sale?sale.refund_id:ref;
+   entries.push({key:'refund:'+sale.id+':'+sale.refunded,day:sale.day,account,type:'Refund',
+    description:'Refund · '+title,moneyIn:0,moneyOut:missingRefund/100,reference:refundRef});
+  }
+ }
+ for(const tx of [...bank].sort((a,b)=>(a.day||'').localeCompare(b.day||'')||String(a.id).localeCompare(String(b.id)))){
+  if(tx.pending||tx.review_state==='ignored'||tx.matched_sale||existingBank.has(tx.id)||!validDay(tx.day))continue;
+  const ref='PLAID-'+tx.id;
+  if(existingKeys.has(normalize(ref)))continue;
+  const desc=[tx.category,tx.label].filter(Boolean).join(' · ').slice(0,120)||'Bank transaction';
+  if(tx.kind==='expense'&&tx.amount<0){
+   entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',type:'Expense',
+    description:desc,moneyIn:0,moneyOut:(-tx.amount)/100,reference:ref});
+  }else if(tx.kind==='transfer'&&tx.amount!==0){
+   entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',type:'Transfer',
+    description:desc,moneyIn:tx.amount>0?tx.amount/100:0,moneyOut:tx.amount<0?(-tx.amount)/100:0,reference:ref});
+  }else if(tx.kind==='income'&&tx.amount>0&&tx.review_state==='reviewed'&&!tx.payment_ref&&
+           !['square','gofundme'].includes(tx.method)&&!tx.possible_cash_batch){
+   const txMs=Date.parse(tx.day);
+   const saleOverlap=sales.some(s=>s.paid&&s.status!=='void'&&s.amount===tx.amount&&Math.abs(txMs-Date.parse(s.day))<=5*86400000);
+   const bankOverlap=bank.some(b=>b.id!==tx.id&&b.amount===tx.amount&&Math.abs(txMs-Date.parse(b.day))<=5*86400000);
+   if(saleOverlap||bankOverlap)continue;
+   entries.push({key:'bank:'+tx.id,day:tx.day,account:'Nonprofit checking',
+    type:tx.fundraiser?'Fundraising':'Other income',description:desc,moneyIn:tx.amount/100,moneyOut:0,reference:ref});
+  }
+ }
+ return entries;
+}
+
 // Preserve the register history while withholding disputed receipts from
 // fundraising and acknowledgments until the linked deposit is verified.
 // A later Plaid update can contradict a link even after a manager reviews
@@ -391,17 +479,33 @@ async function refreshFinance(db,sheet,env=process.env){
  if(env.GOOGLE_SHEETS_CREDENTIALS_JSON){
   await save('Donation log',async()=>donationReport(sales,await sheet.donationRows()));
   if(env.TMC_FINANCIAL_LEDGER_ID)await save('Current ledger',async()=>{
-   const rows=await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID);
    const {rows:bank}=await db.query(`SELECT t.id,t.payment_ref,t.matched_sale,t.tx_date::text AS day,
-    t.amount,t.kind,t.method,t.pending,t.review_state,(${possibleCashBatch}) AS possible_cash_batch FROM pos_bank_transactions t
+    t.amount,t.kind,t.method,t.category,t.label,t.fundraiser,t.pending,t.review_state,(${possibleCashBatch}) AS possible_cash_batch FROM pos_bank_transactions t
     JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
-    WHERE t.matched_sale IS NOT NULL OR t.amount>0 AND t.review_state<>'ignored'`);
+    WHERE t.matched_sale IS NOT NULL OR t.review_state<>'ignored'`);
    let history=null;
    if(env.TMC_HISTORICAL_LEDGER_ID){
     try{history=await sheet.historicalRows(env.TMC_HISTORICAL_LEDGER_ID)??[];}
     catch{history=[];}
    }
-   return ledgerReport(sales,rows,bank,history);
+   let rows=await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID);
+   let syncWarning=null;
+   const historical=history?historicalFunds(history,()=>{}):null;
+   if(typeof sheet.syncLedgerEntries==='function'&&(!env.TMC_HISTORICAL_LEDGER_ID||historical)){
+    try{
+     const missing=buildLedgerEntries(sales,rows,bank,historical?.lastDay??null);
+     const synced=await sheet.syncLedgerEntries(env.TMC_FINANCIAL_LEDGER_ID,missing);
+     if(synced?.written>0)rows=await sheet.ledgerRows(env.TMC_FINANCIAL_LEDGER_ID);
+    }catch{
+     syncWarning='Automatic ledger sync could not write to Transactions. Confirm the Google account has edit access and headers match.';
+    }
+   }
+   const result=ledgerReport(sales,rows,bank,history);
+   if(syncWarning){
+    result.count++;
+    result.issues.unshift(syncWarning);
+   }
+   return result;
   });
  }
 }
@@ -453,4 +557,4 @@ async function acknowledgeDonation(db,env=process.env,send=sendEmail){
  FROM sent JOIN pos_sales s ON s.id=sent.sale`,[gift.id,claim]);
  return true;
 }
-module.exports={schema,possibleCashBatch,disputedBankLink,refreshFinance,registerReport,donationReport,ledgerReport,acknowledgeDonation,acknowledgmentsEnabled};
+module.exports={schema,possibleCashBatch,disputedBankLink,refreshFinance,registerReport,donationReport,ledgerReport,buildLedgerEntries,acknowledgeDonation,acknowledgmentsEnabled};

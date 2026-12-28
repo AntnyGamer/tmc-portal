@@ -9,7 +9,8 @@ let database;
 patchPgPool(()=>database);
 const {initializeDatabase}=require('../server');
 const {irsDeadline,addMonths,fiscalPeriods,calendar}=require('../src/portal/obligations');
-const {registerReport,ledgerReport,donationReport,refreshFinance,acknowledgeDonation}=require('../src/portal/finance');
+const {registerReport,ledgerReport,donationReport,buildLedgerEntries,refreshFinance,acknowledgeDonation}=require('../src/portal/finance');
+const {createDonationSheet}=require('../src/data/donation-sheet');
 const {runResponsibilities,overview}=require('../src/portal/responsibilities');
 const {liveDeployment,isolateIntegrations}=require('../src/portal/deployment-env');
 
@@ -153,4 +154,53 @@ test('refreshFinance surfaces config errors, skips ledger without Sheets creds, 
  const {rows:[review]}=await database.query("SELECT unavailable,report FROM pos_financial_review WHERE source='Register'");
  assert.equal(review.unavailable,true);
  assert.equal(review.report.configError,'Check fiscal year settings.');
+});
+
+test('buildLedgerEntries and syncLedgerEntries append verified transactions automatically without duplicates',async()=>{
+ const date=Date.parse(gift.day)/86400000+25569;
+ const sale={...gift,title:'Holiday Gift',amount:10000,refunded:2500,fee:500,status:'partial',refund_id:'return-1'};
+ const unverified={...gift,id:'44444444-4444-4444-8444-444444444444',payment_ref:'TMC-UNVERIFD',method:'zelle',reconciled_at:null};
+ const oldSale={...gift,id:'55555555-5555-4555-8555-555555555555',payment_ref:'TMC-OLDSALE1',day:'2026-12-01'};
+ const bank=[
+  {id:'exp1',day:'2026-12-11',amount:-1500,kind:'expense',method:'bank',category:'Supplies',label:'Paper',pending:false,review_state:'reviewed',matched_sale:null},
+  {id:'trf1',day:'2026-12-11',amount:5000,kind:'transfer',method:'bank',category:'Transfer',label:'From savings',pending:false,review_state:'reviewed',matched_sale:null},
+  {id:'inc1',day:'2026-12-12',amount:3300,kind:'income',method:'bank',category:'Income',label:'Standalone check',pending:false,review_state:'reviewed',matched_sale:null,fundraiser:'f1'},
+  {id:'dup1',day:'2026-12-12',amount:10000,kind:'income',method:'bank',category:'Income',label:'Overlap',pending:false,review_state:'reviewed',matched_sale:null}
+ ];
+ const entries=buildLedgerEntries([sale,unverified,oldSale],[],bank,'2026-12-05');
+ assert.equal(entries.some(e=>e.reference==='TMC-UNVERIFD'),false);
+ assert.equal(entries.some(e=>e.reference==='TMC-OLDSALE1'),false);
+ assert.equal(entries.some(e=>e.reference==='PLAID-dup1'),false);
+ assert.deepEqual(entries.map(e=>[e.type,e.moneyIn,e.moneyOut,e.reference]),[
+  ['Donation',100,0,'TMC-ABCDEFGH'],
+  ['Fee',0,5,'TMC-ABCDEFGH'],
+  ['Refund',0,25,'return-1'],
+  ['Expense',0,15,'PLAID-exp1'],
+  ['Transfer',50,0,'PLAID-trf1'],
+  ['Fundraising',33,0,'PLAID-inc1']
+ ]);
+ const rows=entries.map(e=>[Date.parse(e.day)/86400000+25569,e.account,e.type,e.moneyIn||'',e.moneyOut||'',e.reference]);
+ assert.equal(buildLedgerEntries([sale,unverified,oldSale],rows,bank,'2026-12-05').length,0);
+ assert.equal(ledgerReport([sale],rows,bank.filter(b=>b.id!=='dup1')).count,0);
+ assert.equal(ledgerReport([sale],rows,bank).count,1,'overlapping unlinked bank deposit stays in review');
+ // Verify syncLedgerEntries leaves unknown column D untouched and deduplicates by developer metadata.
+ const requests=[],metadata=[];
+ const ledgerId='1'.repeat(24);
+ const sheet=createDonationSheet({signingKey:'test',request:async opts=>{
+  requests.push(opts);
+  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:9,columnCount:8}}}],developerMetadata:metadata}};
+  if(opts.method==='GET')return {data:{values:[['Date','Account','Type','Custom Col','Money in','Money out','Receipt / reference'],[date,'Cash','Donation','keep me',10,'','manual-1']]}};
+  for(const req of opts.data.requests)if(req.createDeveloperMetadata)metadata.push({metadataKey:req.createDeveloperMetadata.developerMetadata.metadataKey,metadataValue:req.createDeveloperMetadata.developerMetadata.metadataValue});
+  return {data:{}};
+ }});
+ const first=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,2));
+ assert.equal(first.written,2);
+ const batch=requests.find(r=>r.method==='POST').data.requests;
+ assert.equal(batch[0].appendDimension.length,2);
+ const updates=batch.filter(r=>r.updateCells);
+ assert.equal(updates.length,4,'unknown column D must be skipped by writing A:C and E:G separately');
+ assert.equal(updates[0].updateCells.start.rowIndex,9);
+ assert.deepEqual(updates[1].updateCells.rows[0].values.slice(0,2),[{userEnteredValue:{numberValue:100}},{}]);
+ const second=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,2));
+ assert.equal(second.written,0);
 });
