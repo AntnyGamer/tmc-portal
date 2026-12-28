@@ -183,14 +183,23 @@ test('buildLedgerEntries and syncLedgerEntries append verified transactions auto
  assert.equal(buildLedgerEntries([sale,unverified,oldSale],rows,bank,'2026-12-05').length,0);
  assert.equal(ledgerReport([sale],rows,bank.filter(b=>b.id!=='dup1')).count,0);
  assert.equal(ledgerReport([sale],rows,bank).count,1,'overlapping unlinked bank deposit stays in review');
- // Verify syncLedgerEntries leaves unknown column D untouched and deduplicates by developer metadata.
- const requests=[],metadata=[];
+ // Verify syncLedgerEntries leaves unknown column D untouched and deduplicates against live rows (no developerMetadata quota limit).
+ const requests=[],sheetValues=[['Date','Account','Type','Custom Col','Money in','Money out','Receipt / reference'],[date,'Cash','Donation','keep me',10,'','manual-1']];
  const ledgerId='1'.repeat(24);
  const sheet=createDonationSheet({signingKey:'test',request:async opts=>{
   requests.push(opts);
-  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:9,columnCount:8}}}],developerMetadata:metadata}};
-  if(opts.method==='GET')return {data:{values:[['Date','Account','Type','Custom Col','Money in','Money out','Receipt / reference'],[date,'Cash','Donation','keep me',10,'','manual-1']]}};
-  for(const req of opts.data.requests)if(req.createDeveloperMetadata)metadata.push({metadataKey:req.createDeveloperMetadata.developerMetadata.metadataKey,metadataValue:req.createDeveloperMetadata.developerMetadata.metadataValue});
+  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:9,columnCount:8}}}]}};
+  if(opts.method==='GET')return {data:{values:sheetValues}};
+  const byRow=new Map();
+  for(const req of opts.data.requests){
+   assert.equal(req.createDeveloperMetadata,undefined,'syncLedgerEntries must not consume developerMetadata quota');
+   if(!req.updateCells)continue;
+   const {rowIndex,columnIndex}=req.updateCells.start;
+   const row=byRow.get(rowIndex)||Array(7).fill('');
+   req.updateCells.rows[0].values.forEach((cell,i)=>{row[columnIndex+i]=cell.userEnteredValue?Object.values(cell.userEnteredValue)[0]:'';});
+   byRow.set(rowIndex,row);
+  }
+  for(const [rowIndex,row] of [...byRow.entries()].sort((a,b)=>a[0]-b[0]))sheetValues[rowIndex-7]=row;
   return {data:{}};
  }});
  const first=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,2));
@@ -204,13 +213,13 @@ test('buildLedgerEntries and syncLedgerEntries append verified transactions auto
  assert.equal(updates[1].updateCells.fields,'userEnteredValue');
  assert.equal(updates[2].updateCells.fields,'userEnteredValue');
  assert.deepEqual(updates[2].updateCells.rows[0].values.slice(0,2),[{userEnteredValue:{numberValue:100}},{}]);
- const second=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,2));
+ const second=await sheet.syncLedgerEntries(ledgerId,entries.slice(0,1));
  assert.equal(second.written,0);
  // Verify Description header writes column D without wiping number formats on B:G.
  const descCalls=[];
  const descSheet=createDonationSheet({signingKey:'test',request:async opts=>{
   descCalls.push(opts);
-  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:20,columnCount:8}}}],developerMetadata:[]}};
+  if(opts.method==='GET'&&!opts.url.includes('/values/'))return {data:{sheets:[{properties:{sheetId:7,title:'Transactions',gridProperties:{rowCount:20,columnCount:8}}}]}};
   if(opts.method==='GET')return {data:{values:[['Date','Account','Type','Description','Money in','Money out','Receipt / reference']]}};
   return {data:{}};
  }});

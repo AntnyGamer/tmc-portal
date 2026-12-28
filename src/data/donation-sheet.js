@@ -188,7 +188,7 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(!entries?.length)return {written:0};
   const ledgerBase='https://sheets.googleapis.com/v4/spreadsheets/'+id;
   const {data:meta}=await request({url:ledgerBase,method:'GET',
-   params:{fields:'sheets(properties(sheetId,title,gridProperties)),developerMetadata(metadataKey,metadataValue)'}});
+   params:{fields:'sheets(properties(sheetId,title,gridProperties))'}});
   const sheet=meta.sheets?.find(s=>s.properties?.title==='Transactions')?.properties;
   if(!sheet?.gridProperties||sheet.gridProperties.columnCount<7)
    throw failure('Financial ledger Transactions tab is unavailable.');
@@ -196,10 +196,19 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
    method:'GET',params:{valueRenderOption:'UNFORMATTED_VALUE'}});
   const [header,...existing]=table.values||[];
   checkLedgerHeaders(header);
-  const existingKeys=new Set((meta.developerMetadata||[])
-   .filter(m=>m.metadataKey==='tmc_ledger_entry'&&typeof m.metadataValue==='string')
-   .map(m=>m.metadataValue));
-  const toWrite=entries.filter(e=>e?.key&&!existingKeys.has(e.key)).slice(0,50);
+  // Deduplicate against live Transactions references rather than developerMetadata
+  // (Sheets caps spreadsheet-level developerMetadata at 30,000 chars total).
+  const normRef=v=>String(v??'').trim().replace(/^#/,'').toLowerCase();
+  const existingRefs=new Set(existing.filter(r=>r?.[2]!=='Fee'&&r?.[2]!=='Refund').map(r=>normRef(r?.[6])).filter(Boolean));
+  const seenBatch=new Set();
+  const toWrite=entries.filter(e=>{
+   if(!e?.key||!e.reference)return false;
+   if(e.type==='Fee'||e.type==='Refund')return true;
+   const ref=normRef(e.reference);
+   if(existingRefs.has(ref)||seenBatch.has(ref))return false;
+   seenBatch.add(ref);
+   return true;
+  }).slice(0,50);
   if(!toWrite.length)return {written:0};
   const writeDesc=/^(description|details|memo|notes|item|summary|purpose)$/i.test(String(header[3]??'').trim());
   let lastNonEmpty=-1;
@@ -217,10 +226,6 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   }});
   for(const [offset,entry] of toWrite.entries()){
    const row=startRow+offset;
-   const metadataId=(crypto.createHash('sha256').update('tmc_ledger_entry:'+entry.key).digest().readUInt32BE(0)&0x7fffffff)||1;
-   requests.push({createDeveloperMetadata:{developerMetadata:{
-    metadataId,metadataKey:'tmc_ledger_entry',metadataValue:entry.key,visibility:'DOCUMENT',location:{spreadsheet:true}
-   }}});
    // Only touch numberFormat on column A (Date) so existing currency formats on E/F stay intact.
    const right=[valCell(entry.moneyIn>0?entry.moneyIn:null),valCell(entry.moneyOut>0?entry.moneyOut:null),valCell(entry.reference)];
    requests.push(writeRange(row,0,[dateCell(entry.day)],'userEnteredValue,userEnteredFormat.numberFormat'));
