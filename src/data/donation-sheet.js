@@ -146,14 +146,20 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(matches.length){
    requests.push(update(matches[0],4,[amount,serial]),update(matches[0],8,[method,status,sale.title]));
   }else{
-   // The metadata ID is unique within the spreadsheet. Creating it atomically
-   // with the row prevents a delayed or lost append response from duplicating it.
-   const metadataId=(crypto.createHash('sha256').update(sale.id).digest().readUInt32BE(0)&0x7fffffff)||1;
+   // Avoid spreadsheet-level developerMetadata (30,000-char cap). Server lease
+   // + column H lookup prevent duplicates across retries without capping rows.
+   let lastNonEmpty=0;
+   for(let i=1;i<rows.length;i++){
+    if(rows[i]?.values?.slice(0,11).some(c=>c?.userEnteredValue&&Object.keys(c.userEnteredValue).length>0))lastNonEmpty=i;
+   }
+   const nextRow=lastNonEmpty+1;
+   if(nextRow>=sheet.gridProperties.rowCount){
+    requests.push({appendDimension:{sheetId:sheet.sheetId,dimension:'ROWS',length:nextRow+1-sheet.gridProperties.rowCount}});
+   }
    const donor=sale.donor||{};
-   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title].map(cell);
-   values[5].userEnteredFormat={numberFormat:{type:'DATE',pattern:'M/d/yyyy'}};
-   requests.push({createDeveloperMetadata:{developerMetadata:{metadataId,metadataKey:'tmc_register_donation',metadataValue:sale.id,visibility:'DOCUMENT',location:{spreadsheet:true}}}},
-    {appendCells:{sheetId:sheet.sheetId,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
+   const values=[donor.first||(donor.last?'':'Anonymous'),donor.last||'',donor.email||'',donor.phone||'',amount,serial,donor.contact===true,sale.id,method,status,sale.title];
+   const dateFormatCell={userEnteredValue:{numberValue:serial},userEnteredFormat:{numberFormat:{type:'DATE',pattern:'M/d/yyyy'}}};
+   requests.push(update(nextRow,0,values),{updateCells:{start:{sheetId:sheet.sheetId,rowIndex:nextRow,columnIndex:5},rows:[{values:[dateFormatCell]}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}});
   }
   await request({url:BASE+':batchUpdate',method:'POST',data:{requests}});
  }

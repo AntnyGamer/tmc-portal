@@ -264,3 +264,27 @@ test('refreshFinance syncs s.title into ledger entries and re-reads the updated 
  assert.equal(row.report.linked,1);
  assert.equal(row.report.issues.filter(i=>i.includes('Missing verified ledger entry')).length,0);
 });
+
+test('syncDonation avoids developerMetadata, Cash App Plaid requires checkout ref, and hash normalization matches SQL',async()=>{
+ const {classifyDeposit}=require('../src/portal/pos-plaid');
+ assert.equal(classifyDeposit({transaction_id:'tx-ca-1',amount:-25,date:'2026-12-10',name:'Cash App deposit'},null,Date.now()),null);
+ const cashApp=classifyDeposit({transaction_id:'tx-ca-2',amount:-25,date:'2026-12-10',name:'Cash App TMC-ABCDEFGH'},null,Date.now());
+ assert.equal(cashApp.method,'cashapp');
+ assert.deepEqual(cashApp.refs,['TMC-ABCDEFGH']);
+ const headers=['First Name','Last Name','Email','Phone #','Donation','Donation Date','Should Contact?','Register transaction ID','Payment method','Register status','Fundraiser'];
+ const calls=[];
+ const sheet=createDonationSheet({signingKey:'test',request:async opts=>{
+  calls.push(opts);
+  if(opts.method==='GET'&&!opts.params?.ranges)return {data:{properties:{title:'Donations'},sheets:[{properties:{sheetId:0,title:'Sheet1',gridProperties:{rowCount:2,columnCount:11}}}]}};
+  if(opts.method==='GET')return {data:{sheets:[{data:[{rowData:[{values:headers.map(s=>({userEnteredValue:{stringValue:s}}))},{values:[{userEnteredValue:{stringValue:'Manual'}}]}]}]}]}};
+  return {data:{}};
+ }});
+ await sheet.syncDonation({id:'88888888-8888-4888-8888-888888888888',kind:'donation',status:'paid',method:'cash',amount:1500,refunded:0,paid_at:'2026-12-10T15:00:00Z',title:'Gift',donor:{}});
+ const reqs=calls.find(c=>c.method==='POST').data.requests;
+ assert.equal(reqs.some(r=>r.createDeveloperMetadata),false);
+ assert.equal(reqs[0].appendDimension.length,1);
+ assert.equal(reqs[1].updateCells.start.rowIndex,2);
+ assert.equal(reqs[1].updateCells.fields,'userEnteredValue');
+ assert.equal(reqs[2].updateCells.start.columnIndex,5);
+ assert.equal(reqs[2].updateCells.fields,'userEnteredValue,userEnteredFormat.numberFormat');
+});

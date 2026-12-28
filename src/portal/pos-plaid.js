@@ -104,7 +104,8 @@ function classifyDeposit(tx,accountId,nowMs){
  const refs=extractPaymentRefs(text);
  const isGoFundMe=/\bgofundme\b|\bgfm\b/i.test(text);
  const isZelle=/\bzelle\b/i.test(text);
- const method=isGoFundMe?'gofundme':isZelle?'zelle':null;
+ const isCashApp=/\bcash\s*app\b/i.test(text);
+ const method=isGoFundMe?'gofundme':isZelle?'zelle':(isCashApp&&refs.length)?'cashapp':null;
  if(!method)return null;
  const timestamp=tx.authorized_datetime||tx.datetime;
  const dateOnly=!timestamp&&/^\d{4}-\d{2}-\d{2}$/.test(String(tx.date||''));
@@ -247,7 +248,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   if(!paymentRef)return unmatched('Missing checkout reference. Review manually.');
   const {rows:[sale]}=await db.query('SELECT * FROM pos_sales WHERE payment_ref=$1 AND sandbox=false FOR UPDATE',[paymentRef]);
   if(!sale)return unmatched('Checkout reference not found for bank deposit');
-  if(sale.method!=='zelle')return conflict('Bank deposit method does not match checkout');
+  if(!['zelle','cashapp'].includes(deposit.method)||sale.method!==deposit.method)return conflict('Bank deposit method does not match checkout');
   const {rows:[other]}=await db.query(
    `SELECT id FROM pos_bank_transactions WHERE matched_sale=$1
      OR NOT pending AND (id=$3 OR payment_ref=$2 AND review_state<>'ignored') LIMIT 1`,
@@ -273,8 +274,8 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   const {rows:[linked]}=await db.query('SELECT id FROM pos_payment_events WHERE matched_sale=$1 LIMIT 1',[sale.id]);
   if(linked)return conflict('Checkout already matched to another notification');
   const {rows:[dup]}=await db.query(
-   "SELECT id FROM pos_sales WHERE method='zelle' AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
-   [deposit.providerTxId,sale.id]
+   "SELECT id FROM pos_sales WHERE method=$3 AND sandbox=false AND lower(reference)=lower($1) AND status<>'void' AND id<>$2 LIMIT 1",
+   [deposit.providerTxId,sale.id,deposit.method]
   );
   if(dup)return conflict('Bank deposit ID already linked to another sale');
   const {rows:[updated]}=await db.query(
@@ -284,7 +285,7 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
   );
   if(!updated)return unmatched('Manual confirmation required');
   await audit(db,updated,null,'Payment verified (Plaid)',
-   `zelle · ${deposit.amount} cents · ${paymentRef} · ${deposit.providerTxId}`,'Plaid monitor');
+   `${deposit.method} · ${deposit.amount} cents · ${paymentRef} · ${deposit.providerTxId}`,'Plaid monitor');
   return {matchState:'matched',matchReason:'Verified by Fulton Bank deposit via Plaid',matchedSale:updated.id,fundraiser:updated.fundraiser,saleId:updated.id};
  }
 
@@ -335,11 +336,14 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
      matched_sale=COALESCE(pos_bank_transactions.matched_sale,EXCLUDED.matched_sale),
      fundraiser=COALESCE(pos_bank_transactions.fundraiser,EXCLUDED.fundraiser),
      review_state=CASE
-      WHEN pos_bank_transactions.review_state='ignored' THEN 'ignored'
+      WHEN pos_bank_transactions.review_state='ignored' AND (pos_bank_transactions.resolved_at IS NOT NULL OR pos_bank_transactions.review_note IS DISTINCT FROM 'Removed by bank') THEN 'ignored'
+      WHEN pos_bank_transactions.review_state='ignored' THEN EXCLUDED.review_state
       WHEN NOT pos_bank_transactions.pending AND pos_bank_transactions.raw_sha256<>EXCLUDED.raw_sha256 THEN 'needs_review'
       WHEN pos_bank_transactions.pending AND NOT EXCLUDED.pending THEN EXCLUDED.review_state
       ELSE pos_bank_transactions.review_state END,
-     review_note=COALESCE(pos_bank_transactions.review_note,EXCLUDED.review_note),
+     review_note=CASE
+      WHEN pos_bank_transactions.review_state='ignored' AND pos_bank_transactions.resolved_at IS NULL AND pos_bank_transactions.review_note='Removed by bank' THEN EXCLUDED.review_note
+      ELSE COALESCE(pos_bank_transactions.review_note,EXCLUDED.review_note) END,
      updated_at=now()`,
    [tx.id,tx.accountId,tx.txDate,tx.amount,tx.pending,tx.kind,tx.method,tx.category,tx.label,
     tx.refs.length===1?tx.refs[0]:null,link?.saleId||null,link?.fundraiser||null,defaultState,note,tx.rawSha256]
@@ -437,7 +441,9 @@ function createPlaidMonitor(pool,config,{fetchImpl=fetch,now=Date.now}={}){
    }
    if(removed.length){
     await pool.query(
-     `UPDATE pos_bank_transactions SET review_state='ignored',review_note=COALESCE(review_note,'Removed by bank'),updated_at=now()
+     `UPDATE pos_bank_transactions
+      SET review_state=CASE WHEN matched_sale IS NOT NULL THEN 'needs_review' ELSE 'ignored' END,
+       review_note=COALESCE(review_note,'Removed by bank'),updated_at=now()
       WHERE id=ANY($1::text[])`,
      [removed]
     );
