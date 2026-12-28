@@ -11,6 +11,13 @@ function sheetRange(sheet,range){
  const escapedTitle=sheet.title.replaceAll("'", "''");
  return "'" + escapedTitle + "'!" + range;
 }
+// The sync worker and the read-only review must agree on corrected gifts.
+function donationValues(sale){
+ const gift=sale.kind==='donation'&&sale.status!=='void';
+ return {gift,cents:gift?sale.amount-sale.refunded:0,
+  method:{cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method],
+  status:sale.kind==='purchase'?'Corrected to purchase':sale.status};
+}
 function createDonationSheet({credentialJson,signingKey,request:providedRequest}={}){
  const ownerClient=createGoogleOwnerClient({
   credentialJson,timeoutMs:10000,
@@ -115,15 +122,13 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
   if(!initialized&&rows.some(r=>r?.values?.slice(7,11).some(c=>c.userEnteredValue)))throw failure('Donation log register columns are occupied.');
   const matches=rows.map((r,i)=>value(r,7).trim().toLowerCase()===sale.id.toLowerCase()?i:-1).filter(i=>i>0);
   if(matches.length>1)throw failure('Duplicate register donation IDs.');
-  const eligible=sale.kind==='donation'&&sale.paid_at&&sale.status!=='void';
-  if(!matches.length&&!eligible)return;
+  const {gift,cents,method,status}=donationValues(sale);
+  if(!matches.length&&(!gift||!sale.paid_at))return;
   if(!sale.paid_at)throw failure('Register donation has no payment date.');
   const date=sale.donor?.date||new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(sale.paid_at));
   const serial=Math.round(Date.parse(date)/86400000)+25569;
   if(!Number.isFinite(serial))throw failure('Invalid register donation date.');
-  const amount=eligible?(sale.amount-sale.refunded)/100:0;
-  const status=sale.kind!=='donation'?'Corrected to purchase':sale.status;
-  const method={cash:'Cash',card:'Card',zelle:'Zelle',cashapp:'Cash App'}[sale.method];
+  const amount=cents/100;
   const cell=v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:typeof v==='boolean'?{boolValue:v}:{stringValue:v}});
   const update=(row,col,values)=>({updateCells:{start:{sheetId:sheet.sheetId,rowIndex:row,columnIndex:col},rows:[{values:values.map(cell)}],fields:'userEnteredValue'}});
   const requests=[];
@@ -177,4 +182,4 @@ function createDonationSheet({credentialJson,signingKey,request:providedRequest}
  }
  return {read,update,syncDonation,checkAccess:metadata,donationRows,ledgerRows,historicalRows};
 }
-module.exports={createDonationSheet,SPREADSHEET_ID};
+module.exports={createDonationSheet,donationValues,SPREADSHEET_ID};

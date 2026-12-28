@@ -2,6 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {emailAddress,emailAttemptDigest,emailBackoffSeconds,sendEmail}=require('../notifications/email-delivery');
 const {renderEmail}=require('../notifications/email-template');
+const {donationValues}=require('../data/donation-sheet');
 const {fiscalPeriods}=require('./obligations');
 const {UUID_INSENSITIVE:uuid}=require('./member-hub-common');
 const {liveDeployment}=require('./deployment-env');
@@ -35,13 +36,13 @@ function report(){
    totals[key]=(totals[key]||0)+cents;
   }
  }
- return {data,issue,add};
+ return {data,issue,add,ends};
 }
 function registerReport(sales){
- const {data,issue,add}=report();
+ const {data,issue,add,ends}=report();
  // Register gifts are a partial signal. Never add another source that might
  // already include these payments or decide the organization's exemption.
- const ends=fiscalPeriods(new Date().getUTCFullYear()+1),periods=new Map();
+ const periods=new Map();
  for(const sale of sales.filter(s=>s.paid&&s.status!=='void'&&s.kind==='donation'&&s.day>='2026-11-27').sort((a,b)=>a.day.localeCompare(b.day))){
   const end=ends.find(day=>day>=sale.day);
   if(!end)continue;
@@ -54,7 +55,7 @@ function registerReport(sales){
  data.registration=[...periods.values()].filter(p=>p.near);
  for(const s of sales){
   const label=s.day+' · '+s.id;
-  if(s.kind==='donation'&&s.paid&&(s.status==='paid'||(s.status==='partial'&&s.amount-s.refunded>=25000))&&s.amount-s.refunded>=25000&&!s.ack_sent&&!s.ack_review)
+  if(s.kind==='donation'&&s.paid&&['paid','partial'].includes(s.status)&&s.amount-s.refunded>=25000&&!s.ack_sent&&!s.ack_review)
    issue(label+' · Confirm written acknowledgment for gift of $250 or more');
   if(s.ack_review)issue(label+' · Check acknowledgment delivery');
   if(s.ack_sent&&(s.kind!=='donation'||s.refunded||s.status==='void'))issue(label+' · Review changed gift after acknowledgment');
@@ -105,13 +106,12 @@ function donationReport(sales,rows){
   }
   const key=String(id).trim().toLowerCase(),s=byId.get(key);
   if(!s?.paid||seen.get(key)>1){issue(label+' · '+(seen.get(key)>1?'Duplicate':'Unknown or unpaid')+' register ID');continue;}
-  const gift=s.kind==='donation'&&s.status!=='void'&&s.paid;
-  if(amount===undefined||amount===''||cents(amount)!==(gift?s.amount-s.refunded:0)||sheetDate(date)!==s.gift_day||
-     method!==({cash:'Cash',zelle:'Zelle',cashapp:'Cash App',card:'Card'})[s.method]||
-     status!==(s.kind==='purchase'?'Corrected to purchase':s.status))issue(label+' · Register values differ');
+  const expected=donationValues(s);
+  if(amount==null||amount===''||cents(amount)!==expected.cents||sheetDate(date)!==s.gift_day||
+     method!==expected.method||status!==expected.status)issue(label+' · Register values differ');
   else{
    data.linked++;
-   if(gift)add(s.gift_day,'Register gifts after refunds',cents(amount));
+   if(expected.gift)add(s.gift_day,'Register gifts after refunds',expected.cents);
   }
  }
  for(const s of sales)if(s.kind==='donation'&&s.status!=='void'&&s.paid&&!seen.has(s.id.toLowerCase()))

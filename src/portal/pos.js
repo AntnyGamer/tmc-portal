@@ -183,27 +183,35 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    pending:pending?await decorate(pending,req.user):null
   });
  });
- app.get('/api/pos/fundraisers',...manage,async(req,res)=>{
-  const {rows:funds}=await pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]);
-  const {rows:operators}=await pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
-   AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`);
-  const {rows:[syncStats]}=await pool.query(
-   `SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
+ async function financialSources(isPractice){
+  const sheets=Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON);
+  const ledgerConfigured=sheets&&Boolean(process.env.TMC_FINANCIAL_LEDGER_ID);
+  const [{rows:funds},{rows:operators},{rows:[donationSync]},{rows:reviews}]=await Promise.all([
+   pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]),
+   pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
+    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`),
+   pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
      count(*) FILTER(WHERE d.revision<>s.revision AND d.last_error IS NOT NULL)::int AS failed
-    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`
-  );
-  const {rows:[eventStats]}=await pool.query(
-   "SELECT count(*) FILTER(WHERE match_state IN ('unmatched','conflict'))::int AS open FROM pos_payment_events"
-  );
+    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
+   // Keep the current book visible without showing a cached lifetime total after Xpress is disconnected.
+   isPractice?{rows:[]}:pool.query(`SELECT source,checked_at,unavailable,
+     CASE WHEN $3 THEN report ELSE report-'fundraising' END AS report
+    FROM pos_financial_review WHERE source='Register' OR (source='Donation log' AND $1)
+     OR (source='Current ledger' AND $2) ORDER BY source DESC`,
+    [sheets,ledgerConfigured,Boolean(process.env.TMC_HISTORICAL_LEDGER_ID)])
+  ]);
+  return {funds,operators,donationSync,reviews,ledgerConfigured};
+ }
+ app.get('/api/pos/fundraisers',...manage,async(req,res)=>{
+  const preview=practice();
+  const [{funds,operators,donationSync,reviews},{rows:[eventStats]}]=await Promise.all([
+   financialSources(preview),
+   pool.query("SELECT count(*) FILTER(WHERE match_state IN ('unmatched','conflict'))::int AS open FROM pos_payment_events")
+  ]);
   res.json({
-   funds,operators,cardMode,gmailMode,plaidMode,
-   reviews:practice()?[]:(await pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
-     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
-    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])).rows,
+   funds,operators,donationSync,reviews,preview,cardMode,gmailMode,plaidMode,
    zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,
    gofundmeEnabled:gmail?.gofundmeEnabled??false,
-   preview:practice(),
-   donationSync:syncStats||{pending:0,failed:0},
    unmatchedEvents:eventStats?.open??0
   });
  });
@@ -376,13 +384,11 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   check(from<=to,'End date must be on or after start date.');
   const isPractice=practice();
   const [
-   fundsRes,operatorsRes,accountsRes,bankSumRes,bankRecentRes,
-   regSumRes,regRecentRes,fundRegRes,fundExpRes,syncRes,
-   reviewBankRes,reviewEmailRes,openSalesRes,pendingSalesRes,reviewsRes
+   {funds,operators,donationSync,reviews,ledgerConfigured},accountsRes,bankSumRes,bankRecentRes,
+   regSumRes,regRecentRes,fundRegRes,fundExpRes,
+   reviewBankRes,reviewEmailRes,openSalesRes,pendingSalesRes
   ]=await Promise.all([
-   pool.query('SELECT * FROM pos_fundraisers ORDER BY (id=$1) DESC,active DESC,name,id',[generalId]),
-   pool.query(`SELECT id::text,name FROM people WHERE is_active AND ${permissionSql('register')}
-    AND NOT ${permissionSql('fundraisers')} ORDER BY name,id`),
+   financialSources(isPractice),
    pool.query(`SELECT account_id,label,subtype,mask,currency,available_cents::text AS available_cents,
     current_cents::text AS current_cents,included,is_business_hint,balance_updated_at FROM pos_plaid_accounts
     ORDER BY is_business_hint DESC,included DESC,label,account_id`),
@@ -428,9 +434,6 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
         AND (lower(s.reference)=lower('PLAID-'||t.id) OR s.amount=t.amount AND (s.method=t.method OR t.method='bank')
          AND abs(t.tx_date-(s.paid_at AT TIME ZONE 'America/New_York')::date)<=5))))
     GROUP BY t.fundraiser`,[isPractice]),
-   pool.query(`SELECT count(*) FILTER(WHERE d.revision<>s.revision)::int AS pending,
-     count(*) FILTER(WHERE d.revision<>s.revision AND d.last_error IS NOT NULL)::int AS failed
-    FROM pos_donation_sync d JOIN pos_sales s ON s.id=d.sale WHERE NOT s.sandbox`),
    pool.query(`SELECT t.id,t.account_id,a.label AS account_label,a.mask AS account_mask,t.tx_date::text AS tx_date,
      t.amount,t.pending,t.kind,t.method,t.category,t.label,t.payment_ref,t.fundraiser,t.review_state,t.review_note,t.matched_sale
     FROM pos_bank_transactions t JOIN pos_plaid_accounts a ON a.account_id=t.account_id AND a.included
@@ -450,10 +453,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     ORDER BY (status='awaiting_transfer') DESC,created_at DESC LIMIT 80`),
    pool.query(`SELECT id,title,method,amount,status,payment_ref,created_at FROM pos_sales
     WHERE sandbox=$1 AND status IN ('pending','awaiting_transfer','refund_pending')
-    ORDER BY created_at DESC LIMIT 30`,[isPractice]),
-   isPractice?{rows:[]}:pool.query(`SELECT * FROM pos_financial_review WHERE source='Register'
-     OR (source='Donation log' AND $1) OR (source='Current ledger' AND $2) ORDER BY source DESC`,
-    [Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON),Boolean(process.env.TMC_FINANCIAL_LEDGER_ID)])
+    ORDER BY created_at DESC LIMIT 30`,[isPractice])
   ]);
   const accounts=accountsRes.rows.map(a=>({
    ...a,
@@ -469,19 +469,17 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
   const rSum=regSumRes.rows[0]||{gross:'0',fees:'0',refunds:'0',net:'0',count:0,unsettled:0,pending:0};
   const regByFund=new Map(fundRegRes.rows.map(r=>[r.fundraiser,r]));
   const expByFund=new Map(fundExpRes.rows.map(r=>[r.fundraiser,r]));
-  const fundraiserStats=fundsRes.rows.map(f=>{
+  const fundraiserStats=funds.map(f=>{
    const r=regByFund.get(f.id)||{count:0,gross:'0',fees:'0',refunds:'0'};
    const gross=Number(r.gross),fees=Number(r.fees),refunds=Number(r.refunds),bank=expByFund.get(f.id),expenses=Number(bank?.expenses||0);
    const raised=gross-refunds+Number(bank?.income||0);
    return {id:f.id,count:r.count+(bank?.count||0),gross,fees,refunds,raised,expenses,net:raised-fees-expenses};
   });
   const totalReview=reviewBankRes.rows.length+reviewEmailRes.rows.length+pendingSalesRes.rows.length+
-   (syncRes.rows[0]?.failed||0)+reviewsRes.rows.reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
+   donationSync.failed+reviews.reduce((n,row)=>n+(row.unavailable?1:row.report?.count||0),0);
   res.json({
    period:{from,to},
-   funds:fundsRes.rows,
-   operators:operatorsRes.rows,
-   fundraiserStats,
+   funds,operators,fundraiserStats,reviews,
    bank:{
     configured:Boolean(plaid),
     pinnedAccount:Boolean(plaid?.pinnedAccount),
@@ -496,7 +494,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
    },
    register:{
     summary:{gross:Number(rSum.gross),fees:Number(rSum.fees),refunds:Number(rSum.refunds),net:Number(rSum.net),count:rSum.count,unsettled:rSum.unsettled,pending:rSum.pending},
-    donationSync:syncRes.rows[0]||{pending:0,failed:0},
+    donationSync,
     recentSales:regRecentRes.rows
    },
    review:{
@@ -506,8 +504,7 @@ function registerPos(app,{pool,access,permissionWrite,config,gmailConfig,plaidCo
     openSales:openSalesRes.rows,
     totalCount:totalReview
    },
-   status:{ledgerConfigured:Boolean(process.env.GOOGLE_SHEETS_CREDENTIALS_JSON&&process.env.TMC_FINANCIAL_LEDGER_ID),cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice},
-   reviews:reviewsRes.rows
+   status:{ledgerConfigured,cardMode,gmailMode,plaidMode,gofundmeEnabled:gmail?.gofundmeEnabled??false,zelleDomainsConfigured:gmail?.zelleDomainsConfigured??false,preview:isPractice}
   });
  });
  app.post('/api/pos/transfer-events/scan',...manage,async(req,res)=>{
