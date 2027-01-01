@@ -330,11 +330,22 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
      }else fail('Connection could not be initialized.');
     }
    }).catch(()=>{});});
+   // Bound both running and queued batches. The handler rechecks message age on dequeue.
+   const waiting=[];
    let inFlight=0;
+   function drain(){
+    if(!manager.isCurrent(current)){waiting.length=0;return;}
+    while(inFlight<4&&waiting.length){
+     const batch=waiting.shift();
+     inFlight++;
+     void Promise.resolve().then(()=>handler(current,batch)).catch(()=>{}).finally(()=>{inFlight--;drain();});
+    }
+   }
    current.ev.on('messages.upsert',upsert=>{
-    if(!manager.isCurrent(current)||upsert?.type!=='notify'||inFlight>=4)return;
-    inFlight++;
-    void Promise.resolve().then(()=>handler(current,upsert)).catch(()=>{}).finally(()=>inFlight--);
+    if(!manager.isCurrent(current)||upsert?.type!=='notify'||upsert.requestId||!Array.isArray(upsert.messages))return;
+    if(waiting.length>=16){console.warn('WhatsApp command queue full. Dropping incoming batch.');return;}
+    waiting.push({type:'notify',messages:upsert.messages.slice(0,100)});
+    drain();
    });
    current.ev.on('groups.update',updates=>{
     if(sock!==current||groupRequest)return;

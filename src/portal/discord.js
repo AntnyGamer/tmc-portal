@@ -3,7 +3,7 @@ const {activeAccountSql}=require('./permissions');
 const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
 const express=require('express');
 const {withTransaction}=require('../data/transaction');
-const {problem}=require('./member-hub-common');
+const {problem,canManage}=require('./member-hub-common');
 const {startPollingWorker}=require('../process-utils');
 
 const schema=`
@@ -36,7 +36,7 @@ const schema=`
   PRIMARY KEY(discord_id,day)
  );
 `;
-const {PORTAL_ORIGIN:origin,personalCommands,integrationEnabled,requireIntegrationEnabled,lockBotAdminSession,commandDescriptions,sharedCommand,listMemberTasks,listMemberEvents,listMemberPolls,verse,dayOf,localTime,plain,eventLocation,rsvpLabels,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
+const {PORTAL_ORIGIN:origin,botActor,personalCommands,integrationEnabled,requireIntegrationEnabled,lockBotAdminSession,commandDescriptions,sharedCommand,listMemberTasks,listMemberEvents,listMemberPolls,verse,dayOf,localTime,plain,eventLocation,rsvpLabels,enabledCommands,registerCommandSettings,lockBotMemberSession}=require('./bot-commands');
 const {completeTask}=require('./task-notifications');
 const {respondToActivity}=require('./member-activities');
 const {voteOnPoll}=require('./member-engagement');
@@ -116,10 +116,11 @@ function configuration(env=process.env){
  if(!/^[a-f0-9]{64}$/i.test(key||'')||!snowflake(guild)||!snowflake(application)||!token||!secret)return null;
  return {guild,application,token,secret,key:createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(key,'hex')]),format:'der',type:'spki'})};
 }
-const content=(message,components=[])=>({content:message.slice(0,1900),components,allowed_mentions:{parse:[]}});
+const messageLimit=1900;
+const content=(message,components=[])=>({content:message.slice(0,messageLimit),components,allowed_mentions:{parse:[]}});
 const button=(label,url)=>[{type:1,components:[{type:2,style:5,label,url}]}];
 const dateTag=value=>'<t:'+Math.floor(new Date(value).getTime()/1000)+':f>';
-const linkedPerson=async(db,id)=>(await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.is_admin FROM discord_links d JOIN people p ON p.id=d.person_id WHERE d.discord_id=$1 AND ${activeAccountSql('p')}`,[id])).rows[0];
+const linkedPerson=async(db,id)=>(await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.is_admin,p.extra_permissions FROM discord_links d JOIN people p ON p.id=d.person_id WHERE d.discord_id=$1 AND ${activeAccountSql('p')}`,[id])).rows[0];
 const triviaButtons=(roundId,answers,{selected=null,correct=null,disabled=false}={})=>[{type:1,components:answers.map((answer,index)=>({
  type:2,
  style:disabled?(index===correct?3:index===selected?4:2):2,
@@ -160,16 +161,24 @@ async function answerTrivia(db,id,customId,now){
 async function withLinkedActor(db,id,prompt,work){
  const person=await linkedPerson(db,id);
  if(!person)return content(prompt,button('Connect account',redirect+'?discord=connect'));
- const actor={personId:String(person.id),gateType:person.portal_type,is_admin:person.is_admin===true};
- return work(person,actor);
+ return work(person,botActor(person));
 }
 const linkButtons=links=>links.flatMap(link=>button(link.label,link.url));
-const withNotice=(notice,message)=>notice?notice+'\n\n'+message:message;
+function listResponse({message,links},notice,components,prompt=''){
+ let body=notice?notice+'\n\n'+message:message;
+ // Keep the action and its subject together. List entries are single lines.
+ if(body.length+prompt.length>messageLimit){
+  const more='\n… See the portal for the full list.';
+  const end=body.lastIndexOf('\n',messageLimit-prompt.length-more.length);
+  body=body.slice(0,end)+more;
+ }
+ return content(body+prompt,[...components,...linkButtons(links)]);
+}
 async function tasksResponse(db,person,notice=''){
- const {message,links,rows}=await listMemberTasks(db,person,{dateText:dateTag});
- const completable=rows.filter(row=>!row.blocked&&row.goal_count==null).slice(0,5);
+ const list=await listMemberTasks(db,person,{dateText:dateTag});
+ const completable=list.rows.filter(row=>!row.blocked&&row.goal_count==null).slice(0,5);
  const components=completable.length?[{type:1,components:completable.map(row=>({type:2,style:2,label:('Done: '+plain(row.title,65)).slice(0,80),custom_id:'done:'+row.id}))}]:[];
- return content(withNotice(notice,message),[...components,...linkButtons(links)]);
+ return listResponse(list,notice,components);
 }
 const completeTaskAction=(db,id,customId)=>{
  const match=/^done:([1-9]\d{0,17})$/.exec(customId||'');
@@ -179,25 +188,27 @@ const completeTaskAction=(db,id,customId)=>{
   return tasksResponse(db,person,done.rowCount?'Marked complete!':'That task is already completed or can\'t be marked done here.');
  });
 };
-const rsvpButtons=(eventId,{publicPost=false,current=null}={})=>[{type:1,components:['going','maybe','declined'].map(value=>({
+const rsvpButtons=({id,schedule_revision:revision,response:current},publicPost=false)=>[{type:1,components:['going','maybe','declined'].map(value=>({
  type:2,
  style:publicPost?(value==='going'?3:2):(current===value?(value==='going'?3:value==='maybe'?1:4):2),
  label:rsvpLabels[value],
- custom_id:(publicPost?'rsvpp:':'rsvp:')+eventId+':'+value
+ // Unversioned buttons from existing posts are valid only for the original schedule.
+ custom_id:(publicPost?'rsvpp:':'rsvp:')+id+':'+value+(revision>1?':'+revision:'')
 }))}];
 async function eventsResponse(db,person,notice=''){
- const {message,links,rows}=await listMemberEvents(db,person,{dateText:dateTag});
- const components=rows.length?rsvpButtons(rows[0].id,{current:rows[0].response}):[];
- const prompt=rows.length?'\n\nRSVP for '+plain(rows[0].title,80)+':':'';
- return content(withNotice(notice,message)+prompt,[...components,...linkButtons(links)]);
+ const list=await listMemberEvents(db,person,{dateText:dateTag});
+ const event=list.rows[0];
+ return listResponse(list,notice,event?rsvpButtons(event):[],event?'\n\nRSVP for '+plain(event.title)+':':'');
 }
 const rsvpAction=(db,id,customId)=>{
- const match=/^(rsvpp?):([1-9]\d{0,17}):(going|maybe|declined)$/.exec(customId||'');
+ const match=/^(rsvpp?):([1-9]\d{0,17}):(going|maybe|declined)(?::([1-9]\d{0,9}))?$/.exec(customId||'');
  if(!match)return content('That RSVP action is no longer available. Try /events.');
  const publicPost=match[1]==='rsvpp',eventId=match[2],requested=match[3];
  return withLinkedActor(db,id,'To RSVP, connect your TMC account with /link.',async(person,actor)=>{
   try{
-   const result=await withTransaction(db,tx=>respondToActivity(tx,actor,eventId,'event',requested,{manage:person.is_admin===true}));
+   const result=await withTransaction(db,tx=>respondToActivity(tx,actor,eventId,'event',requested,{
+    manage:canManage(actor,'events'),expectedScheduleRevision:Number(match[4]||1)
+   }));
    const notice='RSVP saved: '+plain(result.title)+' — '+rsvpLabels[result.response]+'.';
    return publicPost?content(notice,button('View events',origin+'/events')):eventsResponse(db,person,notice);
   }catch(error){
@@ -206,19 +217,28 @@ const rsvpAction=(db,id,customId)=>{
   }
  });
 };
+function pollButtons(poll){
+ // A vote is final. Fall back to the portal if the labels would be ambiguous.
+ const labels=poll.options.map(option=>plain(option,130));
+ if(labels.some(label=>!label||label.length>80)||new Set(labels.map(label=>label.toLowerCase())).size!==labels.length)return [];
+ const buttons=labels.map((label,index)=>({type:2,style:2,label,custom_id:'poll:'+poll.id+':'+index}));
+ const rows=[];
+ for(let i=0;i<buttons.length;i+=5)rows.push({type:1,components:buttons.slice(i,i+5)});
+ return rows;
+}
 async function pollsResponse(db,person,notice=''){
- const {message,links,rows}=await listMemberPolls(db,person);
- const votable=rows.find(row=>row.option_index==null&&Array.isArray(row.options)&&row.options.length>=2&&row.options.length<=5);
- const components=votable?[{type:1,components:votable.options.map((option,index)=>({type:2,style:2,label:plain(option,80)||('Option '+(index+1)),custom_id:'poll:'+votable.id+':'+index}))}]:[];
- const prompt=votable?'\n\nVote on '+plain(votable.question,100)+':':'';
- return content(withNotice(notice,message)+prompt,[...components,...linkButtons(links)]);
+ const list=await listMemberPolls(db,person);
+ const votable=list.rows.find(row=>row.option_index==null);
+ const components=votable?pollButtons(votable):[];
+ const prompt=!votable?'':components.length?'\n\nVote on '+plain(votable.question)+':':'\n\nOpen the portal to see the full choices and vote.';
+ return listResponse(list,notice,components,prompt);
 }
 const pollVoteAction=(db,id,customId)=>{
  const match=/^poll:([1-9]\d{0,17}):([0-7])$/.exec(customId||'');
  if(!match)return content('That poll action is no longer available. Try /polls.');
  return withLinkedActor(db,id,'To vote, connect your TMC account with /link.',async(person,actor)=>{
   try{
-   const result=await withTransaction(db,tx=>voteOnPoll(tx,actor,match[1],Number(match[2]),person.is_admin===true));
+   const result=await withTransaction(db,tx=>voteOnPoll(tx,actor,match[1],Number(match[2]),canManage(actor,'engagement')));
    return pollsResponse(db,person,'Vote recorded for '+plain(result.question)+'!');
   }catch(error){
    if(error?.status>=400&&error.status<500)return pollsResponse(db,person,error.message);
@@ -534,10 +554,10 @@ async function tick(db,request,config,now=new Date()){
  if(enabled&&(prefs.eventsEnabled||prefs.remindersEnabled)){
   try{
    // Exclude claimed deliveries before limiting the batch, and skip a reminder when the announcement is sent in the same tick or within 2 hours.
-   const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.mode,a.location,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,CASE WHEN a.schedule_revision>1 THEN 'TMC event rescheduled: ' ELSE 'Upcoming TMC event: ' END,$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'TMC event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day' AND NOT ($1::boolean AND a.updated_at>NOW()-INTERVAL '1 day' AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key='event:'||a.id||':'||a.schedule_revision)) AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key='event:'||a.id||':'||a.schedule_revision AND claimed_at>NOW()-INTERVAL '2 hours'))) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
+   const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.schedule_revision,a.mode,a.location,d.key,d.label FROM hub_activities a CROSS JOIN LATERAL (VALUES ('event:'||a.id||':'||a.schedule_revision,CASE WHEN a.schedule_revision>1 THEN 'TMC event rescheduled: ' ELSE 'Upcoming TMC event: ' END,$1::boolean AND a.updated_at>NOW()-INTERVAL '1 day'),('reminder:'||a.id||':'||a.schedule_revision,'TMC event reminder: ',$2::boolean AND a.starts_at<=NOW()+INTERVAL '1 day' AND NOT ($1::boolean AND a.updated_at>NOW()-INTERVAL '1 day' AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key='event:'||a.id||':'||a.schedule_revision)) AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key='event:'||a.id||':'||a.schedule_revision AND claimed_at>NOW()-INTERVAL '2 hours'))) AS d(key,label,due) WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND d.due AND NOT EXISTS(SELECT 1 FROM discord_deliveries WHERE key=d.key) ORDER BY a.starts_at,d.key LIMIT 30",[prefs.eventsEnabled,prefs.remindersEnabled]);
    for(const event of rows){
     const where=eventLocation(event,plain,100);
-    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+(where?'\nLocation: '+where:'')+'\nView event details: '+origin+'/events',{components:rsvpButtons(event.id,{publicPost:true})});
+    await postOnce(db,request,prefs.eventsChannel,event.key,event.label+plain(event.title)+' — '+dateTag(event.starts_at)+(where?'\nLocation: '+where:'')+'\nView event details: '+origin+'/events',{components:rsvpButtons(event,true)});
    }
    const {rows:cancelled}=await db.query("SELECT a.title,a.starts_at,'cancel:'||a.id AS key FROM hub_activities a WHERE a.kind='event' AND a.published AND a.audience='all' AND a.review_status='approved' AND a.archived_at IS NOT NULL AND a.starts_at>NOW() AND EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.key LIKE 'event:'||a.id||':%' OR d.key LIKE 'reminder:'||a.id||':%') AND NOT EXISTS(SELECT 1 FROM discord_deliveries d WHERE d.key='cancel:'||a.id) ORDER BY a.starts_at,a.id LIMIT 30");
    for(const event of cancelled){

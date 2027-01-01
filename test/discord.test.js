@@ -195,6 +195,87 @@ test('Discord command /tasks tags blocked tasks, shows goal progress and overflo
  assert.match(eventsReply.content,/Leader Summit/);
 });
 
+test('Bot lists and Discord actions follow the portal’s activity and engagement permissions',async t=>{
+ const pool=await setupDb(t);
+ const {rows:[person]}=await pool.query("INSERT INTO people(name,rank,portal_type,other_label,password_hash,extra_permissions) VALUES('Casey','Member','other','member','test',ARRAY['activities']) RETURNING id");
+ await pool.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[userId,person.id]);
+ const {rows:[event]}=await pool.query("INSERT INTO hub_activities(kind,title,description,audience,mode,time_zone,starts_at) VALUES('event','Board meeting','Details','leadership','remote','UTC',NOW()+INTERVAL '2 days') RETURNING id");
+ await pool.query("INSERT INTO hub_activities(kind,title,description,audience,mode,time_zone) VALUES('opportunity','Board opening','Details','leadership','remote','UTC')");
+ const {rows:[poll]}=await pool.query("INSERT INTO hub_polls(question,options,audience,anonymous) VALUES('Board vote?',ARRAY['Yes','No'],'leadership',true) RETURNING id");
+ const run=data=>command(pool,{type:data.name?2:3,member:{user:{id:userId}},data});
+ assert.match((await run({name:'events'})).content,/Board meeting/);
+ assert.match((await run({name:'volunteer'})).content,/Board opening/);
+ assert.doesNotMatch((await run({name:'polls'})).content,/Board vote/);
+ assert.match((await run({custom_id:'rsvp:'+event.id+':going'})).content,/RSVP saved/);
+ await pool.query("UPDATE people SET extra_permissions=ARRAY['engagement'] WHERE id=$1",[person.id]);
+ assert.match((await run({name:'polls'})).content,/Board vote/);
+ assert.match((await run({custom_id:'poll:'+poll.id+':0'})).content,/Vote recorded/);
+ assert.doesNotMatch((await run({name:'events'})).content,/Board meeting/);
+ await pool.query("UPDATE people SET is_admin=true,extra_permissions='{}' WHERE id=$1",[person.id]);
+ assert.doesNotMatch((await run({name:'polls'})).content,/Board vote/);
+ assert.doesNotMatch((await run({name:'events'})).content,/Board meeting/);
+});
+
+test('Discord RSVP buttons refer to the date shown when the message was sent',async t=>{
+ const pool=await setupDb(t),config=makeConfig();
+ const {rows:[person]}=await pool.query("INSERT INTO people(name,rank,password_hash) VALUES('Sam','Member','test') RETURNING id");
+ await pool.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[userId,person.id]);
+ await pool.query("INSERT INTO discord_settings(config) VALUES($1)",[JSON.stringify({eventsEnabled:true,eventsChannel:channelId})]);
+ await pool.query("INSERT INTO hub_activities(kind,title,description,audience,mode,time_zone,starts_at,published) VALUES('event','Town Hall','Details','all','remote','UTC',NOW()+INTERVAL '2 days',true)");
+ const posts=[];
+ const send=async(path,opts)=>{
+  if(opts?.method==='POST')posts.push(opts.body);
+  if(path.includes('/members/'))return {roles:[]};
+ };
+ const run=data=>command(pool,{type:data.name?2:3,member:{user:{id:userId}},data});
+ const going=reply=>reply.components[0].components[0].custom_id;
+ await tick(pool,send,config);
+ const original=await run({name:'events'});
+ await pool.query("UPDATE hub_activities SET starts_at=starts_at+INTERVAL '1 day',schedule_revision=schedule_revision+1");
+ await tick(pool,send,config);
+ for(const old of [posts[0],original]){
+  assert.match((await run({custom_id:going(old)})).content,/rescheduled/i);
+ }
+ assert.equal((await pool.query('SELECT * FROM hub_participation')).rows.length,0);
+ assert.match((await run({custom_id:going(posts[1])})).content,/RSVP saved/);
+ assert.match((await run({custom_id:going(await run({name:'events'}))})).content,/RSVP saved/);
+});
+
+test('Long Discord event lists keep whole rows and identify the event above the RSVP buttons',async t=>{
+ const pool=await setupDb(t);
+ const {rows:[person]}=await pool.query("INSERT INTO people(name,rank,password_hash) VALUES('Alex','Member','test') RETURNING id");
+ await pool.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[userId,person.id]);
+ await pool.query(`INSERT INTO hub_activities(kind,title,description,audience,mode,location,time_zone,starts_at)
+  SELECT 'event','Event '||i||' '||repeat('A',170),'Details','all','in_person',repeat('B',80),'UTC',NOW()+i*INTERVAL '1 day'
+  FROM generate_series(1,8) AS i`);
+ const reply=await command(pool,{type:2,member:{user:{id:userId}},data:{name:'events'}});
+ assert.ok(reply.content.length<=1900);
+ assert.match(reply.content,/full list\.\n\nRSVP for Event 1 A{170}:$/);
+ for(const row of reply.content.split('\n').filter(line=>line.startsWith('•')))assert.match(row,/B{80}\)$/);
+ assert.equal(reply.components[0].components.length,3);
+});
+
+test('Discord never offers indistinguishable poll buttons and supports all eight portal choices',async t=>{
+ const pool=await setupDb(t);
+ const {rows:[person]}=await pool.query("INSERT INTO people(name,rank,password_hash) VALUES('Alex','Member','test') RETURNING id");
+ await pool.query('INSERT INTO discord_links(discord_id,person_id) VALUES($1,$2)',[userId,person.id]);
+ const run=data=>command(pool,{type:data.name?2:3,member:{user:{id:userId}},data});
+ const prefix='A'.repeat(80);
+ await pool.query("INSERT INTO hub_polls(question,options,audience,anonymous) VALUES('Where?',$1,'all',true)",[[prefix+' West',prefix+' East']]);
+ const ambiguous=await run({name:'polls'});
+ assert.equal(ambiguous.components.flatMap(row=>row.components).some(b=>b.custom_id),false);
+ assert.match(ambiguous.content,/portal/i);
+ await pool.query("UPDATE hub_polls SET options=ARRAY['Plan A','Plan (A)']");
+ assert.match((await run({name:'polls'})).content,/portal/i);
+ const {rows:[poll]}=await pool.query("INSERT INTO hub_polls(question,options,audience,anonymous) VALUES('When?',ARRAY['A','B','C','D','E','F','G','H'],'all',true) RETURNING id");
+ const choices=await run({name:'polls'});
+ assert.deepEqual(choices.components.map(row=>row.components.length),[5,3,1]);
+ const last=choices.components[1].components[2];
+ assert.equal(last.custom_id,'poll:'+poll.id+':7');
+ assert.match((await run({custom_id:last.custom_id})).content,/Vote recorded/);
+ assert.equal((await pool.query('SELECT option_index FROM hub_poll_votes')).rows[0].option_index,7);
+});
+
 test('Portal password change disconnects Discord and clears pending OAuth states',async t=>{
  const pool=await setupDb(t);
  const hash=await encodePassword('old-password-1');

@@ -277,8 +277,10 @@ async function queueEventReminders(db, personId) {
   ON CONFLICT DO NOTHING`, [personId ?? null]);
 }
 
-async function respondToActivity(db, actor, id, kind, requested, {manage = false, assignmentHooks} = {}) {
+async function respondToActivity(db, actor, id, kind, requested, {manage = false, assignmentHooks, expectedScheduleRevision} = {}) {
  const item = await lockedActivity(db, actor, id, kind, manage);
+ if (expectedScheduleRevision != null && item.schedule_revision !== expectedScheduleRevision)
+  throw problem('This event was rescheduled. Check the new time in /events before responding.', 409);
  const {rows:[previous]} = await db.query('SELECT response,task_id::text FROM hub_participation WHERE item_id=$1 AND person_id=$2', [id, actor.personId]);
  const responseDeadline=item.starts_at||item.deadline;
  if (item.archived_at || (responseDeadline && new Date(responseDeadline) <= new Date())) throw problem('Responses are closed.', 409);

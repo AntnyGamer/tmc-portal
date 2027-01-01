@@ -3,7 +3,7 @@ const {activeAccountSql}=require('./permissions');
 const express=require('express');
 const {randomBytes}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
-const {problem}=require('./member-hub-common');
+const {problem,canManage}=require('./member-hub-common');
 const {OWNER_EMAIL}=require('../data/google-auth');
 
 const origin='https://portal.themoralcoalition.org';
@@ -76,7 +76,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
 `;
  async function linkedPerson(db,scopeValue,senderKey){
   if(!senderKey)return null;
-  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.is_admin,p.ui_preferences->>'timeZone' AS time_zone,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
+  return (await db.query(`SELECT p.id,p.name,p.roles,p.portal_type,p.other_label,p.is_admin,p.extra_permissions,p.ui_preferences->>'timeZone' AS time_zone,p.credential_version FROM ${linksTable} l JOIN people p ON p.id=l.person_id WHERE l.${scopeColumn}=$1 AND l.sender_key=$2 AND ${activeAccountSql('p')} AND p.credential_version=l.credential_version`,[scopeValue,senderKey])).rows[0]||null;
  }
  async function unlinkSender(db,scopeValue,senderKey){
   return withTransaction(db,async tx=>{
@@ -297,6 +297,9 @@ const modeLabel=mode=>mode==='remote'?'Online':mode==='hybrid'?'Hybrid':'In pers
 const eventLocation=(row,clean,max=80)=>row.mode==='remote'?modeLabel(row.mode):[modeLabel(row.mode),clean(row.location,max)].filter(Boolean).join(' · ');
 const rsvpLabels={going:'Going',maybe:'Maybe',declined:'Declined'};
 const makeCleaner=keepBrackets=>(value,max=180)=>plain(value,max,{keepBrackets});
+function botActor(person){
+ return {personId:String(person.id),gateType:person.portal_type,is_admin:person.is_admin===true,roles:person.roles,extra_permissions:person.extra_permissions};
+}
 async function listMemberTasks(db,person,{dateText=dateTextDefault,keepBrackets=false}={}){
  const clean=makeCleaner(keepBrackets);
  const {rows}=await db.query("SELECT id::text,title,due_at,due_date::text AS due_date,blocked_at IS NOT NULL AS blocked,goal_count,progress_count,count(*) OVER()::int AS total FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY blocked_at IS NOT NULL,due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
@@ -304,8 +307,9 @@ async function listMemberTasks(db,person,{dateText=dateTextDefault,keepBrackets=
  return {message,links:link('View assignments',origin+'/assignments'),rows};
 }
 async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets=false,publicOnly=false}={}){
- const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
- const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (NOT $3::boolean OR a.published) AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,isAdmin,audienceAll,person.id]);
+ const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true;
+ const manages=!audienceAll&&canManage(botActor(person),'events');
+ const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.schedule_revision,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (NOT $3::boolean OR a.published) AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,manages,audienceAll,person.id]);
  const message=rows.length?'Upcoming events:\n'+rows.map(row=>{
   const where=eventLocation(row,clean);
   const status=!audienceAll&&rsvpLabels[row.response]?' — '+rsvpLabels[row.response]:'';
@@ -314,8 +318,9 @@ async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets
  return {message,links:link('View events',origin+'/events'),rows};
 }
 async function listMemberPolls(db,person,{keepBrackets=false,publicOnly=false}={}){
- const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
- const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,isAdmin,person.id,audienceAll]);
+ const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true;
+ const manages=!audienceAll&&canManage(botActor(person),'engagement');
+ const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,manages,person.id,audienceAll]);
  const message=rows.length?'Open polls:\n'+rows.map(row=>'• '+(row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question)).join('\n')+overflowNote(rows):'No open polls right now.';
  return {message,links:link('View polls',origin+'/polls-feedback'),rows};
 }
@@ -383,8 +388,8 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  if(name==='tasks'){const {message,links}=await listMemberTasks(db,person,{dateText,keepBrackets});return result(message,links);}
  if(name==='events'){const {message,links}=await listMemberEvents(db,person,{dateText,keepBrackets,publicOnly});return result(message,links);}
  if(name==='polls'){const {message,links}=await listMemberPolls(db,person,{keepBrackets,publicOnly});return result(message,links);}
- const audienceAll=publicOnly===true,isAdmin=!audienceAll&&person.is_admin===true;
- const {rows}=await db.query("SELECT title,deadline,count(*) OVER()::int AS total FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND (audience='all' OR (NOT $3::boolean AND ($2::boolean OR audience=$1))) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type,isAdmin,audienceAll]);
+ const audienceAll=publicOnly===true,manages=!audienceAll&&canManage(botActor(person),'opportunities');
+ const {rows}=await db.query("SELECT title,deadline,count(*) OVER()::int AS total FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND (audience='all' OR (NOT $3::boolean AND ($2::boolean OR audience=$1))) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type,manages,audienceAll]);
  return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+clean(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n')+overflowNote(rows):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
 }
 
@@ -400,4 +405,4 @@ function createRateLimiter({perSender=4,globalLimit=30,windowMs=60_000}={}){
  };
 }
 
-module.exports={PORTAL_ORIGIN:origin,OWNER_EMAIL,APPLY_URL,DONATE_URL,personalCommands,integrationSchema,integrationEnabled,requireIntegrationEnabled,registerBotIntegrations,lockBotAdminSession,lockBotMemberSession,createPhoneBotLinks,commandDescriptions,sharedCommand,listMemberTasks,listMemberEvents,listMemberPolls,verse,verseParts,prayerOfDay,history,orgStats,dayOf,localTime,plain,calendarDate,dateTextForZone,modeLabel,eventLocation,rsvpLabels,createRateLimiter,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};
+module.exports={PORTAL_ORIGIN:origin,OWNER_EMAIL,APPLY_URL,DONATE_URL,botActor,personalCommands,integrationSchema,integrationEnabled,requireIntegrationEnabled,registerBotIntegrations,lockBotAdminSession,lockBotMemberSession,createPhoneBotLinks,commandDescriptions,sharedCommand,listMemberTasks,listMemberEvents,listMemberPolls,verse,verseParts,prayerOfDay,history,orgStats,dayOf,localTime,plain,calendarDate,dateTextForZone,modeLabel,eventLocation,rsvpLabels,createRateLimiter,commandSettingsSchema,platformCommands,enabledCommands,registerCommandSettings};

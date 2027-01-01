@@ -5,7 +5,8 @@ const {createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
 const {safeEqualText}=require('../process-utils');
-const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,integrationEnabled,requireIntegrationEnabled,sharedCommand,platformCommands,enabledCommands,registerCommandSettings,createPhoneBotLinks,dateTextForZone,createRateLimiter}=require('./bot-commands');
+const {integrationEnabled,requireIntegrationEnabled,registerCommandSettings,createPhoneBotLinks,createRateLimiter}=require('./bot-commands');
+const {parseWhatsAppCommand,runWhatsAppCommand}=require('./whatsapp-commands');
 
 const links=createPhoneBotLinks({linksTable:'whatsapp_links',challengesTable:'whatsapp_link_challenges',scopeColumn:'phone_number_id'});
 const schema=links.schema+`
@@ -34,7 +35,6 @@ const schema=links.schema+`
  );
 `;
 const replyLimit=1000,windowMs=86400000;
-const supportedNames=platformCommands('whatsapp');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const validId=value=>typeof value==='string'&&/^[1-9]\d{5,24}$/.test(value);
 const validPhone=value=>typeof value==='string'&&/^[1-9]\d{7,14}$/.test(value);
@@ -76,10 +76,7 @@ function inboundMessages(payload,config,now){
     if(!validMessageId(message?.id)||typeof message.timestamp!=='string'||!/^\d{1,12}$/.test(message.timestamp))continue;
     const stamp=Number(message.timestamp)*1000;
     if(!serviceWindow(stamp,now))continue;
-    const body=message.type==='text'&&typeof message.text?.body==='string'&&message.text.body.length<=300?message.text.body.trim():'';
-    const match=/^!([a-z]+)(?:\s+([A-Za-z0-9]+))?$/i.exec(body);
-    const name=match?.[1].toLowerCase()||null,arg=match?.[2]?.toLowerCase();
-    const isCommand=!!name&&!(name!=='link'&&arg)&&(!arg||/^[a-f0-9]{16}$/.test(arg));
+    const command=message.type==='text'&&parseWhatsAppCommand(message.text?.body);
     const phone=validPhone(message.from)?message.from:null,bsuid=validBSUID(message.from_user_id)?message.from_user_id:null;
     if(message.from_user_id!==undefined&&!bsuid)continue;
     // A dedicated test-recipient allowlist also prevents billing if this is accidentally configured with a live number.
@@ -87,7 +84,7 @@ function inboundMessages(payload,config,now){
     const identity=bsuid?'bsuid:'+bsuid:phone?'phone:'+phone:null;
     if(!identity)continue;
     const address=phone&&config.phones.has(phone)?{to:phone}:{recipient:bsuid};
-    if(!found.has(message.id))found.set(message.id,{id:message.id,stamp,name:isCommand?name:null,arg:isCommand?arg:undefined,senderKey:createHmac('sha256',config.secret).update(identity).digest('hex'),senderHint:phone?'Phone ending '+phone.slice(-4):null,address});
+    if(!found.has(message.id))found.set(message.id,{id:message.id,stamp,name:command?.name??null,arg:command?.arg,senderKey:createHmac('sha256',config.secret).update(identity).digest('hex'),senderHint:phone?'Phone ending '+phone.slice(-4):null,address});
    }
   }
  }
@@ -102,23 +99,11 @@ async function claimMessages(db,config,messages,now){
  const claimed=new Set(rows.map(row=>row.message_id));
  return messages.filter(message=>claimed.has(message.id));
 }
-async function command(db,config,message,now,fetcher,person,availableNames){
- const name=message.name;
- if(name==='unlink'||name==='stop')return await links.unlinkSender(db,config.phoneId,message.senderKey)?'Your WhatsApp account is disconnected.':'Your WhatsApp account isn\'t currently connected.';
- if(name==='link'&&message.arg)return await links.linkChallenge(db,config.phoneId,digest(message.arg),message.senderKey,message.senderHint)?'Code received! Return to Settings in the TMC portal to confirm your connection.':'That linking code is invalid or has expired. Open Settings in the TMC portal to request a new code.';
- if(!supportedNames.includes(name))return 'I don\'t recognize that command. Send !help to see what\'s available.';
- if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
- const result=await sharedCommand(db,{name,person,now,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',dateText:dateTextForZone(person?.time_zone),availableNames,fetcher,keepBrackets:true});
- if(!result)return null;
- const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
- if(name==='help')lines.push(`Need help? Email ${OWNER_EMAIL}. To disconnect, send !unlink or !stop.`);
- return lines.join('\n\n').slice(0,4000);
-}
 async function reserveReply(db,config,message,now,person){
  if(!serviceWindow(message.stamp,+now))return false;
  return withTransaction(db,async tx=>{
   if(!await integrationEnabled(tx,'whatsapp'))return false;
-  if(person&&personalCommands.has(message.name)){
+  if(person){
    const {rows}=await tx.query(`SELECT 1 FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND l.sender_key=$2 AND p.id=$3 AND p.credential_version=$4 AND l.credential_version=p.credential_version AND ${activeAccountSql('p')} FOR SHARE OF p,l`,[config.phoneId,message.senderKey,person.id,person.credential_version]);
    if(!rows.length)return false;
   }
@@ -146,12 +131,13 @@ async function recordReplyOutcome(db,phoneId,error=null){
 }
 async function processMessage(db,config,message,fetcher,clock,allowRate){
  if(!serviceWindow(message.stamp,clock())||!await integrationEnabled(db,'whatsapp'))return;
- if(allowRate&&!allowRate(message.senderKey,clock()))return;
- const availableNames=await enabledCommands(db,'whatsapp');
- const person=availableNames.includes(message.name)&&(personalCommands.has(message.name)||message.name==='link')?await links.linkedPerson(db,config.phoneId,message.senderKey):null;
- const messageText=await command(db,config,message,new Date(clock()),fetcher,person,availableNames);
+ const {text,person}=await runWhatsAppCommand(db,message,{
+  links,scope:config.phoneId,senderKey:message.senderKey,senderHint:message.senderHint,hashChallenge:digest,
+  replyAllowed:!allowRate||allowRate(message.senderKey,clock()),now:new Date(clock()),fetcher
+ });
+ if(!text)return;
  const reservedAt=new Date(clock());
- if(!messageText||!await reserveReply(db,config,message,reservedAt,person))return;
+ if(!await reserveReply(db,config,message,reservedAt,person))return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
  const sendingAt=new Date(clock());
  if(!await integrationEnabled(db,'whatsapp')||!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt)){
@@ -162,7 +148,7 @@ async function processMessage(db,config,message,fetcher,clock,allowRate){
  try{
   response=await fetcher('https://graph.facebook.com/'+config.version+'/'+config.phoneId+'/messages',{
    method:'POST',headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},
-   body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',...message.address,type:'text',text:{preview_url:false,body:messageText}}),
+   body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',...message.address,type:'text',text:{preview_url:false,body:text}}),
    signal:AbortSignal.timeout(10000),redirect:'error'
   });
  }catch(error){
@@ -200,7 +186,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   res.json({available:true,enabled,connection,phoneNumber:config.phoneNumber,month:month.slice(0,7),attempted:row.attempted,limit:replyLimit,linked:row.linked,received:Number(row.received||0),succeeded:Number(row.succeeded||0),failed:Number(row.failed||0),lastReceivedAt:row.last_received_at||null,lastSuccessfulReplyAt:row.last_success_at||null,recentErrors});
  });
  if(!config)return {drain:async()=>{}};
- const allowRate=createRateLimiter({perSender:4,globalLimit:30,windowMs:60_000}),pending=new Set();
+ const allowRate=createRateLimiter(),pending=new Set();
  app.get('/whatsapp/webhook',(req,res)=>{
   const mode=req.query['hub.mode'],token=req.query['hub.verify_token'],challenge=req.query['hub.challenge'];
   if(mode!=='subscribe'||!safeEqualText(token,config.verifyToken)||typeof challenge!=='string'||!/^[A-Za-z0-9_-]{1,256}$/.test(challenge))return res.sendStatus(403);
