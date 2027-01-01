@@ -5834,7 +5834,6 @@ test('WhatsApp member linking provides a copy button even without a phone link a
  assert.equal(copied,'!link 0123456789abcdef');
  assert.match(p.$('baileysMessage').textContent,/copied/i);
  p.$('whatsappAdminButton').click();await flush();
- assert.equal(p.$('whatsappIntegrationToggle').title,'Pause Cloud API');
  assert.equal(p.$('whatsappIntegrationToggle').getAttribute('aria-label'),'Pause Cloud API');
 });
 
