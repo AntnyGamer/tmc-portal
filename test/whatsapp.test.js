@@ -39,7 +39,7 @@ async function setupDb(t){
   );
   CREATE TABLE portal_sessions(id TEXT PRIMARY KEY,person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,expires_at TIMESTAMPTZ NOT NULL);
   CREATE TABLE tasks(id BIGSERIAL PRIMARY KEY,person_id BIGINT NOT NULL,title TEXT NOT NULL,status TEXT NOT NULL,due_at TIMESTAMPTZ,due_date DATE,blocked_at TIMESTAMPTZ,goal_count INTEGER,progress_count INTEGER NOT NULL DEFAULT 0,deleted_at TIMESTAMPTZ);
-  CREATE TABLE hub_activities(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,mode TEXT NOT NULL DEFAULT 'remote',location TEXT NOT NULL DEFAULT '',starts_at TIMESTAMPTZ,deadline TIMESTAMPTZ,published BOOLEAN NOT NULL DEFAULT TRUE,review_status TEXT NOT NULL DEFAULT 'approved',archived_at TIMESTAMPTZ);
+  CREATE TABLE hub_activities(id BIGSERIAL PRIMARY KEY,kind TEXT NOT NULL,title TEXT NOT NULL,audience TEXT NOT NULL,mode TEXT NOT NULL DEFAULT 'remote',location TEXT NOT NULL DEFAULT '',starts_at TIMESTAMPTZ,schedule_revision INTEGER NOT NULL DEFAULT 1,deadline TIMESTAMPTZ,published BOOLEAN NOT NULL DEFAULT TRUE,review_status TEXT NOT NULL DEFAULT 'approved',archived_at TIMESTAMPTZ);
   CREATE TABLE hub_participation(item_id BIGINT NOT NULL,person_id BIGINT NOT NULL,response TEXT NOT NULL,PRIMARY KEY(item_id,person_id));
   CREATE TABLE hub_polls(id BIGSERIAL PRIMARY KEY,question TEXT NOT NULL,options TEXT[] NOT NULL,audience TEXT NOT NULL,closes_at TIMESTAMPTZ,closed_at TIMESTAMPTZ);
   CREATE TABLE hub_poll_votes(poll_id BIGINT NOT NULL,person_id BIGINT NOT NULL,option_index INTEGER NOT NULL,PRIMARY KEY(poll_id,person_id));

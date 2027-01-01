@@ -19,7 +19,8 @@ test('public read-only API exposes CORS-enabled non-PII data and OpenAPI 3.1 sch
  `);
  const pool=createPool(db);
  await pool.query("INSERT INTO people(name,portal_type,other_label) VALUES('Private Name','leadership',NULL),('Another Private','other','member'),('Volunteer Only','other','volunteer')");
- const past=new Date(Date.now()-48*3600_000),future=new Date(Date.now()+48*3600_000);
+ const now=Date.parse('2026-12-27T18:00:00Z');
+ const past=new Date(now-48*3600_000),future=new Date(now+48*3600_000);
  await pool.query("INSERT INTO hub_activities(kind,audience,published,review_status,starts_at) VALUES('event','all',TRUE,'approved',$1),('event','all',TRUE,'approved',$2),('event','leadership',FALSE,'approved',$2)",[past,future]);
 
  let statsQueries=0,initCalls=0;
@@ -29,7 +30,7 @@ test('public read-only API exposes CORS-enabled non-PII data and OpenAPI 3.1 sch
  registerPublicApi(app,{
   getPool:()=>pool,
   initDb:async()=>{initCalls++;},
-  clock:()=>new Date('2026-12-27T18:00:00Z'),
+  clock:()=>new Date(now),
   fetcher:async()=>({ok:true,json:async()=>({events:[{year:1950,text:'A university opened for public education.'}]})})
  });
  const base=await withServer(t,app);

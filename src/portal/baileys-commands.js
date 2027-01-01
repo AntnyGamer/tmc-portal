@@ -1,7 +1,8 @@
 'use strict';
 const {createHmac}=require('node:crypto');
 const {problem}=require('./member-hub-common');
-const {PORTAL_ORIGIN:origin,OWNER_EMAIL,personalCommands,sharedCommand,platformCommands,enabledCommands,createPhoneBotLinks,dateTextForZone,createRateLimiter}=require('./bot-commands');
+const {createPhoneBotLinks,createRateLimiter}=require('./bot-commands');
+const {parseWhatsAppCommand,runWhatsAppCommand}=require('./whatsapp-commands');
 const {isGroupId:groupId,parseUserJid:userJid}=require('./baileys-session');
 
 const links=createPhoneBotLinks({linksTable:'baileys_links',challengesTable:'baileys_link_challenges',scopeColumn:'account_key'});
@@ -11,7 +12,6 @@ const schema=links.schema+`
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
 `;
-const supportedNames=platformCommands('whatsapp');
 const freshMs=120000,sendTimeoutMs=10000;
 function unwrapMessage(message){
  let content=message?.message;
@@ -33,17 +33,14 @@ async function senderIdentity(sock,key,group){
  let pn=primary.number?primary:alternate?.number?alternate:null;
  const mappings=sock.signalRepository?.lidMapping;
  try{
+  if(!lid&&pn){
+   const found=userJid(await mappings?.getLIDForPN?.(pn.id,{useUSync:false}));
+   if(found?.lid)lid=found;
+  }
   if(lid){
    const found=userJid(await mappings?.getPNForLID?.(lid.id));
    if(found&&(!found.number||pn&&found.id!==pn.id))return null;
    if(found)pn=found;
-  }else if(pn){
-   const found=userJid(await mappings?.getLIDForPN?.(pn.id,{useUSync:false}));
-   if(found?.lid)lid=found;
-  }
-  if(lid&&pn){
-   const found=userJid(await mappings?.getPNForLID?.(lid.id));
-   if(found&&found.id!==pn.id)return null;
   }
  }catch{return null;}
  return {id:lid?.id||null,rateId:lid?.id||primary.id,hint:pn?'Phone ending '+pn.number.slice(-4):null};
@@ -57,33 +54,11 @@ function parseMessage(message,connectedAt,now){
  if(!Number.isSafeInteger(stamp)||!Number.isFinite(connectedAt)||stamp<connectedAt||stamp>now+10000||now-stamp>freshMs)return null;
  const content=unwrapMessage(message);
  const body=content?.conversation??content?.extendedTextMessage?.text;
- if(typeof body!=='string'||body.length>300)return null;
- const match=/^!([a-z]+)(?:\s+([a-f0-9]{16}))?$/i.exec(body.trim());
- if(!match)return null;
- const name=match[1].toLowerCase(),arg=match[2]?.toLowerCase();
- if(arg&&(name!=='link'||group))return null;
- return {key,chat,group,name,arg,stamp};
-}
-async function command(db,accountKey,senderKey,hint,msg,signingKey,person,availableNames){
- const {name,arg,group}=msg;
- if(group&&['link','unlink','stop'].includes(name))return 'For account linking or disconnection, open TMC Settings and message this bot privately.';
- if(['link','unlink','stop'].includes(name)&&!senderKey)return 'Unable to verify your WhatsApp identity. Open the portal and try again privately.';
- if(name==='unlink'||name==='stop')return await links.unlinkSender(db,accountKey,senderKey)?'Your WhatsApp account is disconnected.':'Your WhatsApp account isn’t currently connected.';
- if(name==='link'&&arg){
-  return await links.linkChallenge(db,accountKey,hash(signingKey,'challenge',arg),senderKey,hint)?'Code received! Return to Settings in the TMC portal to confirm your connection.':'That linking code is invalid or has expired. Please request a new code in Settings.';
- }
- if(!supportedNames.includes(name))return 'I don’t recognize that command. Send !help to see what’s available.';
- if(!availableNames.includes(name))return 'That command is currently disabled. Send !help for available commands.';
- if(personalCommands.has(name)&&!senderKey)return 'Unable to verify your WhatsApp identity. Please connect your account privately.';
- if(group&&personalCommands.has(name)&&!person)return 'Connect your linked-device WhatsApp account in TMC Settings, then try this command again here: '+origin+'/settings?whatsapp=connect';
- const result=await sharedCommand(db,{name,person,linkUrl:origin+'/settings?whatsapp=connect',commandPrefix:'!',dateText:group?undefined:dateTextForZone(person?.time_zone),availableNames,keepBrackets:true,publicOnly:group});
- if(!result)return null;
- const lines=[result.message,...result.links.map(link=>link.label+': '+link.url)];
- if(name==='help')lines.push(`Need help? Email ${OWNER_EMAIL}. To disconnect, privately send !unlink or !stop.`);
- return lines.join('\n\n').slice(0,4000);
+ const command=parseWhatsAppCommand(body,group);
+ return command?{key,chat,group,...command,stamp}:null;
 }
 function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sendTimeoutMs}){
- const allowRate=createRateLimiter({perSender:4,globalLimit:30,windowMs:60_000});
+ const allowRate=createRateLimiter();
  let lastPruned=0;
  return async(sock,upsert)=>{
   if(!signingKey||upsert?.type!=='notify'||upsert.requestId||!Array.isArray(upsert.messages)||!manager.isCurrent(sock))return;
@@ -102,15 +77,12 @@ function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sen
     const digest=hash(signingKey,'message',account,msg.key.id);
     const {rows:claimed}=await db.query('INSERT INTO baileys_inbound(digest) VALUES($1) ON CONFLICT DO NOTHING RETURNING digest',[digest]);
     if(!claimed.length||!manager.isCurrent(sock)||msg.group&&!await manager.isApprovedGroup(msg.chat))continue;
-    if(!allowRate(hash(signingKey,'rate',account,identity.rateId),now)){
-     await db.query('DELETE FROM baileys_inbound WHERE digest=$1',[digest]);
-     continue;
-    }
-    const person=personalCommands.has(msg.name)||msg.name==='link'?await links.linkedPerson(db,accountKey,senderKey):null;
-    const names=await enabledCommands(db,'whatsapp');
-    const text=await command(db,accountKey,senderKey,identity.hint,msg,signingKey,person,names);
+    const {text,person}=await runWhatsAppCommand(db,msg,{
+     links,scope:accountKey,senderKey,senderHint:identity.hint,hashChallenge:value=>hash(signingKey,'challenge',value),
+     replyAllowed:allowRate(hash(signingKey,'rate',account,identity.rateId),now)
+    });
     if(!text||!manager.isCurrent(sock)||Date.now()-msg.stamp>freshMs)continue;
-    if(person&&personalCommands.has(msg.name)){
+    if(person){
      const current=await links.linkedPerson(db,accountKey,senderKey);
      if(!current||String(current.id)!==String(person.id)||current.credential_version!==person.credential_version)continue;
     }
@@ -126,7 +98,7 @@ function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sen
 }
 function registerBaileysAccount(app,{getPool,session,requireMember,manager,signingKey}){
  async function context(){
-  const status=await manager.getStatus();
+  const status=await manager.getStatus({includeGroups:false});
   const sock=manager.getSocket();
   const account=sock&&manager.isCurrent(sock)?manager.accountId(sock):null;
   if(!signingKey||!status.enabled||!status.connected||typeof account!=='string'||!account)return null;
@@ -140,16 +112,13 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
  links.registerAccountRoutes(app,{
   path:'/api/account/baileys',getPool,session,requireMember,getContext:context,
   hashChallenge:v=>hash(signingKey,'challenge',v),
-  beforeWrite:(db,ctx)=>lockConnection(db,ctx),
+  beforeWrite:lockConnection,
   statusExtras:async(_,ctx)=>({connected:!!ctx}),
   offlineStatus:async(pool,user)=>{
    const {rows}=await pool.query('SELECT 1 FROM baileys_links WHERE person_id=$1',[user.personId]);
    return {available:!!rows.length,connected:false,linked:!!rows.length,linking:null,expiresAt:null,senderHint:null};
   },
-  unavailableError:()=>problem('The WhatsApp bot is not connected.',503),
-  alreadyLinkedMessage:'Your WhatsApp account is already connected. Disconnect it first.',
-  confirmMissingMessage:'Send the linking code privately from WhatsApp first, or request a new code.',
-  duplicateMessage:'This WhatsApp or TMC account is already connected. Disconnect it first.'
+  unavailableError:()=>problem('The WhatsApp bot is not connected.',503)
  });
 }
 module.exports={schema,registerBaileysAccount,createBaileysCommandHandler};
