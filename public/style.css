@@ -1722,6 +1722,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app .settings-provider,#app .settings-links,#app .settings-fields fieldset{border:1px solid var(--portal-line);border-radius:8px;background:var(--portal-surface)}
 #app .bot-command-settings .bot-details>summary{padding:10px 0;cursor:pointer;color:var(--portal-accent);font-size:14px;font-weight:650}
 #app .portal-panel .hub-entry:not(.hub-highlight){border:0;border-bottom:1px solid var(--portal-line);border-radius:0;margin:0;padding:16px 0;background:transparent}
+#app .portal-panel #hubContributionHeading{margin-bottom:0}
+#app .portal-panel #hubContributionHeading+.hub-entry:not(.hub-highlight){padding-top:8px}
 #app .portal-panel.hub-dialog .hub-invite{margin-top:0;padding-top:0}
 #app .portal-panel :is(.hub-form,.hub-details){border-width:1px;border-radius:8px}
 #app :is(.task-scope,.tabs){margin-bottom:12px}
@@ -1747,7 +1749,8 @@ button:is(.close,.search-clear,.hub-photo-remove,.hub-application-dismiss,.insta
 #app #dashboardOverdue{color:var(--status-neg)}
 #app .assignment-views{display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap}
 #app .assignment-views .tabs{flex:1;min-width:140px}
-#app .compact-filters{margin:12px 0}
+#app .assignment-views>:is(.task-scope,.tabs){margin-bottom:0}
+#app .compact-filters{margin:8px 0 12px}
 #app .compact-filters:not(:has(>:not([hidden],.hidden,.sr-only))){display:none}
 #app .hub-activity-views button{flex:0 1 auto}
 #app .portal-panel .hub-diagnostic{margin:12px 0 18px}
