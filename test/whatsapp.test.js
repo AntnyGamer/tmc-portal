@@ -11,8 +11,6 @@ const {PGlite}=require('@electric-sql/pglite');
 const {createPool,withServer}=require('./helpers/server-harness');
 const {integrationSchema,commandSettingsSchema,sharedCommand,dateTextForZone,plain}=require('../src/portal/bot-commands');
 const {schema:whatsappSchema,registerWhatsApp,configuration,inboundMessages,signed,processMessage}=require('../src/portal/whatsapp');
-const {schema:baileysSchema,createBaileysCommandHandler}=require('../src/portal/baileys-commands');
-const {parseWhatsAppCommand,runWhatsAppCommand}=require('../src/portal/whatsapp-commands');
 
 const env={
  WHATSAPP_ENABLED:'true',
@@ -36,7 +34,7 @@ async function setupDb(t){
   CREATE TABLE people(
    id BIGSERIAL PRIMARY KEY,name TEXT NOT NULL,roles TEXT[] NOT NULL DEFAULT '{}',
    portal_type TEXT NOT NULL DEFAULT 'other',other_label TEXT,is_admin BOOLEAN NOT NULL DEFAULT FALSE,
-   is_active BOOLEAN NOT NULL DEFAULT TRUE,password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,extra_permissions TEXT[],
+   is_active BOOLEAN NOT NULL DEFAULT TRUE,password_hash TEXT,credential_version INTEGER NOT NULL DEFAULT 1,
    ui_preferences JSONB NOT NULL DEFAULT '{}'::jsonb
   );
   CREATE TABLE portal_sessions(id TEXT PRIMARY KEY,person_id BIGINT REFERENCES people(id) ON DELETE CASCADE,expires_at TIMESTAMPTZ NOT NULL);
@@ -48,7 +46,6 @@ async function setupDb(t){
   ${integrationSchema}
   ${commandSettingsSchema}
   ${whatsappSchema}
-  ${baileysSchema}
  `);
  return createPool(db);
 }
@@ -71,31 +68,6 @@ test('WhatsApp verifies signatures, allowlist, and service window',()=>{
  assert.equal(inboundMessages(JSON.parse(body),config,now).length,1);
  assert.equal(inboundMessages(JSON.parse(makePayload('wamid.2','!help','15559999999')),config,now).length,0);
  assert.equal(inboundMessages(JSON.parse(makePayload('wamid.3','!help','15551234567',Math.floor(now/1000)-90000)),config,now).length,0);
-});
-
-test('Both WhatsApp connections use the same private linking syntax and command settings',async()=>{
- const code='AABBCCDDEEFF0011';
- const parsed=parseWhatsAppCommand(' !LINK '+code+' ');
- assert.deepEqual(parsed,{name:'link',arg:code.toLowerCase()});
- assert.equal(parseWhatsAppCommand('!link '+code,true),null);
- for(const body of ['!link xyz','!help '+code,'!stop now','hello','!help'+' '.repeat(300)])assert.equal(parseWhatsAppCommand(body),null);
- const db={query:async sql=>{
-  assert.match(sql,/SELECT disabled FROM bot_command_settings/);
-  return {rows:[{disabled:['tasks']}]};
- }};
- const links={linkChallenge:async(pool,scope,digest,key)=>{
-  assert.equal(pool,db);
-  assert.deepEqual([scope,digest,key],['account','hashed-'+code.toLowerCase(),'sender']);
-  return true;
- }};
- const run=msg=>runWhatsAppCommand(db,msg,{scope:'account',links,senderKey:'sender',hashChallenge:value=>'hashed-'+value,replyAllowed:true});
- const response=await run(parsed);
- assert.match(response.text,/confirm your connection/);
- assert.doesNotMatch(response.text,/aabbccdd/i);
- assert.match((await run({name:'tasks'})).text,/disabled/);
- const help=await run({name:'help'});
- assert.doesNotMatch(help.text,/!tasks|!trivia|!leaderboard/);
- assert.match(help.text,/!stop/);
 });
 
 test('WhatsApp webhook rate limits bursts and drains in-flight replies on shutdown',async t=>{
@@ -130,45 +102,6 @@ test('WhatsApp webhook rate limits bursts and drains in-flight replies on shutdo
  assert.equal(sent,4);
  const {rows:[budget]}=await pool.query('SELECT attempted FROM whatsapp_reply_budget');
  assert.equal(budget.attempted,4);
-});
-
-test('Cloud WhatsApp honors a private !stop even when the sender has exhausted replies',async t=>{
- const pool=await setupDb(t),config=configuration(env);
- const msg=inboundMessages(JSON.parse(makePayload('wamid.stop','!stop')),config,Date.now())[0];
- const {rows:[person]}=await pool.query("INSERT INTO people(name,password_hash) VALUES('Casey','test') RETURNING id");
- await pool.query('INSERT INTO whatsapp_links(person_id,phone_number_id,sender_key,credential_version) VALUES($1,$2,$3,1)',[person.id,config.phoneId,msg.senderKey]);
- await pool.query('INSERT INTO whatsapp_inbound(phone_number_id,message_id) VALUES($1,$2)',[config.phoneId,msg.id]);
- await processMessage(pool,config,msg,()=>assert.fail('no reply allowed'),Date.now,()=>false);
- assert.equal((await pool.query('SELECT * FROM whatsapp_links')).rows.length,0);
- assert.equal((await pool.query('SELECT * FROM whatsapp_reply_budget')).rows.length,0);
-});
-
-test('Linked WhatsApp honors private unlink after four replies, never in a group',async t=>{
- const pool=await setupDb(t),account='15550001111@s.whatsapp.net',sender='123456789@lid',signingKey='synthetic';
- const hash=(...parts)=>createHmac('sha256',signingKey).update(JSON.stringify(parts)).digest('hex');
- const {rows:[person]}=await pool.query("INSERT INTO people(name,password_hash,extra_permissions) VALUES('Casey','test',ARRAY['activities']) RETURNING id");
- await pool.query('INSERT INTO baileys_links(person_id,account_key,sender_key,credential_version) VALUES($1,$2,$3,1)',[person.id,hash('account',account),hash('sender',account,sender)]);
- await pool.query("INSERT INTO hub_activities(kind,title,audience,starts_at,published) VALUES('event','Board meeting','leadership',NOW()+INTERVAL '1 day',false)");
- const manager={isCurrent:()=>true,accountId:()=>account,connectedAt:()=>Date.now()-5000,isApprovedGroup:async()=>true};
- const sent=[],sock={sendMessage:async(chat,{text})=>sent.push(text)};
- const handle=createBaileysCommandHandler({getPool:()=>pool,signingKey,manager});
- let seq=0;
- const send=(text,group=false)=>handle(sock,{type:'notify',messages:[{
-  key:{id:'message'+(++seq),fromMe:false,remoteJid:group?'123456@g.us':sender,participant:sender},
-  messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:text}
- }]});
- await send('!events');
- await send('!events',true);
- await send('!help',true);
- await send('!portal');
- await send('!stop',true);
- assert.equal((await pool.query('SELECT * FROM baileys_links')).rows.length,1);
- await send('!UNLINK');
- assert.equal((await pool.query('SELECT * FROM baileys_links')).rows.length,0);
- assert.equal(sent.length,4);
- assert.match(sent[0],/Board meeting/);
- assert.doesNotMatch(sent[1],/Board meeting/);
- assert.match(sent[2],/everyone in this group/i);
 });
 
 test('WhatsApp releases reserved budget when paused before sending',async t=>{

@@ -5,7 +5,7 @@ const {createHash,createHmac,timingSafeEqual}=require('node:crypto');
 const {withTransaction}=require('../data/transaction');
 const {problem}=require('./member-hub-common');
 const {safeEqualText}=require('../process-utils');
-const {integrationEnabled,requireIntegrationEnabled,registerCommandSettings,createPhoneBotLinks,createRateLimiter}=require('./bot-commands');
+const {integrationEnabled,requireIntegrationEnabled,enabledCommands,registerCommandSettings,createPhoneBotLinks,createRateLimiter}=require('./bot-commands');
 const {parseWhatsAppCommand,runWhatsAppCommand}=require('./whatsapp-commands');
 
 const links=createPhoneBotLinks({linksTable:'whatsapp_links',challengesTable:'whatsapp_link_challenges',scopeColumn:'phone_number_id'});
@@ -107,18 +107,24 @@ async function reserveReply(db,config,message,now,person){
    const {rows}=await tx.query(`SELECT 1 FROM whatsapp_links l JOIN people p ON p.id=l.person_id WHERE l.phone_number_id=$1 AND l.sender_key=$2 AND p.id=$3 AND p.credential_version=$4 AND l.credential_version=p.credential_version AND ${activeAccountSql('p')} FOR SHARE OF p,l`,[config.phoneId,message.senderKey,person.id,person.credential_version]);
    if(!rows.length)return false;
   }
-  const {rows:reserved}=await tx.query('UPDATE whatsapp_inbound SET reserved_at=NOW() WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NULL RETURNING message_id',[config.phoneId,message.id]);
-  if(!reserved.length)return false;
-  const {rows:budget}=await tx.query('INSERT INTO whatsapp_reply_budget(phone_number_id,month,attempted) VALUES($1,$2,1) ON CONFLICT(phone_number_id,month) DO UPDATE SET attempted=whatsapp_reply_budget.attempted+1 WHERE whatsapp_reply_budget.attempted<$3 RETURNING attempted',[config.phoneId,monthOf(config,now),replyLimit]);
-  return !!budget.length;
+  const month=monthOf(config,now);
+  const {rowCount}=await tx.query(`WITH reserved AS (
+   UPDATE whatsapp_inbound SET reserved_at=NOW()
+   WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NULL RETURNING phone_number_id
+  ) INSERT INTO whatsapp_reply_budget(phone_number_id,month,attempted)
+   SELECT phone_number_id,$3,1 FROM reserved
+   ON CONFLICT(phone_number_id,month) DO UPDATE SET attempted=whatsapp_reply_budget.attempted+1
+   WHERE whatsapp_reply_budget.attempted<$4`,[config.phoneId,message.id,month,replyLimit]);
+  return rowCount?month:null;
  });
 }
-async function releaseReservedReply(db,config,message,reservedAt){
+async function releaseReservedReply(db,config,message,month){
  try{
-  await withTransaction(db,async tx=>{
-   const released=await tx.query('UPDATE whatsapp_inbound SET reserved_at=NULL WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NOT NULL',[config.phoneId,message.id]);
-   if(released.rowCount)await tx.query('UPDATE whatsapp_reply_budget SET attempted=GREATEST(0,attempted-1) WHERE phone_number_id=$1 AND month=$2',[config.phoneId,monthOf(config,reservedAt)]);
-  });
+  await db.query(`WITH released AS (
+   UPDATE whatsapp_inbound SET reserved_at=NULL
+   WHERE phone_number_id=$1 AND message_id=$2 AND reserved_at IS NOT NULL RETURNING phone_number_id
+  ) UPDATE whatsapp_reply_budget SET attempted=GREATEST(0,attempted-1)
+   WHERE phone_number_id IN (SELECT phone_number_id FROM released) AND month=$3`,[config.phoneId,message.id,month]);
  }catch(error){console.error('WhatsApp budget release failed:',error.code||error.name);}
 }
 const numericErrorCode=value=>Number.isSafeInteger(value)&&value>=0&&value<=2147483647?value:null;
@@ -130,18 +136,20 @@ async function recordReplyOutcome(db,phoneId,error=null){
  }catch(error){console.error('WhatsApp diagnostics storage failed:',error.code||error.name);}
 }
 async function processMessage(db,config,message,fetcher,clock,allowRate){
- if(!serviceWindow(message.stamp,clock())||!await integrationEnabled(db,'whatsapp'))return;
+ if(!serviceWindow(message.stamp,clock()))return;
+ const availableNames=await enabledCommands(db,'whatsapp',{checkPause:true});
+ if(!availableNames)return;
  const {text,person}=await runWhatsAppCommand(db,message,{
-  links,scope:config.phoneId,senderKey:message.senderKey,senderHint:message.senderHint,hashChallenge:digest,
+  links,scope:config.phoneId,senderKey:message.senderKey,senderHint:message.senderHint,hashChallenge:digest,availableNames,
   replyAllowed:!allowRate||allowRate(message.senderKey,clock()),now:new Date(clock()),fetcher
  });
  if(!text)return;
- const reservedAt=new Date(clock());
- if(!await reserveReply(db,config,message,reservedAt,person))return;
+ const reservedMonth=await reserveReply(db,config,message,new Date(clock()),person);
+ if(!reservedMonth)return;
  // Count the attempt before the external call and never resend, even on ambiguous failure.
  const sendingAt=new Date(clock());
- if(!await integrationEnabled(db,'whatsapp')||!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==monthOf(config,reservedAt)){
-  await releaseReservedReply(db,config,message,reservedAt);
+ if(!await integrationEnabled(db,'whatsapp')||!serviceWindow(message.stamp,+sendingAt)||monthOf(config,sendingAt)!==reservedMonth){
+  await releaseReservedReply(db,config,message,reservedMonth);
   return;
  }
  let response;
@@ -170,10 +178,7 @@ function registerWhatsApp(app,{getPool,session,requireMember,requireAdmin,initDb
   hashChallenge:digest,
   beforeWrite:db=>requireIntegrationEnabled(db,'whatsapp'),
   statusExtras:async db=>({enabled:await integrationEnabled(db,'whatsapp')}),
-  unavailableError:()=>problem('WhatsApp is not configured.',503),
-  alreadyLinkedMessage:'Your WhatsApp account is already connected. Disconnect it before connecting another.',
-  confirmMissingMessage:'Please send the linking code from WhatsApp before confirming, or request a new code.',
-  duplicateMessage:'This WhatsApp or TMC account is already connected to another account. Disconnect it first.'
+  unavailableError:()=>problem('WhatsApp is not configured.',503)
  });
  app.get('/api/admin/whatsapp',session,requireMember,requireAdmin,async(req,res)=>{
   if(!config)return res.json({available:false,connection:'not_configured'});

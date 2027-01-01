@@ -33,17 +33,14 @@ async function senderIdentity(sock,key,group){
  let pn=primary.number?primary:alternate?.number?alternate:null;
  const mappings=sock.signalRepository?.lidMapping;
  try{
+  if(!lid&&pn){
+   const found=userJid(await mappings?.getLIDForPN?.(pn.id,{useUSync:false}));
+   if(found?.lid)lid=found;
+  }
   if(lid){
    const found=userJid(await mappings?.getPNForLID?.(lid.id));
    if(found&&(!found.number||pn&&found.id!==pn.id))return null;
    if(found)pn=found;
-  }else if(pn){
-   const found=userJid(await mappings?.getLIDForPN?.(pn.id,{useUSync:false}));
-   if(found?.lid)lid=found;
-  }
-  if(lid&&pn){
-   const found=userJid(await mappings?.getPNForLID?.(lid.id));
-   if(found&&found.id!==pn.id)return null;
   }
  }catch{return null;}
  return {id:lid?.id||null,rateId:lid?.id||primary.id,hint:pn?'Phone ending '+pn.number.slice(-4):null};
@@ -101,7 +98,7 @@ function createBaileysCommandHandler({getPool,signingKey,manager,sendTimeout=sen
 }
 function registerBaileysAccount(app,{getPool,session,requireMember,manager,signingKey}){
  async function context(){
-  const status=await manager.getStatus();
+  const status=await manager.getStatus({includeGroups:false});
   const sock=manager.getSocket();
   const account=sock&&manager.isCurrent(sock)?manager.accountId(sock):null;
   if(!signingKey||!status.enabled||!status.connected||typeof account!=='string'||!account)return null;
@@ -115,16 +112,13 @@ function registerBaileysAccount(app,{getPool,session,requireMember,manager,signi
  links.registerAccountRoutes(app,{
   path:'/api/account/baileys',getPool,session,requireMember,getContext:context,
   hashChallenge:v=>hash(signingKey,'challenge',v),
-  beforeWrite:(db,ctx)=>lockConnection(db,ctx),
+  beforeWrite:lockConnection,
   statusExtras:async(_,ctx)=>({connected:!!ctx}),
   offlineStatus:async(pool,user)=>{
    const {rows}=await pool.query('SELECT 1 FROM baileys_links WHERE person_id=$1',[user.personId]);
    return {available:!!rows.length,connected:false,linked:!!rows.length,linking:null,expiresAt:null,senderHint:null};
   },
-  unavailableError:()=>problem('The WhatsApp bot is not connected.',503),
-  alreadyLinkedMessage:'Your WhatsApp account is already connected. Disconnect it first.',
-  confirmMissingMessage:'Send the linking code privately from WhatsApp first, or request a new code.',
-  duplicateMessage:'This WhatsApp or TMC account is already connected. Disconnect it first.'
+  unavailableError:()=>problem('The WhatsApp bot is not connected.',503)
  });
 }
 module.exports={schema,registerBaileysAccount,createBaileysCommandHandler};

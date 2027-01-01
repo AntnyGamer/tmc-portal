@@ -7,7 +7,8 @@ const {problem,canManage}=require('./member-hub-common');
 const {OWNER_EMAIL}=require('../data/google-auth');
 
 const origin='https://portal.themoralcoalition.org';
-const personalCommands=new Set(['profile','events','tasks','volunteer','polls']);
+const memberLists={events:listMemberEvents,tasks:listMemberTasks,volunteer:listMemberOpportunities,polls:listMemberPolls};
+const personalCommands=new Set(['profile',...Object.keys(memberLists)]);
 const integrationSchema=`
  CREATE TABLE IF NOT EXISTS bot_integration_settings (
   platform TEXT PRIMARY KEY CHECK(platform IN ('discord','whatsapp')),
@@ -91,7 +92,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
   const {rows}=await db.query(`UPDATE ${challengesTable} c SET sender_key=$1,sender_hint=$4 FROM people p,portal_sessions s WHERE c.digest=$2 AND c.${scopeColumn}=$3 AND c.sender_key IS NULL AND c.expires_at>NOW() AND p.id=c.person_id AND ${activeAccountSql('p')} AND p.credential_version=c.credential_version AND s.id=c.session_id AND s.person_id=p.id AND s.expires_at>NOW() RETURNING c.person_id`,[senderKey,challengeDigest,scopeValue,senderHint]);
   return rows.length;
  }
- function registerAccountRoutes(app,{path,getPool,session,requireMember,getContext,hashChallenge,beforeWrite,statusExtras,offlineStatus,unavailableError,alreadyLinkedMessage,confirmMissingMessage,duplicateMessage}){
+ function registerAccountRoutes(app,{path,getPool,session,requireMember,getContext,hashChallenge,beforeWrite,statusExtras,offlineStatus,unavailableError}){
   app.get(path,session,requireMember,async(req,res)=>{
    const ctx=await getContext();
    if(!ctx)return res.json(offlineStatus?await offlineStatus(getPool(),req.user):{available:false,linked:false});
@@ -108,7 +109,7 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
     if(beforeWrite)await beforeWrite(db,ctx,'start');
     await lockBotMemberSession(db,req.user);
     await db.query(`DELETE FROM ${linksTable} WHERE person_id=$1 AND (${scopeColumn}<>$2 OR credential_version<>$3)`,[req.user.personId,ctx.scope,req.user.version]);
-    if((await db.query(`SELECT 1 FROM ${linksTable} WHERE person_id=$1`,[req.user.personId])).rows.length)throw problem(alreadyLinkedMessage,409);
+    if((await db.query(`SELECT 1 FROM ${linksTable} WHERE person_id=$1`,[req.user.personId])).rows.length)throw problem('Your WhatsApp account is already connected. Disconnect it first.',409);
     await db.query(`DELETE FROM ${challengesTable} WHERE person_id=$1 OR expires_at<=NOW()`,[req.user.personId]);
     const {rows:[row]}=await db.query(`INSERT INTO ${challengesTable}(digest,person_id,session_id,credential_version,${scopeColumn},expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '10 minutes') RETURNING expires_at`,[hashChallenge(challenge),req.user.personId,req.user.sid,req.user.version,ctx.scope]);
     return row.expires_at;
@@ -123,12 +124,12 @@ function createPhoneBotLinks({linksTable,challengesTable,scopeColumn}){
      if(beforeWrite)await beforeWrite(db,ctx,'confirm');
      await lockBotMemberSession(db,req.user);
      const {rows:[challenge]}=await db.query(`DELETE FROM ${challengesTable} WHERE person_id=$1 AND session_id=$2 AND credential_version=$3 AND ${scopeColumn}=$4 AND sender_key IS NOT NULL AND expires_at>NOW() RETURNING sender_key`,[req.user.personId,req.user.sid,req.user.version,ctx.scope]);
-     if(!challenge)throw problem(confirmMissingMessage,400);
+     if(!challenge)throw problem('Send the linking code privately from WhatsApp first, or request a new code.',400);
      // Recover only obsolete links; never take a sender from another active, credential-valid account.
      await db.query(`DELETE FROM ${linksTable} l USING people p WHERE l.person_id=p.id AND l.${scopeColumn}=$1 AND l.sender_key=$2 AND (NOT p.is_active OR p.password_hash IS NULL OR p.credential_version<>l.credential_version)`,[ctx.scope,challenge.sender_key]);
      await db.query(`INSERT INTO ${linksTable}(person_id,${scopeColumn},sender_key,credential_version) VALUES($1,$2,$3,$4)`,[req.user.personId,ctx.scope,challenge.sender_key,req.user.version]);
     });
-   }catch(error){if(error.code==='23505')throw problem(duplicateMessage,409);throw error;}
+   }catch(error){if(error.code==='23505')throw problem('This WhatsApp or TMC account is already connected. Disconnect it first.',409);throw error;}
    res.json({available:true,...(ctx.responseExtras||{}),linked:true,linking:null});
   });
   app.delete(path,session,requireMember,async(req,res)=>{
@@ -158,13 +159,18 @@ const commandSettingsSchema=`
  );
 `;
 const requiredCommands=new Set(['link','unlink','help']);
-function platformCommands(platform){
- return Object.keys(commandDescriptions).filter(name=>platform==='discord'||!['trivia','leaderboard'].includes(name));
-}
-async function enabledCommands(db,platform){
- const {rows:[row]}=await db.query('SELECT disabled FROM bot_command_settings WHERE platform=$1',[platform]);
- const disabled=new Set(row?.disabled||[]);
- return platformCommands(platform).filter(name=>requiredCommands.has(name)||!disabled.has(name));
+const discordNames=Object.keys(commandDescriptions);
+const whatsappNames=discordNames.filter(name=>name!=='trivia'&&name!=='leaderboard');
+const platformCommands=platform=>platform==='discord'?discordNames:whatsappNames;
+async function enabledCommands(db,platform,{checkPause=false}={}){
+ // Admin views and the independently managed linked device ignore the Cloud API pause.
+ const {rows:[row]}=await db.query(checkPause
+  ?`SELECT (SELECT enabled FROM bot_integration_settings WHERE platform=$1) AS enabled,
+          (SELECT disabled FROM bot_command_settings WHERE platform=$1) AS disabled`
+  :'SELECT disabled FROM bot_command_settings WHERE platform=$1',[platform]);
+ if(row?.enabled===false)return null;
+ const names=platformCommands(platform);
+ return row?.disabled?.length?names.filter(name=>requiredCommands.has(name)||!row.disabled.includes(name)):names;
 }
 function commandOptions(platform,enabled){
  return platformCommands(platform).map(name=>({name,description:commandDescriptions[name],enabled:requiredCommands.has(name)||enabled.includes(name),required:requiredCommands.has(name)}));
@@ -264,9 +270,12 @@ const DONATE_URL='https://www.gofundme.com/f/support-the-moral-coalitions-missio
 async function orgStats(db,now=new Date()){
  const {rows:[row]}=await db.query(`SELECT
   (SELECT count(*)::int FROM people WHERE is_active AND (portal_type='leadership' OR other_label='member')) AS members,
-  (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND starts_at>$1) AS upcoming,
-  (SELECT count(*)::int FROM hub_activities WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all' AND COALESCE(ends_at,starts_at)<=$1) AS past`,[now]);
- const daysSince=date=>Math.max(0,dayIndex(now)-Date.parse(date+'T00:00:00Z')/86400000);
+  count(*) FILTER (WHERE starts_at>$1)::int AS upcoming,
+  count(*) FILTER (WHERE COALESCE(ends_at,starts_at)<=$1)::int AS past
+  FROM hub_activities
+  WHERE kind='event' AND review_status='approved' AND published AND archived_at IS NULL AND audience='all'`,[now]);
+ const today=dayIndex(now);
+ const daysSince=date=>Math.max(0,today-Date.parse(date+'T00:00:00Z')/86400000);
  return {
   days_since_founding:daysSince('2026-01-01'),
   days_as_501c3:daysSince('2026-12-16'),
@@ -292,7 +301,12 @@ function dateTextForZone(timeZone){
 const calendarDate=value=>utcDate.format(new Date(String(value).slice(0,10)+'T12:00:00Z'));
 const result=(message,links=[])=>({message,links});
 const link=(label,url)=>[{label,url}];
-const overflowNote=rows=>{const total=Number(rows[0]?.total||0);return total>rows.length?'\n…and '+(total-rows.length)+' more in the portal.':'';};
+function listMessage(rows,heading,empty,format){
+ if(!rows.length)return empty;
+ const remaining=Number(rows[0].total)-rows.length;
+ const more=remaining>0?'\n…and '+remaining+' more in the portal.':'';
+ return heading+'\n'+rows.map(row=>'• '+format(row)).join('\n')+more;
+}
 const modeLabel=mode=>mode==='remote'?'Online':mode==='hybrid'?'Hybrid':'In person';
 const eventLocation=(row,clean,max=80)=>row.mode==='remote'?modeLabel(row.mode):[modeLabel(row.mode),clean(row.location,max)].filter(Boolean).join(' · ');
 const rsvpLabels={going:'Going',maybe:'Maybe',declined:'Declined'};
@@ -303,26 +317,38 @@ function botActor(person){
 async function listMemberTasks(db,person,{dateText=dateTextDefault,keepBrackets=false}={}){
  const clean=makeCleaner(keepBrackets);
  const {rows}=await db.query("SELECT id::text,title,due_at,due_date::text AS due_date,blocked_at IS NOT NULL AS blocked,goal_count,progress_count,count(*) OVER()::int AS total FROM tasks WHERE person_id=$1 AND status='current' AND deleted_at IS NULL ORDER BY blocked_at IS NOT NULL,due_at NULLS LAST,due_date NULLS LAST,id LIMIT 8",[person.id]);
- const message=rows.length?'Your current assignments:\n'+rows.map(row=>'• '+(row.blocked?'[Blocked] ':'')+clean(row.title)+(row.goal_count!=null?' ('+row.progress_count+'/'+row.goal_count+')':'')+(row.due_at?' — '+dateText(row.due_at):row.due_date?' — '+calendarDate(row.due_date):'')).join('\n')+overflowNote(rows):'You\'re all caught up with your assignments!';
+ const message=listMessage(rows,'Your current assignments:',"You're all caught up with your assignments!",row=>{
+  const progress=row.goal_count!=null?' ('+row.progress_count+'/'+row.goal_count+')':'';
+  const due=row.due_at?dateText(row.due_at):row.due_date?calendarDate(row.due_date):'';
+  return (row.blocked?'[Blocked] ':'')+clean(row.title)+progress+(due?' — '+due:'');
+ });
  return {message,links:link('View assignments',origin+'/assignments'),rows};
 }
 async function listMemberEvents(db,person,{dateText=dateTextDefault,keepBrackets=false,publicOnly=false}={}){
  const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true;
  const manages=!audienceAll&&canManage(botActor(person),'events');
  const {rows}=await db.query("SELECT a.id::text,a.title,a.starts_at,a.schedule_revision,a.mode,a.location,p.response,count(*) OVER()::int AS total FROM hub_activities a LEFT JOIN hub_participation p ON p.item_id=a.id AND p.person_id=$4 WHERE a.kind='event' AND a.review_status='approved' AND a.archived_at IS NULL AND a.starts_at>NOW() AND (NOT $3::boolean OR a.published) AND (a.audience='all' OR (NOT $3::boolean AND ($2::boolean OR a.audience=$1))) ORDER BY a.starts_at,a.id LIMIT 8",[person.portal_type,manages,audienceAll,person.id]);
- const message=rows.length?'Upcoming events:\n'+rows.map(row=>{
+ const message=listMessage(rows,'Upcoming events:','No upcoming events right now. Check back soon!',row=>{
   const where=eventLocation(row,clean);
   const status=!audienceAll&&rsvpLabels[row.response]?' — '+rsvpLabels[row.response]:'';
-  return '• '+clean(row.title)+' — '+dateText(row.starts_at)+(where?' ('+where+')':'')+status;
- }).join('\n')+overflowNote(rows):'No upcoming events right now. Check back soon!';
+  return clean(row.title)+' — '+dateText(row.starts_at)+(where?' ('+where+')':'')+status;
+ });
  return {message,links:link('View events',origin+'/events'),rows};
 }
 async function listMemberPolls(db,person,{keepBrackets=false,publicOnly=false}={}){
  const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true;
  const manages=!audienceAll&&canManage(botActor(person),'engagement');
  const {rows}=await db.query("SELECT p.id::text,p.question,p.options,v.option_index,count(*) OVER()::int AS total FROM hub_polls p LEFT JOIN hub_poll_votes v ON v.poll_id=p.id AND v.person_id=$3 WHERE p.closed_at IS NULL AND COALESCE(p.closes_at>NOW(),TRUE) AND (p.audience='all' OR (NOT $4::boolean AND ($2::boolean OR p.audience=$1))) ORDER BY p.id DESC LIMIT 5",[person.portal_type,manages,person.id,audienceAll]);
- const message=rows.length?'Open polls:\n'+rows.map(row=>'• '+(row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question)).join('\n')+overflowNote(rows):'No open polls right now.';
+ const message=listMessage(rows,'Open polls:','No open polls right now.',row=>(row.option_index!=null?'[Voted] ':'[Open] ')+clean(row.question));
  return {message,links:link('View polls',origin+'/polls-feedback'),rows};
+}
+async function listMemberOpportunities(db,person,{dateText,keepBrackets,publicOnly}){
+ const clean=makeCleaner(keepBrackets),audienceAll=publicOnly===true;
+ const manages=!audienceAll&&canManage(botActor(person),'opportunities');
+ const {rows}=await db.query("SELECT title,deadline,count(*) OVER()::int AS total FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND (audience='all' OR (NOT $3::boolean AND ($2::boolean OR audience=$1))) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type,manages,audienceAll]);
+ const message=listMessage(rows,'Volunteer opportunities:','No volunteer opportunities right now. Check back soon!',
+  row=>clean(row.title)+(row.deadline?' — '+dateText(row.deadline):''));
+ return {message,links:link('View opportunities',origin+'/opportunities'),rows};
 }
 const historyCache=new WeakMap();
 async function history(now,fetcher){
@@ -358,7 +384,7 @@ async function history(now,fetcher){
  return record.work;
 }
 
-async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+'/settings',commandPrefix='/',dateText=dateTextDefault,availableNames=Object.keys(commandDescriptions),fetcher=fetch,keepBrackets=false,publicOnly=false}){
+async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+'/settings',commandPrefix='/',dateText=dateTextDefault,availableNames=discordNames,fetcher=fetch,keepBrackets=false,publicOnly=false}){
  const clean=makeCleaner(keepBrackets);
  switch(name){
  case 'link':return person
@@ -370,27 +396,18 @@ async function sharedCommand(db,{name,now=new Date(),person=null,linkUrl=origin+
  case 'verse':return result(verse(now));
  case 'prayer':return result('Prayer of the day:\n'+prayerOfDay(now));
  case 'history':return history(now,fetcher);
- case 'help':return result('TMC commands:\n'+Object.entries(commandDescriptions).filter(([key])=>availableNames.includes(key)).map(([key,description])=>commandPrefix+key+' — '+description).join('\n'));
+ case 'help':return result('TMC commands:\n'+availableNames.map(key=>commandPrefix+key+' — '+commandDescriptions[key]).join('\n'));
  case 'stats':{
   const s=await orgStats(db,now);
   return result(['TMC statistics:','Days since founding: '+s.days_since_founding,'Active members: '+s.active_members,'Past published events: '+s.past_events,'Upcoming published events: '+s.upcoming_events,'Days as a 501(c)(3): '+s.days_as_501c3].join('\n'));
  }
- case 'profile':
- case 'events':
- case 'tasks':
- case 'volunteer':
- case 'polls':break;
- default:return null;
  }
+ if(!personalCommands.has(name))return null;
  // Only the adapter may resolve an authenticated, active linked portal identity.
  if(!person)return result('To use this command, connect your TMC account with '+commandPrefix+'link.');
  if(name==='profile')return result('Your TMC profile:\n'+clean(person.name)+'\n'+((person.roles||[]).map(role=>clean(role)).filter(Boolean).join(', ')||clean(person.other_label).replace(/^./,letter=>letter.toUpperCase())||'Member'),link('View portal',origin));
- if(name==='tasks'){const {message,links}=await listMemberTasks(db,person,{dateText,keepBrackets});return result(message,links);}
- if(name==='events'){const {message,links}=await listMemberEvents(db,person,{dateText,keepBrackets,publicOnly});return result(message,links);}
- if(name==='polls'){const {message,links}=await listMemberPolls(db,person,{keepBrackets,publicOnly});return result(message,links);}
- const audienceAll=publicOnly===true,manages=!audienceAll&&canManage(botActor(person),'opportunities');
- const {rows}=await db.query("SELECT title,deadline,count(*) OVER()::int AS total FROM hub_activities WHERE kind='opportunity' AND review_status='approved' AND archived_at IS NULL AND (deadline IS NULL OR deadline>=NOW()) AND (audience='all' OR (NOT $3::boolean AND ($2::boolean OR audience=$1))) ORDER BY deadline NULLS LAST,id LIMIT 8",[person.portal_type,manages,audienceAll]);
- return result(rows.length?'Volunteer opportunities:\n'+rows.map(row=>'• '+clean(row.title)+(row.deadline?' — '+dateText(row.deadline):'')).join('\n')+overflowNote(rows):'No volunteer opportunities right now. Check back soon!',link('View opportunities',origin+'/opportunities'));
+ const {message,links}=await memberLists[name](db,person,{dateText,keepBrackets,publicOnly});
+ return result(message,links);
 }
 
 function createRateLimiter({perSender=4,globalLimit=30,windowMs=60_000}={}){

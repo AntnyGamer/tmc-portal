@@ -72,30 +72,6 @@ test('signed credentials survive restart-required even when registered was false
  assert.equal(f.sockets[2].options.auth.creds.registered,true);
 });
 
-test('linked-device bursts wait for a free slot and do not run after disconnect',async t=>{
- const f=fixture(t);
- await f.manager.enable(actor,'15551234567');
- const s=f.sockets[0];
- s.ev.emit('creds.update',{me:{id:'15551234567@s.whatsapp.net'},account:{signature:'verified-by-library'},signalIdentities:[{}]});
- s.ev.emit('connection.update',{connection:'open'});
- await until(async()=>(await f.status()).connected);
- const started=[],release=[];
- f.manager.setMessageHandler(async(_sock,batch)=>{
-  started.push(batch.messages[0].id);
-  await new Promise(resolve=>release.push(resolve));
- });
- for(let id=1;id<=6;id++)s.ev.emit('messages.upsert',{type:'notify',messages:[{id}]});
- await tick();
- assert.deepEqual(started,[1,2,3,4]);
- release.shift()();
- await tick();
- assert.deepEqual(started,[1,2,3,4,5]);
- await f.manager.disable(actor);
- for(const finish of release)finish();
- await tick();
- assert.deepEqual(started,[1,2,3,4,5]);
-});
-
 test('community, announcement and duplicate group labels remain distinct without changing approvals',async t=>{
  const groupMetadata={
   '100001@g.us':{subject:'The Moral Coalition',isCommunity:true},

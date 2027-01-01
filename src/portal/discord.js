@@ -246,19 +246,24 @@ const pollVoteAction=(db,id,customId)=>{
   }
  });
 };
-// Shared personalCommands imported from bot-commands.
-async function command(db,i,now=new Date(),fetcher=fetch){
+const buttonActions=new Map([
+ ['done',{name:'tasks',run:completeTaskAction}],
+ ['rsvp',{name:'events',run:rsvpAction}],
+ ['rsvpp',{name:'events',run:rsvpAction,publicPost:true}],
+ ['poll',{name:'polls',run:pollVoteAction}],
+ ['quiz',{name:'trivia',run:answerTrivia}]
+]);
+const buttonAction=i=>i.type===3&&typeof i.data?.custom_id==='string'?buttonActions.get(i.data.custom_id.split(':',1)[0]):null;
+const pausedReply=()=>content('The Discord bot is paused. Please try again later.');
+const unknownReply=()=>content("I don't recognize that command. Use /help to see what's available.");
+async function command(db,i,now=new Date(),fetcher=fetch,action=buttonAction(i)){
  const id=i.member.user.id;
- const customId=i.type===3&&typeof i.data?.custom_id==='string'?i.data.custom_id:'';
- const isDoneButton=customId.startsWith('done:');
- const isPublicRsvp=customId.startsWith('rsvpp:');
- const isRsvpButton=isPublicRsvp||customId.startsWith('rsvp:');
- const isPollButton=customId.startsWith('poll:');
- const name=i.type===3?(isDoneButton?'tasks':isRsvpButton?'events':isPollButton?'polls':'trivia'):i.data?.name;
- const availableNames=await enabledCommands(db,'discord');
- if(!Object.hasOwn(commandDescriptions,name))return content('I don\'t recognize that command. Use /help to see what\'s available.');
- if(!isPublicRsvp&&!availableNames.includes(name))return content('That command is currently disabled. Use /help for available commands.');
- if(i.type===3)return isDoneButton?completeTaskAction(db,id,customId):isRsvpButton?rsvpAction(db,id,customId):isPollButton?pollVoteAction(db,id,customId):answerTrivia(db,id,customId,now);
+ const name=i.type===3?action?.name:i.data?.name;
+ if(!Object.hasOwn(commandDescriptions,name))return unknownReply();
+ const availableNames=await enabledCommands(db,'discord',{checkPause:true});
+ if(!availableNames)return pausedReply();
+ if(!action?.publicPost&&!availableNames.includes(name))return content('That command is currently disabled. Use /help for available commands.');
+ if(action)return action.run(db,id,i.data.custom_id,now);
  if(name==='trivia')return trivia(db,id,i.id,now);
  if(name==='leaderboard'){
   const {rows}=await db.query("SELECT discord_id,count(*)::int AS score,count(*) FILTER (WHERE day>=date_trunc('month',$1::date)::date)::int AS month_score FROM discord_trivia WHERE correct GROUP BY discord_id ORDER BY score DESC,month_score DESC,discord_id LIMIT 10",[dayOf(now)]);
@@ -284,7 +289,7 @@ async function command(db,i,now=new Date(),fetcher=fetch){
  if(name==='events'&&person)return eventsResponse(db,person);
  if(name==='polls'&&person)return pollsResponse(db,person);
  const result=await sharedCommand(db,{name,now,person,linkUrl:redirect+'?discord=connect',commandPrefix:'/',dateText:dateTag,availableNames,fetcher});
- return result?content(result.message,linkButtons(result.links)):content('I don\'t recognize that command. Use /help to see what\'s available.');
+ return result?content(result.message,linkButtons(result.links)):unknownReply();
 }
 function limitWork(work,ms,fallback){
  let timer;
@@ -317,20 +322,20 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   if(!i||typeof i!=='object'||Array.isArray(i))return res.sendStatus(400);
   if(i.type===1)return res.json({type:1});
   if(i.application_id!==config.application||i.guild_id!==config.guild||!snowflake(i.member?.user?.id)||!snowflake(i.id)||![2,3].includes(i.type)||typeof i.token!=='string'||!i.token)return res.sendStatus(400);
-  const receivedAt=Date.now();
+  const receivedAt=Date.now(),action=buttonAction(i);
   for(const [id,entry] of recent)if(entry.expires<=receivedAt)recent.delete(id);
   const interactionKey=i.id+':'+i.member.user.id;
   let entry=recent.get(interactionKey);
   if(!entry){
    const work=(async()=>{
-    try{await initDb();if(!await integrationEnabled(getPool(),'discord'))return content('The Discord bot is paused. Please try again later.');return await command(getPool(),i,new Date(receivedAt),fetcher);}
+    try{await initDb();return await command(getPool(),i,new Date(receivedAt),fetcher,action);}
     catch(error){console.error('Discord command failed:',error.code||error.name);return content('I couldn\'t complete that command right now. Please try again shortly.');}
    })();
    entry={expires:receivedAt+300000,work:limitWork(work,20000,content('That command is taking longer than expected. Please try again shortly.'))};
    recent.set(interactionKey,entry);
    if(recent.size>500)recent.delete(recent.keys().next().value);
   }
-  const updateInPlace=i.type===3&&!(typeof i.data?.custom_id==='string'&&i.data.custom_id.startsWith('rsvpp:'));
+  const updateInPlace=action&&!action.publicPost;
   const result=await limitWork(entry.work,1000,null);
   if(result)return res.json(updateInPlace?{type:7,data:result}:{type:4,data:{...result,flags:64}});
   const acknowledged=new Promise(resolve=>{
@@ -339,7 +344,7 @@ function registerDiscord(app,{getPool,session,requireMember,requireAdmin,initDb,
   });
   res.json(updateInPlace?{type:6}:{type:5,data:{flags:64}});
   if(!await acknowledged)return;
-  try{const result=await entry.work;await completeDeferred(request,config.application,i.token,await integrationEnabled(getPool(),'discord')?result:content('The Discord bot is paused. Please try again later.'));}
+  try{const result=await entry.work;await completeDeferred(request,config.application,i.token,await integrationEnabled(getPool(),'discord')?result:pausedReply());}
   catch(error){console.error('Discord response failed:',error.status||error.name,error.discordCode||'',Date.now()-receivedAt+'ms');}
  });
  app.post('/api/account/discord/start',express.json({limit:'2kb'}),session,requireMember,async(req,res)=>{
@@ -450,7 +455,7 @@ function desiredRoles(person,config){
 }
 async function syncRoles(db,request,config,preferences){
  const guild='/guilds/'+config.guild;
- const {rows}=await db.query('SELECT d.discord_id FROM discord_links d ORDER BY d.checked_at NULLS FIRST,d.discord_id LIMIT 20');
+ const {rows}=await db.query('SELECT discord_id,person_id FROM discord_links ORDER BY checked_at NULLS FIRST,discord_id LIMIT 20');
  if(!rows.length)return;
  let assignableRoles=null;
  if(preferences.memberRole||preferences.leaderRole||Object.keys(positionFields).some(key=>preferences[key])){
@@ -458,43 +463,39 @@ async function syncRoles(db,request,config,preferences){
   catch(error){console.error('Discord role metadata unavailable:',error.status||error.name);}
  }else assignableRoles=new Set();
  const samePerson=(a,b)=>(a==null?null:String(a))===(b==null?null:String(b));
- for(const row of rows){
-  const id=row.discord_id;
+ for(const {discord_id:id,person_id:personId} of rows){
   try{
    // Phase 1: short transaction with canonical lock order (people -> discord_links).
    // Persist candidate grants before any remote mutation so a crash cannot orphan a role.
    const snapshot=await withTransaction(db,async tx=>{
-    const {rows:[peek]}=await tx.query('SELECT person_id FROM discord_links WHERE discord_id=$1',[id]);
-    if(!peek)return null;
-    const {rows:[person]}=peek.person_id?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password,portal_type,other_label,roles FROM people WHERE id=$1 FOR SHARE',[peek.person_id]):{rows:[]};
-    const {rows:[link]}=await tx.query('SELECT person_id,managed_roles FROM discord_links WHERE discord_id=$1 FOR UPDATE',[id]);
-    if(!link||!samePerson(link.person_id,peek.person_id))return null;
-    const candidates=desiredRoles(person,preferences).filter(role=>assignableRoles?.has(role));
-    const {rows:[updated]}=await tx.query('UPDATE discord_links SET managed_roles=ARRAY(SELECT DISTINCT unnest(managed_roles||$2::text[])),checked_at=NOW() WHERE discord_id=$1 RETURNING managed_roles',[id,candidates]);
-    return {personId:link.person_id,person,managedRoles:updated.managed_roles};
+    const {rows:[person]}=personId?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password,portal_type,other_label,roles FROM people WHERE id=$1 FOR SHARE',[personId]):{rows:[]};
+    const wanted=desiredRoles(person,preferences);
+    const candidates=wanted.filter(role=>assignableRoles?.has(role));
+    // Lock and verify the batch identity in the same write, including pending disconnects.
+    const {rows:[link]}=await tx.query(`UPDATE discord_links SET
+     managed_roles=ARRAY(SELECT DISTINCT unnest(managed_roles||$2::text[])),checked_at=NOW()
+     WHERE discord_id=$1 AND person_id IS NOT DISTINCT FROM $3::bigint RETURNING managed_roles`,[id,candidates,personId]);
+    return link&&{wanted,managedRoles:link.managed_roles};
    });
    if(!snapshot)continue;
    // Phase 2: perform Discord HTTP calls outside DB transactions so pool connections stay free.
    const member=await request(guild+'/members/'+id,{missingCode:10007});
    if(!member){
     await withTransaction(db,async tx=>{
-     if(snapshot.personId)await tx.query('SELECT id FROM people WHERE id=$1 FOR SHARE',[snapshot.personId]);
-     const {rows:[link]}=await tx.query('SELECT person_id FROM discord_links WHERE discord_id=$1 FOR UPDATE',[id]);
-     if(link&&samePerson(link.person_id,snapshot.personId))await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);
+     if(personId)await tx.query('SELECT id FROM people WHERE id=$1 FOR SHARE',[personId]);
+     await tx.query('DELETE FROM discord_links WHERE discord_id=$1 AND person_id IS NOT DISTINCT FROM $2::bigint',[id,personId]);
     });
     continue;
    }
    if(!Array.isArray(member.roles)||member.user&&member.user.id!==id)throw Error('Incomplete Discord member data.');
    const current=new Set(member.roles);
-   const wanted=member.pending?[]:desiredRoles(snapshot.person,preferences);
+   const wanted=member.pending?[]:snapshot.wanted;
    // If metadata is temporarily unavailable, keep eligible existing grants but never add new ones.
    // Disconnects/demotions can still revoke known managed roles.
    const desired=wanted.filter(role=>snapshot.managedRoles.includes(role)&&(assignableRoles?assignableRoles.has(role):current.has(role)));
-   const revoked=[];
    for(const role of snapshot.managedRoles){
     if(current.has(role)&&!desired.includes(role)){
      await request(guild+'/members/'+id+'/roles/'+role,{method:'DELETE'});
-     revoked.push(role);
     }
    }
    const toGrant=desired.filter(role=>!current.has(role));
@@ -502,7 +503,7 @@ async function syncRoles(db,request,config,preferences){
    if(toGrant.length){
     // Re-check before granting so a concurrent unlink/deactivation cannot receive stale roles.
     const {rows:[fresh]}=await db.query('SELECT d.person_id,p.is_active,p.password_hash IS NOT NULL AS has_password,p.portal_type,p.other_label,p.roles FROM discord_links d LEFT JOIN people p ON p.id=d.person_id WHERE d.discord_id=$1',[id]);
-    const stillWanted=fresh&&samePerson(fresh.person_id,snapshot.personId)?new Set(desiredRoles(fresh,preferences)):new Set();
+    const stillWanted=fresh&&samePerson(fresh.person_id,personId)?new Set(desiredRoles(fresh,preferences)):new Set();
     for(const role of toGrant){
      if(!stillWanted.has(role))continue;
      await request(guild+'/members/'+id+'/roles/'+role,{method:'PUT'});
@@ -511,16 +512,14 @@ async function syncRoles(db,request,config,preferences){
    }
    // Phase 3: short transaction to reconcile managed_roles or clean up removed links.
    await withTransaction(db,async tx=>{
-    if(snapshot.personId)await tx.query('SELECT id FROM people WHERE id=$1 FOR SHARE',[snapshot.personId]);
+    const {rows:[person]}=personId?await tx.query('SELECT is_active AND password_hash IS NOT NULL AS active FROM people WHERE id=$1 FOR SHARE',[personId]):{rows:[]};
     const {rows:[link]}=await tx.query('SELECT person_id,managed_roles FROM discord_links WHERE discord_id=$1 FOR UPDATE',[id]);
-    if(!link||!samePerson(link.person_id,snapshot.personId))return;
-    const {rows:[person]}=link.person_id?await tx.query('SELECT is_active,password_hash IS NOT NULL AS has_password FROM people WHERE id=$1',[link.person_id]):{rows:[]};
-    const revokedSet=new Set(revoked);
-    const nextManaged=[...new Set([...link.managed_roles.filter(role=>!revokedSet.has(role)),...granted])].filter(role=>desired.includes(role)||!snapshot.managedRoles.includes(role));
-    if(!person?.is_active||!person.has_password){
-     if(!granted.length)await tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);
-     else await tx.query('UPDATE discord_links SET managed_roles=$2,checked_at=NULL WHERE discord_id=$1',[id,nextManaged]);
-    }else await tx.query('UPDATE discord_links SET managed_roles=$2 WHERE discord_id=$1',[id,nextManaged]);
+    if(!link||!samePerson(link.person_id,personId))return;
+    if(!person?.active&&!granted.length)return tx.query('DELETE FROM discord_links WHERE discord_id=$1',[id]);
+    // Preserve concurrent additions and remove only roles from this pass that are no longer wanted.
+    const next=[...new Set([...link.managed_roles,...granted])].filter(role=>desired.includes(role)||!snapshot.managedRoles.includes(role));
+    if(person?.active&&next.length===link.managed_roles.length&&next.every((role,i)=>role===link.managed_roles[i]))return;
+    await tx.query('UPDATE discord_links SET managed_roles=$2,checked_at=CASE WHEN $3 THEN checked_at END WHERE discord_id=$1',[id,next,!!person?.active]);
    });
   }catch(error){console.error('Discord role synchronization failed:',error.status||error.code||error.name);}
  }

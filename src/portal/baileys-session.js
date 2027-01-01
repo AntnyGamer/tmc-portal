@@ -409,15 +409,17 @@ function createBaileysManager({getPool,initDb,signingKey,preview=false,loadBaile
    const saved=await readConfig();
    return manager.isCurrent(current)&&saved.enabled&&saved.account===account&&saved.approved.includes(id);
   },
-  async getStatus({refresh=false,actor=null}={}){
+  async getStatus({refresh=false,actor=null,includeGroups=true}={}){
    if(!available)return {available:false,enabled:false,connected:false,status:'unavailable',account:null,pairingCode:null,pairingExpiresAt:null,groups:[],groupsTruncated:false,lastError:null,hasSession:false};
    if(!lease){config=await readConfig();if(config.enabled&&status==='disabled'&&!starting)status='needs_pairing';}
    const effectiveStatus=starting&&config.enabled&&status==='disabled'?'connecting':config.enabled||status==='needs_pairing'?status:'disabled';
    if(refresh&&connected)await refreshGroups(true);
    const ownPairing=actor?.sid&&pairing?.sid===actor.sid&&Date.now()<pairing.expiresAt?pairing:null;
+   const approved=connected&&includeGroups?new Set(config.approved):null;
    return {available:true,enabled:config.enabled,connected:Boolean(connected),status:effectiveStatus,account:phoneAccount||account,accountName:display,pairingCode:ownPairing?.code??null,
     pairingExpiresAt:ownPairing?.expiresAt??null,
-    groups:connected?[...groups.values()].map(({id,name,label})=>({id,name,label,approved:config.approved.includes(id)})).sort((a,b)=>a.label.localeCompare(b.label)):[],groupsTruncated:connected&&groupsTruncated,lastError,hasSession:Boolean(config.account)};
+    groups:approved?[...groups.values()].map(({id,name,label})=>({id,name,label,approved:approved.has(id)})).sort((a,b)=>a.label.localeCompare(b.label)):[],
+    groupsTruncated:connected&&groupsTruncated,lastError,hasSession:Boolean(config.account)};
   },
   enable(actor,phoneNumber){return lock(async()=>{
    await assertActor(actor);

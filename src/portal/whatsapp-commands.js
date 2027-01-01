@@ -15,7 +15,7 @@ function parseWhatsAppCommand(body,group=false){
 
 // Each transport verifies the sender, claims the message and controls delivery.
 // Return the identity used for personal replies so it can be rechecked before sending.
-async function runWhatsAppCommand(db,{name,arg,group=false},{links,scope,senderKey,senderHint,hashChallenge,replyAllowed,now,fetcher}){
+async function runWhatsAppCommand(db,{name,arg,group=false},{links,scope,senderKey,senderHint,hashChallenge,replyAllowed,availableNames,now,fetcher}){
  const disconnect=name==='unlink'||name==='stop';
  // Private opt-outs take effect even when no reply may be sent.
  if(disconnect&&!group&&senderKey){
@@ -31,7 +31,7 @@ async function runWhatsAppCommand(db,{name,arg,group=false},{links,scope,senderK
   return {text:received?'Code received! Return to Settings in the TMC portal to confirm your connection.':'That linking code is invalid or has expired. Please request a new code in Settings.'};
  }
  if(!supported.includes(name))return {text:"I don't recognize that command. Send !help to see what's available."};
- const availableNames=await enabledCommands(db,'whatsapp');
+ availableNames??=await enabledCommands(db,'whatsapp');
  if(!availableNames.includes(name))return {text:'That command is currently disabled. Send !help for available commands.'};
  const personal=personalCommands.has(name);
  const person=personal||name==='link'?await links.linkedPerson(db,scope,senderKey):null;
